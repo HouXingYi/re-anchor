@@ -1,0 +1,18 @@
+[project]
+name = "re-anchor-agent"
+version = "0.1.0"
+description = "Re:Anchor typed, stateless inference endpoint"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "fastapi>=0.120,<1",
+  "uvicorn>=0.35,<1",
+  "pydantic>=2.11,<3",
+  "pydantic-ai-slim[openai]==2.81.0"
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

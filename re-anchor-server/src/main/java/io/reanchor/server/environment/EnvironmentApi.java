@@ -1,0 +1,66 @@
+package io.reanchor.server.environment;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.reanchor.server.infra.*;
+import org.springframework.web.bind.annotation.*;
+import java.util.List;
+import static io.reanchor.server.infra.Json.*;
+import static io.reanchor.server.infra.Problem.*;
+
+@RestController
+@RequestMapping("/api/v1")
+public class EnvironmentApi {
+    private final EnvironmentMapper mapper;
+    private final Store store;
+    private final Commands commands;
+    public EnvironmentApi(EnvironmentMapper mapper, Store store, Commands commands) {
+        this.mapper = mapper; this.store = store; this.commands = commands;
+    }
+
+    @GetMapping("/environments")
+    public List<Environment> list() {
+        return mapper.selectList(new QueryWrapper<Environment>().eq("state", "ACTIVE").orderByAsc("id"));
+    }
+
+    @PostMapping("/environments")
+    public ObjectNode create(@RequestBody ObjectNode body) {
+        return commands.run("createEnvironment", body, () -> {
+            var env = new Environment();
+            env.id = id();
+            env.name = text(body, "name", 160);
+            env.partitionKey = "persist:ra-" + env.id;
+            env.state = "ACTIVE";
+            mapper.insert(env);
+            return get(env.id);
+        });
+    }
+
+    @GetMapping("/environments/{id}")
+    public ObjectNode get(@PathVariable String id) {
+        return store.one("select * from environment where id=? and state='ACTIVE'", id);
+    }
+
+    @PatchMapping("/environments/{id}")
+    public ObjectNode rename(@PathVariable String id, @RequestBody ObjectNode body) {
+        return commands.run("renameEnvironment", body, () -> {
+            var env = mapper.selectById(id);
+            if (env == null) throw missing();
+            env.name = text(body, "name", 160);
+            mapper.updateById(env);
+            return get(id);
+        });
+    }
+
+    @DeleteMapping("/environments/{id}")
+    public ObjectNode remove(@PathVariable String id, @RequestParam(defaultValue = "false") boolean partitionCleared) {
+        return commands.run("deleteEnvironment", obj(), () -> {
+            get(id);
+            check(store.maybe("select id from task where env_id=? limit 1", id).isEmpty(),
+                "ENV_IN_USE", "环境仍有关联任务");
+            check(partitionCleared, "PARTITION_REQUIRED", "请先确认浏览器分区已清除");
+            mapper.deleteById(id);
+            return obj().put("id", id).put("state", "DELETED");
+        });
+    }
+}

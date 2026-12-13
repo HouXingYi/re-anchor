@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Re:Anchor · 元素指纹工作台</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="cases.css">
+  <script defer src="mock-components.bundle.js"></script>
+  <script defer src="workspace.js"></script>
+  <script defer src="cases.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="appbar">
+    <div class="wordmark">
+      <svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#295FE9"/><g stroke="white" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="10" r="3"/><path d="M18 13v15m-5-11h10M7.5 20c1.2 4 4.4 7 10.5 8 6.1-1 9.3-4 10.5-8M7 24v-5l4 2m18 3v-5l-4 2"/></g></svg>
+      Re:Anchor
+    </div>
+    <nav id="workspaces" aria-label="主工作区">
+      <button data-view="capture" aria-pressed="true">浏览与采集</button>
+      <button data-view="replay" aria-pressed="false">回放与自愈<span id="due-badge" hidden></span></button>
+      <button data-view="lab" aria-pressed="false">测试用例集</button>
+    </nav>
+    <div class="env-select">
+      <span class="proto-label">交互原型</span>
+      <select aria-label="浏览器环境" id="env"></select>
+      <button id="env-manage" class="button" title="管理环境" aria-label="管理环境">•••</button>
+    </div>
+  </header>
+  <main id="shell" class="split">
+    <div class="screen">
+      <div class="browser-bar">
+        <span class="live-dot"></span>
+        <strong id="screen-mode">内置浏览器 · 模拟</strong>
+        <span id="location">fulfillment.example / orders</span>
+        <button class="link" id="collapse" aria-expanded="true">收起面板 ›</button>
+      </div>
+      <div id="standby" hidden></div>
+      <div id="mock-surface" class="mock-surface">
+        <section id="mock-workspace" aria-label="模拟履约工作台">
+          <div class="board-scroll">
+            <div class="board">
+              <div class="breadcrumb"><span>履约工作台</span><span aria-hidden="true">/</span><span>订单管理</span></div>
+              <header class="board-heading">
+                <div><h1>履约订单</h1></div>
+                <span class="workspace-tag"><span aria-hidden="true"></span>模拟环境</span>
+              </header>
+
+              <section class="order-card" aria-label="履约订单列表">
+                <div id="order-tabs" class="order-tabs" aria-label="订单状态"></div>
+                <div class="filter-bar">
+                  <label class="search-field"><i class="icon icon-search" aria-hidden="true"></i><input id="order-search" type="search" placeholder="搜索订单号或收货人" aria-label="搜索订单号或收货人" autocomplete="off"></label>
+                  <div class="store-field"><label for="store-filter">店铺</label><div id="store-filter-host"></div></div>
+                  <button type="button" id="sort-orders" class="button button-quiet sort-button" aria-label="切换订单排序"><i class="icon icon-sort" aria-hidden="true"></i><span>最新下单</span></button>
+                </div>
+                <div id="orders-host" class="table-scroll"></div>
+                <footer class="table-footer">
+                  <span id="table-summary"></span>
+                  <nav id="pagination" aria-label="订单分页"></nav>
+                </footer>
+              </section>
+            </div>
+          </div>
+        </section>
+        <div id="drawer" hidden></div>
+        <aside id="mock-controls" class="mock-controls" aria-label="模拟控制">
+          <label class="scenario-label" for="scenario">模拟控制</label>
+          <div id="scenario-host"></div>
+          <button type="button" id="reset-page" class="button" aria-label="重置模拟页面">重置</button>
+          <a id="open-mock" class="button" href="index.html?view=mock" target="_blank" rel="noopener" aria-label="独立打开模拟页">独立打开 <span aria-hidden="true">↗</span></a>
+        </aside>
+      </div>
+
+
+    </div>
+    <aside class="panel" id="panel" aria-label="任务工作台">
+      <div id="capture-panel">
+        <header class="panel-heading"><h1>智能采集</h1><button id="load-demo" class="button soft">▷ 载入示例</button></header>
+        <section class="unit">
+          <div class="row"><h2>操作路径</h2><span id="step-state" class="subtle"></span></div>
+          <div class="row actions">
+            <button class="button button-primary" id="start-recording">开始录制</button>
+            <button class="button" id="mark-target" disabled>点选目标</button>
+          </div>
+          <div id="guide" aria-live="polite"></div>
+          <details id="step-details"><summary>查看前置步骤与指纹</summary><ol class="steps" id="steps"></ol></details>
+        </section>
+        <section id="intent-section" class="unit">
+          <div class="row"><h2><span class="spark">✦</span> 采集意图</h2><span class="local-chip">模拟 AI · 本地演示</span></div>
+          <p class="hint" id="intent-note"></p>
+          <div class="chips" id="suggestions"></div>
+          <textarea id="intent" aria-label="自然语言意图" rows="2" placeholder="描述希望匹配的对象和范围"></textarea>
+          <button class="button button-primary wide" id="intent-confirm">确认意图并生成候选</button>
+        </section>
+        <section class="unit" hidden id="plan-section">
+          <div class="row"><h2>候选匹配方案</h2><button class="link" id="edit-intent">修改意图</button></div>
+          <p id="summary-intent" class="hint"></p>
+          <div id="plans"></div>
+          <label for="selector" class="caption">CSS 选择器</label>
+          <textarea id="selector" rows="2" spellcheck="false"></textarea>
+          <div class="selector-actions">
+            <button type="button" id="preview-selector" class="button">预览命中</button>
+            <button type="button" id="copy-selector" class="button">复制 CSS</button>
+            <button type="button" id="save-selector" class="button button-primary">确认保存指纹</button>
+          </div>
+          <div id="preview-result" aria-live="polite"></div>
+          <div class="prompt-field">
+            <input id="ai-input" aria-label="对话调整" placeholder="继续调整，如「只选这件商品」">
+            <button class="button" id="ask-ai">发送</button>
+          </div>
+          <div id="ai-feedback" role="status"></div>
+        </section>
+        <section class="unit" id="library"></section>
+        <section class="unit" id="timer-mini"></section>
+      </div>
+      <div id="run-panel" hidden>
+        <header class="panel-heading"><h1>回放与自愈</h1><span class="local-chip">模拟 AI</span></header>
+        <section class="unit" id="run-config"></section>
+        <section class="unit" id="execution"></section>
+        <section class="unit" id="schedule"></section>
+        <section class="unit" id="run-versions"></section>
+        <section class="unit" id="history"></section>
+      </div>
+    </aside>
+  </main>
+  <main id="lab" hidden></main>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="row"><h2 id="modal-title"></h2><button id="modal-close" class="button" aria-label="关闭">×</button></div>
+    <div id="modal-body"></div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

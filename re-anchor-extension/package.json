@@ -1,0 +1,24 @@
+{
+  "name": "@re-anchor/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/extension.test.mjs"
+  },
+  "dependencies": {
+    "@medv/finder": "4.0.2",
+    "@re-anchor/matcher": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.0.287",
+    "playwright": "1.58.2",
+    "typescript": "5.9.3",
+    "esbuild": "0.25.12"
+  }
+}

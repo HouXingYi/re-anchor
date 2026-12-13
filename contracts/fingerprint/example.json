@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "enginePolicy": "dom-v1",
+  "intent": "每行商品一个编辑按钮，排除地址",
+  "scope": {
+    "origin": "https://fixture.example",
+    "pathPrefix": "/",
+    "roots": []
+  },
+  "region": {
+    "css": "[data-package='package-1']",
+    "cardinality": "one"
+  },
+  "units": {
+    "css": "[data-item]",
+    "unitKey": "data-item"
+  },
+  "target": {
+    "cardinality": "onePerUnit",
+    "css": [
+      ".item-edit"
+    ],
+    "must": [
+      {
+        "kind": "role",
+        "equals": "button"
+      }
+    ],
+    "exclude": [
+      {
+        "kind": "ancestor",
+        "css": ".address-card"
+      }
+    ],
+    "signals": [
+      {
+        "kind": "name",
+        "equals": "编辑",
+        "weight": 4
+      },
+      {
+        "kind": "attribute",
+        "name": "data-op",
+        "equals": "edit-item",
+        "weight": 3
+      },
+      {
+        "kind": "ancestor",
+        "css": ".product-row",
+        "weight": 3
+      }
+    ]
+  },
+  "verify": {
+    "ready": "regionVisible",
+    "emptyCss": ".empty",
+    "coverage": "eachUnit",
+    "empty": "requireEvidence"
+  }
+}

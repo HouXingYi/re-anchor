@@ -1,0 +1,9 @@
+packages:
+  - re-anchor-web
+  - re-anchor-matcher
+  - re-anchor-desktop
+  - re-anchor-extension
+  - re-anchor-testing
+onlyBuiltDependencies:
+  - electron
+  - esbuild

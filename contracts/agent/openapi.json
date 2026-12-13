@@ -1,0 +1,707 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Re:Anchor · Agent",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/turns": {
+      "post": {
+        "summary": "Turns",
+        "operationId": "turns_internal_v1_turns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Turn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IntentReply"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ChoicesReply"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RiskReply"
+                    }
+                  ],
+                  "title": "Response Turns Internal V1 Turns Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Candidate": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Ref"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "cardinality": {
+            "type": "string",
+            "enum": [
+              "one",
+              "onePerUnit",
+              "many"
+            ],
+            "title": "Cardinality"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ref",
+          "name",
+          "cardinality"
+        ],
+        "title": "Candidate"
+      },
+      "ChoicesReply": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "candidates",
+              "repairProposal",
+              "noProposal",
+              "clarify",
+              "requestContext"
+            ],
+            "title": "Kind"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Candidates"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Jobid"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "suggestIntent",
+              "compileIntent",
+              "assessPath",
+              "repair"
+            ],
+            "title": "Operation"
+          },
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contractversion"
+          },
+          "inputHash": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Inputhash"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "external"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "candidates",
+          "question",
+          "jobId",
+          "turn",
+          "operation",
+          "contractVersion",
+          "inputHash",
+          "mode"
+        ],
+        "title": "ChoicesReply"
+      },
+      "Context": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "one",
+                  "onePerUnit",
+                  "many"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "hasPeers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Haspeers"
+          },
+          "features": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 24,
+            "title": "Features"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Candidates"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "title": "Steps"
+          },
+          "reasonCode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,72}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoncode"
+          },
+          "evidenceSetId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,72}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidencesetid"
+          },
+          "feedback": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Context"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "IntentReply": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "intent",
+              "clarify"
+            ],
+            "title": "Kind"
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Intent"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string",
+              "maxLength": 512,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Suggestions"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Jobid"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "suggestIntent",
+              "compileIntent",
+              "assessPath",
+              "repair"
+            ],
+            "title": "Operation"
+          },
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contractversion"
+          },
+          "inputHash": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Inputhash"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "external"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "intent",
+          "suggestions",
+          "jobId",
+          "turn",
+          "operation",
+          "contractVersion",
+          "inputHash",
+          "mode"
+        ],
+        "title": "IntentReply"
+      },
+      "Risk": {
+        "properties": {
+          "stepNo": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Stepno"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "read",
+              "unknown",
+              "possibleWrite"
+            ],
+            "title": "Risk"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stepNo",
+          "risk",
+          "reason"
+        ],
+        "title": "Risk"
+      },
+      "RiskReply": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "riskReport",
+            "title": "Kind"
+          },
+          "risks": {
+            "items": {
+              "$ref": "#/components/schemas/Risk"
+            },
+            "type": "array",
+            "maxItems": 80,
+            "title": "Risks"
+          },
+          "jobId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Jobid"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "suggestIntent",
+              "compileIntent",
+              "assessPath",
+              "repair"
+            ],
+            "title": "Operation"
+          },
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contractversion"
+          },
+          "inputHash": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Inputhash"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "external"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "risks",
+          "jobId",
+          "turn",
+          "operation",
+          "contractVersion",
+          "inputHash",
+          "mode"
+        ],
+        "title": "RiskReply"
+      },
+      "Step": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "click",
+              "select",
+              "fill",
+              "hover",
+              "scroll",
+              "key",
+              "wait",
+              "input",
+              "change"
+            ],
+            "title": "Action"
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Intent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "intent"
+        ],
+        "title": "Step"
+      },
+      "Suggestion": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Ref"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "cardinality": {
+            "type": "string",
+            "enum": [
+              "one",
+              "onePerUnit",
+              "many"
+            ],
+            "title": "Cardinality"
+          },
+          "explanation": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Explanation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ref",
+          "name",
+          "cardinality",
+          "explanation"
+        ],
+        "title": "Suggestion"
+      },
+      "Turn": {
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
+            "title": "Jobid"
+          },
+          "turn": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Turn"
+          },
+          "operation": {
+            "type": "string",
+            "enum": [
+              "suggestIntent",
+              "compileIntent",
+              "assessPath",
+              "repair"
+            ],
+            "title": "Operation"
+          },
+          "contractVersion": {
+            "type": "integer",
+            "const": 1,
+            "title": "Contractversion"
+          },
+          "inputHash": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Inputhash"
+          },
+          "context": {
+            "$ref": "#/components/schemas/Context"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "jobId",
+          "turn",
+          "operation",
+          "contractVersion",
+          "inputHash",
+          "context"
+        ],
+        "title": "Turn"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

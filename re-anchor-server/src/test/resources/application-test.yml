@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    url: ${RA_TEST_URL:jdbc:h2:mem:reanchor;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1}
+    username: ${RA_TEST_USERNAME:sa}
+    password: ${RA_TEST_PASSWORD:}
+  flyway:
+    placeholders:
+      jsonType: ${RA_TEST_JSON_TYPE:VARCHAR(16777216)}
+      identifierType: ${RA_TEST_IDENTIFIER_TYPE:VARCHAR(96)}
+reanchor:
+  snapshot-dir: ./target/test-snapshots

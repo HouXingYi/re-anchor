@@ -1,0 +1,21 @@
+{
+  "name": "@re-anchor/testing",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/index.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "@re-anchor/matcher": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.0",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3",
+    "playwright": "1.58.2"
+  }
+}

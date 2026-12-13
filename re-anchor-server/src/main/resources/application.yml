@@ -1,0 +1,35 @@
+server:
+  port: ${SERVER_PORT:8080}
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  error:
+    include-message: never
+    include-stacktrace: never
+spring:
+  application:
+    name: re-anchor-server
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/re_anchor?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${SPRING_DATASOURCE_USERNAME:ra_app}
+    password: ${RA_DB_PASSWORD:}
+    hikari:
+      connection-timeout: 4000
+  jackson:
+    parser:
+      strict-duplicate-detection: true
+    deserialization:
+      fail-on-trailing-tokens: true
+  flyway:
+    placeholders:
+      jsonType: JSON
+      identifierType: "VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin"
+mybatis-plus:
+  global-config:
+    banner: false
+springdoc:
+  api-docs:
+    path: /api/v1/openapi
+reanchor:
+  agent-url: ${RA_AGENT_URL:http://127.0.0.1:8000}
+  snapshot-dir: ${RA_SNAPSHOT_DIR:./data/snapshots}
+  lease-seconds: ${RA_LEASE_SECONDS:120}
+  scan-ms: ${RA_SCAN_MS:30000}

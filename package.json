@@ -1,0 +1,21 @@
+{
+  "name": "re-anchor",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.8.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm run build && pnpm -r --workspace-concurrency=1 run test",
+    "start": "pnpm --filter @re-anchor/desktop start",
+    "fixtures": "pnpm --filter @re-anchor/testing start",
+    "smoke": "pnpm --filter @re-anchor/desktop smoke",
+    "dev": "pnpm run build && pnpm start",
+    "local": "node deploy/local.mjs",
+    "check:local": "node deploy/local.mjs --check",
+    "package:win": "pnpm build && node deploy/package-desktop.mjs"
+  }
+}

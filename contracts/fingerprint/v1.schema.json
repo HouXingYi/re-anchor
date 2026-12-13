@@ -1,0 +1,611 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Re:Anchor FingerprintV1",
+  "$defs": {
+    "feature": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "equals"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "role",
+                "name",
+                "text",
+                "tag"
+              ]
+            },
+            "equals": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "equals"
+          ],
+          "properties": {
+            "kind": {
+              "const": "attribute"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z_][\\w:.-]*$"
+            },
+            "equals": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "css"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "ancestor",
+                "adjacent",
+                "self",
+                "descendant"
+              ]
+            },
+            "css": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "equals"
+          ],
+          "properties": {
+            "kind": {
+              "const": "visible"
+            },
+            "equals": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "any",
+                "all"
+              ]
+            },
+            "conditions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/feature"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "condition"
+          ],
+          "properties": {
+            "kind": {
+              "const": "not"
+            },
+            "condition": {
+              "$ref": "#/$defs/feature"
+            }
+          }
+        }
+      ]
+    },
+    "signal": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "equals",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "role",
+                "name",
+                "text",
+                "tag"
+              ]
+            },
+            "equals": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name",
+            "equals",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "const": "attribute"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z_][\\w:.-]*$"
+            },
+            "equals": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "css",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "ancestor",
+                "adjacent",
+                "self",
+                "descendant"
+              ]
+            },
+            "css": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "equals",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "const": "visible"
+            },
+            "equals": {
+              "type": "boolean"
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "conditions",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "any",
+                "all"
+              ]
+            },
+            "conditions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/feature"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "condition",
+            "weight"
+          ],
+          "properties": {
+            "kind": {
+              "const": "not"
+            },
+            "condition": {
+              "$ref": "#/$defs/feature"
+            },
+            "weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
+          }
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "enginePolicy",
+    "intent",
+    "scope",
+    "target",
+    "verify"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "enginePolicy": {
+      "const": "dom-v1"
+    },
+    "intent": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "pathPrefix",
+        "roots"
+      ],
+      "properties": {
+        "origin": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "^https?://[^/?#@]+$"
+        },
+        "pathPrefix": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "^/"
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "host"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "openShadow"
+                  },
+                  "host": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "css"
+                    ],
+                    "properties": {
+                      "css": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "host",
+                  "origin"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "frame"
+                  },
+                  "host": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "css"
+                    ],
+                    "properties": {
+                      "css": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      }
+                    }
+                  },
+                  "origin": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "pattern": "^https?://[^/?#@]+$"
+                  },
+                  "pathHint": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 16
+        }
+      }
+    },
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "css",
+        "cardinality"
+      ],
+      "properties": {
+        "css": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "cardinality": {
+          "const": "one"
+        }
+      }
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "css"
+      ],
+      "properties": {
+        "css": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "unitKey": {
+          "type": "string",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z_][\\w:.-]*$"
+        },
+        "must": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "expected"
+      ],
+      "properties": {
+        "kind": {
+          "const": "unitKeyEquals"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[a-zA-Z_][\\w:.-]*$"
+        },
+        "expected": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cardinality",
+        "css",
+        "must",
+        "exclude",
+        "signals"
+      ],
+      "properties": {
+        "cardinality": {
+          "enum": [
+            "one",
+            "many",
+            "onePerUnit"
+          ]
+        },
+        "css": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "minItems": 1,
+          "maxItems": 12
+        },
+        "must": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/feature"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signal"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ready",
+        "coverage",
+        "empty"
+      ],
+      "properties": {
+        "ready": {
+          "enum": [
+            "documentReady",
+            "regionVisible"
+          ]
+        },
+        "readyCss": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "emptyCss": {
+          "type": "string",
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "coverage": {
+          "enum": [
+            "target",
+            "specifiedUnit",
+            "eachUnit"
+          ]
+        },
+        "empty": {
+          "enum": [
+            "requireEvidence",
+            "reject"
+          ]
+        }
+      }
+    }
+  },
+  "dependentRequired": {
+    "identity": [
+      "units"
+    ]
+  }
+}

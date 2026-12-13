@@ -1,0 +1,2 @@
+#!/bin/sh
+exec java -Xmx32m -cp /app HealthProbe

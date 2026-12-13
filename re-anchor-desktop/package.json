@@ -1,0 +1,23 @@
+{
+  "name": "@re-anchor/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "electron .",
+    "smoke": "electron . --ra-smoke",
+    "integration": "electron . --ra-smoke --ra-integration",
+    "ui-test": "electron . --ra-smoke --ra-ui",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.0",
+    "electron": "45.7.0",
+    "typescript": "5.9.3",
+    "@re-anchor/web": "workspace:*",
+    "@re-anchor/extension": "workspace:*",
+    "@re-anchor/testing": "workspace:*"
+  }
+}

@@ -1,0 +1,7 @@
+target
+data
+.git
+*.log
+.env
+.idea
+.vscode

@@ -1,0 +1,70 @@
+name: re-anchor
+services:
+  db:
+    image: mysql:8.4.13
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--default-time-zone=+00:00"]
+    environment:
+      MYSQL_DATABASE: re_anchor
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_admin
+      MYSQL_USER: ra_app
+      MYSQL_PASSWORD_FILE: /run/secrets/db_app
+    secrets: [db_admin, db_app]
+    volumes: ["mysql_data:/var/lib/mysql"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "--protocol=tcp", "--host=127.0.0.1", "--silent", "ping"]
+      start_period: 30s
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  server:
+    build: ../../re-anchor-server
+    image: "${RA_SERVER_IMAGE:-re-anchor-server:local}"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:mysql://db:3306/re_anchor?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&allowPublicKeyRetrieval=true&sslMode=PREFERRED"
+      SPRING_DATASOURCE_USERNAME: ra_app
+      RA_DB_PASSWORD_FILE: /run/secrets/db_app
+      RA_AGENT_URL: http://agent:8000
+      RA_SNAPSHOT_DIR: /data/snapshots
+    secrets: [db_app]
+    volumes: ["snapshots:/data/snapshots"]
+    networks: [data, services]
+    ports: ["127.0.0.1:18080:8080"]
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  agent:
+    build: ../../re-anchor-agent
+    image: "${RA_AGENT_IMAGE:-re-anchor-agent:local}"
+    environment:
+      RA_MODEL_MODE: "${RA_MODEL_MODE:-off}"
+      RA_MODEL_KEY_FILE: /run/secrets/model_key
+      RA_MODEL_PROVIDER: "${RA_MODEL_PROVIDER:-none}"
+      RA_MODEL_ID: "${RA_MODEL_ID:-none}"
+    secrets: [model_key]
+    networks: [services]
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+networks:
+  data:
+    internal: true
+  services: {}
+volumes:
+  mysql_data: {}
+  snapshots: {}
+secrets:
+  db_admin:
+    file: ./secrets/db_admin
+  db_app:
+    file: ./secrets/db_app
+  model_key:
+    file: ./secrets/model_key

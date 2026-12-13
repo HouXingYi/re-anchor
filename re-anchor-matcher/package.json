@@ -1,0 +1,32 @@
+{
+  "name": "@re-anchor/matcher",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm run build && node --test test/matcher.test.mjs",
+    "bench": "pnpm run build && node test/bench.mjs"
+  },
+  "dependencies": {
+    "dom-accessibility-api": "0.7.0"
+  },
+  "devDependencies": {
+    "playwright": "1.58.2",
+    "typescript": "5.9.3",
+    "esbuild": "0.25.12"
+  }
+}
