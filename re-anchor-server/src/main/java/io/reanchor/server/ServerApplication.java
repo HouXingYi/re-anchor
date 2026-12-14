@@ -16,11 +16,15 @@ public class ServerApplication {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         String file = System.getenv("RA_DB_PASSWORD_FILE");
         if (file != null && !file.isBlank()) {
-            System.setProperty("spring.datasource.password", Files.readString(Path.of(file)).stripTrailing());
+            System.setProperty(
+                    "spring.datasource.password",
+                    Files.readString(Path.of(file)).stripTrailing());
         }
         SpringApplication.run(ServerApplication.class, args);
     }
 
     @Bean
-    Clock utcClock() { return Clock.systemUTC(); }
+    Clock utcClock() {
+        return Clock.systemUTC();
+    }
 }

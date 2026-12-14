@@ -1,5 +1,7 @@
 # Re:Anchor 单机首版技术设计
 
+> 2026-12-14 更新。日常开发使用 Podman MySQL 和宿主机上的 Java、Python。模型接入 Kimi K3.1 Pro。启动命令与密钥位置见[本机运行说明](../README.md)，回归结果见[验收记录](implementation-status.md)。
+
 2026-12-13 · 方案 B · [原始需求](product-requirements.md) · [PRD 与验收](prd.md) · [交互原型](prototype/index.html) · [演示路线](prototype/README.md) · [三项技术调研与对照实验](research/locator-reuse.md)
 
 **实施进度**　首版已完成本机开发和核心链路联调。下文保留目标设计与评估门槛。工程采用七个平级目录，实际入口、已验证能力与差异见[执行计划](execution-plan.md)、[启动说明](../README.md)和[验收记录](implementation-status.md)。部署时以 [Compose 配置](../deploy/compose/compose.yaml)为准。
@@ -24,7 +26,7 @@
 | Java 业务服务 | Java 21、Spring Boot 模块化单体、Spring MVC、MyBatis-Plus、Flyway | 唯一业务 API 与数据库写入方，管理版本、授权、检查、运行、AI 任务和用例。 |
 | Python AI Agent | FastAPI、Pydantic，优先试用 Pydantic AI Slim 接入模型，保留供应商 SDK 适配接口 | 分析最小脱敏上下文，生成澄清、候选、风险说明与修复建议。选型依据和替换条件见第 4.3 节。 |
 | 持久化与部署 | [MySQL 8.4 LTS](https://dev.mysql.com/doc/refman/8.4/en/mysql-releases.html)（InnoDB）、快照文件卷、Docker Compose | 结构化记录与脱敏快照在本机持久化，业务会话留在 Electron 分区。 |
-| 验证 | 独立夹具、Playwright、JUnit 5、Testcontainers、Pytest、打包联调 | 固定同一份指纹跨端验证，以独立预期判断误选、漏选、重复动作及恢复结果。 |
+| 验证 | 独立夹具、Playwright、JUnit 5、Podman MySQL、Pytest、打包联调 | 固定同一份指纹跨端验证，以独立预期判断误选、漏选、重复动作及恢复结果。 |
 
 以下是待实现的工程设计。PRD 规定产品行为。包名、接口、镜像约定、参数和性能预算用于指导开发。第 9 节区分原型、最小实验与正式产品验收。
 
@@ -255,6 +257,10 @@ Java 校验结构、版本、上下文归属和发布前提。Python 通过 Pyda
 Python 封装统一模型供应商接口。模型密钥只挂载到 Agent 容器。页面文案按不可信数据处理，模型不能调用操作执行器、改授权、发布指纹或指定网络目的地。模型超时、限流、格式无效、拒绝处理时保留草稿与旧版。重试只针对未完成的分析，不能连带重放业务步骤。
 
 ### 4.3 Python AI Agent 的模块与工具边界
+
+当前实现在 [re-anchor-agent/app](../re-anchor-agent/app/)。默认用 [Kimi K3.1 Pro](https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart)，通过 Pydantic AI 调用国内 Chat Completions 接口，使用严格 JSON Schema 和低推理强度。Java 提交事务后异步发起请求。Agent 为模型请求预留 25 秒，单轮上限 30 秒，Java 等待 34 秒，工作台轮询上限 36 秒。实时命中、候选生成和最终目标核验都保留在本地。
+
+Agent 每次分析读取根目录下的 `.secrets/kimi.key`。本机默认采用 `auto` 策略，密钥缺失时报告 `off`，手工采集仍然可用。健康检查不调用收费接口。独立回归显式启用 `fixture`，只使用脱敏后的固定响应。
 
 `services/agent` 以一个 FastAPI 服务提供四种任务。下表的 Agent 名称标识任务职责，共用同一个 Python 运行时，Java 按当前业务状态选择任务。`api` 使用 [FastAPI 与 Pydantic 请求模型](https://fastapi.tiangolo.com/tutorial/body/)并显式禁止额外字段。`workflows` 选择本轮策略，`tools` 描述允许申请的只读操作，`providers` 隔离外部模型 SDK、超时与输出格式，`prompts` 管理提示词版本，`evals` 保存脱敏输入、判定条件和回归结果。
 
@@ -687,6 +693,12 @@ Java 负责写入和版本控制。快照内容放在 Java 独占的持久卷，
 
 ## 8. 方案 B · 桌面客户端与服务端独立部署
 
+### 本地开发入口
+
+[启动器](../deploy/local.mjs) 调用 [Podman 数据库模块](../deploy/lib/podman.mjs)，在本机创建或复用 `re-anchor-mysql` 容器。数据库使用 MySQL 8.4、InnoDB、utf8mb4，端口仅发布到 `127.0.0.1:13316`，数据保留在 `re-anchor-mysql-data`。首次启动生成数据库凭据并创建 Podman Secret。重启前检查容器归属、监听地址和实际业务账户连接。业务服务使用口令文件，Flyway 负责迁移。
+
+Java 和 Python 在宿主机运行，分别监听 `127.0.0.1:18080` 和 `127.0.0.1:18001`。桌面关闭后只退出本次创建的进程。回归检查为每次运行分配独立容器、临时文件系统、测试账户、端口和快照目录，结束后停止并移除测试容器。下文的全容器部署是另一套可选环境，使用独立数据卷。
+
 ### 8.1 拓扑、端口和持久化
 
 桌面安装包携带 Electron、React 工作台、MV3 扩展和 SDK。服务端交付目录包含 `compose.yaml`、镜像清单、非敏感配置模板、数据库初始化配置和启动说明。主机需要支持 Linux 容器的 Docker 与 Compose。Java 和 Python 运行时分别进入各自镜像。关闭桌面应用不会停止 Compose，重启服务也不会替用户打开浏览器。
@@ -750,10 +762,10 @@ services:
   agent:
     image: "${RA_AGENT_IMAGE:?set RA_AGENT_IMAGE}"
     environment:
-      RA_MODEL_MODE: "${RA_MODEL_MODE:-off}"
+      RA_MODEL_MODE: "${RA_MODEL_MODE:-auto}"
       RA_MODEL_KEY_FILE: /run/secrets/model_key
-      RA_MODEL_PROVIDER: "${RA_MODEL_PROVIDER:-none}"
-      RA_MODEL_ID: "${RA_MODEL_ID:-none}"
+      RA_MODEL_PROVIDER: kimi
+      RA_MODEL_ID: "${RA_MODEL_ID:-kimi-k3.1-pro}"
     secrets: [model_key]
     networks: [services]
     healthcheck:
@@ -774,23 +786,24 @@ secrets:
   db_app:
     file: ./secrets/db_app
   model_key:
-    file: ./secrets/model_key
+    file: ../../.secrets/kimi.key
 ```
 
-- **首次配置。** 使用随交付提供的 `.env.example` 生成本机 `.env`，填写两个应用镜像引用、模型模式和供应商标识。生成不同的数据库管理员与业务口令。三个 [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) 源文件都需存在，关闭模型时密钥文件可留空。密钥目录只允许本机操作者读取，不提交版本库，不打入安装包或镜像。`RA_*_FILE` 由各自应用显式读取，禁止把密钥打印在启动日志中。
+- **首次配置。** 运行 `deploy/compose/initialize.ps1`，自动补齐缺少的数据库管理员和应用账号口令文件，并在根目录创建或保留 `.secrets/kimi.key`。三个 [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) 源文件都需存在，关闭模型时密钥文件可留空。密钥目录只允许本机操作者读取，不提交版本库，不打入安装包或镜像。`RA_*_FILE` 由各自应用显式读取，禁止把密钥打印在启动日志中。
 - **初始化与迁移。** 空卷首次启动时由镜像创建 `re_anchor` 库与 `ra_app` 账号，业务账号的权限限定在该库。管理员口令只挂载给 `db`。已有卷不会因初始化变量改变而重建账号，轮换口令需同步修改数据库账号及对应密钥文件。Java 使用 `ra_app` 进行连接校验和 Flyway 迁移。MySQL 的部分 DDL 会[隐式提交](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)，迁移脚本应拆成可核验的小步，失败时检查实际表结构和迁移历史再修复或恢复备份。
 - **依赖关系。** [Compose 健康依赖](https://docs.docker.com/compose/how-tos/startup-order/) 用于启动排序。[mysqladmin ping](https://dev.mysql.com/doc/refman/8.4/en/mysqladmin.html) 只检测 MySQL 进程响应。Java 就绪探针另行检查业务账号连接、`SELECT 1` 和 Flyway 迁移状态，限制 [Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) 暴露范围。Python 探针只检查本地进程和协议加载，不调用收费模型。模型模式分为 `off`、`fixture` 和 `external`，固定回包仅供测试并清楚标示来源。Java 启动不等待 Agent，AI 不可用时通过能力接口报告降级。
 
 ### 8.3 启停、升级与故障恢复
 
-交付完成后在 `deploy/compose` 目录执行以下命令。首次配置后，一条 `docker compose up -d --wait` 启动服务端。`--wait` 等待服务运行或健康，具体行为见 [Compose 启动说明](https://docs.docker.com/reference/cli/docker/compose/up/)。
+交付完成后在 `deploy/compose` 目录执行以下命令。首次配置后，一条 `docker compose up -d --build --wait` 启动服务端。`--wait` 等待服务运行或健康，具体行为见 [Compose 启动说明](https://docs.docker.com/reference/cli/docker/compose/up/)。
 
 ```powershell
+.\initialize.ps1
 docker compose config --quiet
-docker compose up -d --wait
+docker compose up -d --build --wait
 docker compose ps
 $headers = @{
-    'X-ReAnchor-Client' = 'desktop-v1'
+    'X-ReAnchor-Client' = 're-anchor-electron'
     'X-Request-Id' = [guid]::NewGuid().ToString()
 }
 Invoke-RestMethod -Uri 'http://127.0.0.1:18080/api/v1/capabilities' -Headers $headers
@@ -851,7 +864,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:18080/api/v1/capabilities' -Headers $he
 | --- | --- | --- |
 | 指纹契约 | 三端读取相同的 `valid/invalid` 文件，覆盖 Unicode、数组顺序、错误版本、未知排除条件与摘要 | 结构校验与规范化摘要一致。CSS 浏览器语法错误由 SDK 单独报告。 |
 | 独立 SDK | 仅在普通浏览器夹具引入包，禁止外部请求。测试初始扫描、乱序变化、文档代次、卸载与多次注销。 | 无服务依赖和越界命中，订阅销毁后无回调。按第 5 节记录耗时和业务回调，不能以最终高亮代替拦截证据。 |
-| Java 事务 | JUnit 5 与 [Testcontainers MySQL](https://java.testcontainers.org/modules/databases/mysql/) 启动和交付环境一致的 MySQL 8.4 镜像。执行真实 Flyway 迁移，验证 JSON 往返、大小写不同的幂等键、时区转换及并发写入。 | v7 并发发布最多一次成功，同键重试取回原结果。跨三期只有一条等待项。暂停、失联、手动和定时竞争时只有一个控制权。 |
+| Java 事务 | [验证脚本](../deploy/verify-server.mjs) 通过 Podman 创建临时 MySQL 8.4 容器，将独立数据库连接交给 JUnit 5。执行真实 Flyway 迁移，验证 JSON 往返、大小写不同的幂等键、时区转换及并发写入。 | v7 并发发布最多一次成功，同键重试取回原结果。跨三期只有一条等待项。暂停、失联、手动和定时竞争时只有一个控制权。 |
 | Python 推理 | Pytest 固定模型回包，覆盖追问、只读工具、结构错误、重复候选、超时、拒绝和过期回包。 | 预算内终止，无越权动作。核对匿名字段和外发请求，验证断开模型时可手动完成。 |
 | Agent 与 SDK 联调 | 同一任务依次产生 5 项含干扰、3 项正确、3 项含错选的结果，改变文档后再回送旧证据。 | 每轮使用当前页面的真实证据，错一漏一不能通过，旧结果不能生效。未确认不产生发布版本。 |
 | 运行中断 | 分别在写入动作意图前、提交后、网站响应前、步骤回执后停止相关组件。 | 能确定未发出时重新核对，可能已发出时不重做，终止后无后续动作，保留处置记录。 |

@@ -6,16 +6,34 @@ Electron 内置浏览器中的元素采集、实时识别与回放维护工具�
 
 ## 在 Windows 运行
 
-从项目根目录用 PowerShell 启动。需要 Node.js 22.12 以上、pnpm 10、Java 21、Maven 3.9、Python 3.11 至 3.13 和 uv。首次安装需下载依赖，脚本只在当前进程选择本地可用的 Node 22。
+在项目根目录使用 PowerShell。需要已初始化 Linux 虚拟机的 Podman、Node.js 22.12 以上、pnpm 10、Java 21、Maven 3.9、Python 3.11 至 3.13 和 uv。首次运行需要下载依赖和 MySQL 镜像。
 
 ```powershell
 .\deploy\start.ps1
 ```
 
-- 脚本安装依赖、构建桌面和服务端、执行 Java 测试，等待两个本机服务健康后打开客户端。再次运行且源码无变化时可用 `.\deploy\start.ps1 -SkipBuild`。
-- 此开发入口默认使用 H2 文件库和标为「本地样例」的固定模型响应，不会调用外部模型。数据保存在 `.local/app`，服务监听 `127.0.0.1:18080` 和 `127.0.0.1:18001`。关闭桌面窗口后，启动器会停止本次运行创建的服务。
-- 如已有 Java 服务，构建完成后用 `pnpm start` 连接它。已打包的 Windows 版本可运行 `out/ReAnchor-win-x64/ReAnchor.exe`，需保留所在目录的资源和动态库。无需在系统 Chrome 安装扩展。
-- 正式数据服务使用 MySQL 8.4。见下方 Compose 方式。H2 数据和 MySQL 数据彼此独立，桌面环境与数据库应配套使用。
+启动器构建桌面和服务端，先在临时 MySQL 上跑 Java 测试，再启动持久数据库、Java 和 Python，最后打开 Electron。已有构建且没有修改源码时可以运行 `.\deploy\start.ps1 -SkipBuild`。只运行 `pnpm start` 会假定服务端已启动。
+
+| 组件 | 本机地址 | 生命周期 |
+| --- | --- | --- |
+| Podman 容器 `re-anchor-mysql` | `127.0.0.1:13316`，数据库 `re_anchor`，用户 `ra_app` | 默认保留容器和卷 `re-anchor-mysql-data`。单独启停用 `pnpm db:start` 和 `pnpm db:stop`。 |
+| Spring Boot | `127.0.0.1:18080` | 启动时自动执行 Flyway 迁移，快照文件保存在 `.local/app/data/snapshots`。 |
+| Python Agent | `127.0.0.1:18001` | 与 Java 一起随本次桌面会话退出。只有它访问模型接口。 |
+
+首次启动自动生成本机数据库口令与 Podman Secret。用数据库客户端连接时，业务账户口令取自 `.secrets/mysql-app`。请保留该目录及对应卷，勿提交或分享。旧版本的 H2 文件仍在原处，启动器不会自动导入历史数据。备份时应同时保留 MySQL 数据、对应凭据和快照文件。浏览器登录状态由 Electron 的本地分区单独管理。
+
+### 启用 Kimi
+
+把 **Kimi 国内开放平台的 API Key** 写入项目根目录的 `.secrets/kimi.key`。文件只写一行原始密钥，不带引号、变量名或 `Bearer` 前缀。默认使用 [Kimi K3.1 Pro](https://platform.kimi.com/docs/models)，详见 [Agent 配置与数据范围](re-anchor-agent/README.md)。
+
+```powershell
+notepad .\.secrets\kimi.key
+# 可选，查询当前账户可见的模型，不提交推理内容
+pnpm check:kimi
+Invoke-RestMethod http://127.0.0.1:18001/health
+```
+
+保存后，Agent 下次请求会重新读取配置。切回工作台后会自动刷新「手动模式」或「外部模型」标记。`external` 表示启用了外部调用，密钥权限和余额需要在实际请求时验证。空文件显示 `off`，此时仍可以手工采集、预览和回放。只有自动检查或显式设置 `RA_MODEL_MODE=fixture` 时才使用固定响应。
 
 ## 用一笔模拟订单走通流程
 
@@ -28,9 +46,9 @@ Electron 内置浏览器中的元素采集、实时识别与回放维护工具�
 
 履约站点默认是 `http://127.0.0.1:4173/`。内置测试服务占用的端口发生冲突时，桌面会选择空闲端口。持久任务按来源匹配，若端口改变，请恢复原端口或重新采集。模拟版本切换会刷新页面，建议在录制之前或发布之后操作。
 
-## 连接 MySQL 和 Python 服务
+## 可选的全容器部署
 
-安装能够使用 Linux 容器的 Docker Compose 后，在根目录运行以下命令。
+日常使用只需上面的 Podman 入口。若希望把 Java 和 Python 一起装入容器，先退出本机工作台，避免占用相同端口。此方案使用单独的数据库和快照卷。安装支持 Linux 容器的 Docker Compose 后，在根目录运行以下命令。
 
 ```powershell
 .\deploy\compose\initialize.ps1
@@ -43,7 +61,7 @@ pnpm dev
 
 `initialize.ps1` 只补缺失的密钥文件。已有卷继续使用原口令，需妥善保存 `deploy/compose/secrets`。Compose 只向本机发布 Java 端口，MySQL 和 Python 通过内部服务名访问。退出桌面时容器继续运行，使用 `docker compose -f deploy/compose/compose.yaml down` 停止。保留数据库和快照卷。
 
-Compose 的模型模式默认关闭。固定响应可设 `RA_MODEL_MODE=fixture`，真实调用见 [Agent 说明](re-anchor-agent/README.md)。修改后需重新创建 Agent 容器。模型不可用时仍可手动录制、调整、预览和使用本地匹配。
+Compose 同样挂载根目录的 `.secrets/kimi.key`，默认自动检测。固定响应可设 `RA_MODEL_MODE=fixture`，真实调用见 [Agent 说明](re-anchor-agent/README.md)。修改后需重新创建 Agent 容器。模型不可用时仍可手动录制、调整、预览和使用本地匹配。
 
 容器卷的备份和恢复见[维护说明](deploy/compose/BACKUP.md)。备份包含数据库与关联快照，不含浏览器登录态。
 
@@ -64,15 +82,18 @@ Compose 的模型模式默认关闭。固定响应可设 `RA_MODEL_MODE=fixture`
 ```powershell
 # 首次运行浏览器回归时安装 Playwright Chromium
 pnpm --filter @re-anchor/testing exec playwright install chromium
+pnpm format:check
 pnpm typecheck
 pnpm test
 pnpm smoke
+uv run --directory re-anchor-agent --frozen ruff check app tests
 uv run --directory re-anchor-agent --frozen python -m pytest -q
+pnpm check:server
 .\deploy\start.ps1 -Check
 pnpm package:win
 node deploy/local.mjs --check-package
 ```
 
-`-Check` 使用独立临时数据库、浏览器配置和固定模型，跑完整回放、修复和真实桌面界面。`pnpm test` 覆盖五个 TypeScript 工程。`pnpm smoke` 无需后端。`pnpm package:win` 生成未签名的 Windows 便携目录。当前验证环境与限制详见[验收记录](docs/implementation-status.md)。
+`pnpm check:server` 在临时 MySQL 上执行 Maven 打包和测试。`-Check` 使用独立临时 MySQL 数据库、浏览器配置和固定模型，跑完整回放、修复和真实桌面界面。`pnpm test` 覆盖五个 TypeScript 工程。`pnpm smoke` 无需后端。`pnpm package:win` 生成未签名的 Windows 便携目录。当前验证环境与限制详见[验收记录](docs/implementation-status.md)。
 
 使用真实业务站点前，请逐条核对授权动作和输入内容。即使有风险提示，前置动作仍可能改变业务数据。结果未决时先到业务系统核实，避免重发。静态样本可能含业务文本和标识，保存前需要人工检查。单机服务没有多用户鉴权，请保留回环地址绑定。

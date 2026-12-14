@@ -15,7 +15,16 @@
     "smoke": "pnpm --filter @re-anchor/desktop smoke",
     "dev": "pnpm run build && pnpm start",
     "local": "node deploy/local.mjs",
+    "check:kimi": "uv run --directory re-anchor-agent --frozen python -X utf8 -m app.check_kimi",
+    "check:server": "node deploy/verify-server.mjs",
     "check:local": "node deploy/local.mjs --check",
-    "package:win": "pnpm build && node deploy/package-desktop.mjs"
+    "package:win": "pnpm build && node deploy/package-desktop.mjs",
+    "db:start": "node deploy/database.mjs start",
+    "db:stop": "node deploy/database.mjs stop",
+    "format": "prettier --write \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\"",
+    "format:check": "prettier --check \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\""
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
   }
 }

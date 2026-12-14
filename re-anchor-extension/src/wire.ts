@@ -1,8 +1,19 @@
+import type { Route } from '../../contracts/relay'
+export type { Outbound, Route } from '../../contracts/relay'
 import type { FingerprintV1, RootHop } from '@re-anchor/matcher'
 
 export type Scope = FingerprintV1['scope']
 export type Assertion = {
-  kind: 'visible' | 'absent' | 'checked' | 'selected' | 'expanded' | 'loaded' | 'url' | 'value' | 'active'
+  kind:
+    | 'visible'
+    | 'absent'
+    | 'checked'
+    | 'selected'
+    | 'expanded'
+    | 'loaded'
+    | 'url'
+    | 'value'
+    | 'active'
   css?: string
   value?: string
   scope?: Scope
@@ -26,16 +37,27 @@ export interface Payload {
   action?: Step['action']
   value?: string
 }
-export type Route = { tab: number; frame: number; documentEpoch: string }
-export type Command = Route & { kind: 'command'; requestId: string; method: string; payload?: Payload; routeUnavailable?: boolean }
-export type Outbound =
-  | { kind: 'ready' }
-  | Route & ({ kind: 'hello'; url: string } | { kind: 'gone' }
-  | { kind: 'event'; type: string; payload: unknown }
-  | { kind: 'result'; requestId: string; ok: boolean; value?: unknown; error?: string })
+export type Command = Route & {
+  kind: 'command'
+  requestId: string
+  method: string
+  payload?: Payload
+  routeUnavailable?: boolean
+}
 export type Link = { kind: 'link'; childEpoch: string; origin: string; roots: RootHop[] }
+export const ACTION_TTL_MS = 15_000
 export const randomId = () => crypto.getRandomValues(new Uint32Array(4)).join('-')
 export const controlMethods = new Set([
-  'capture.start', 'capture.stop', 'capture.pick', 'capture.cancel', 'capture.snapshot',
-  'matcher.preview', 'matcher.propose', 'matcher.clear', 'matcher.block', 'replay.locate', 'replay.perform', 'replay.check'
+  'capture.start',
+  'capture.stop',
+  'capture.pick',
+  'capture.cancel',
+  'capture.snapshot',
+  'matcher.preview',
+  'matcher.propose',
+  'matcher.clear',
+  'matcher.block',
+  'replay.locate',
+  'replay.perform',
+  'replay.check',
 ])

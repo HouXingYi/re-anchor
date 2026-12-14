@@ -1,0 +1,50 @@
+@media (max-width: 1120px) {
+  .nav {
+    gap: 18px;
+    padding: 0 14px;
+  }
+  .nav nav {
+    gap: 3px;
+  }
+  .nav nav button {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .workspace,
+  .lab {
+    gap: 8px;
+    padding: 8px;
+  }
+  .stats > div {
+    padding: 0 10px;
+  }
+  .lab-content {
+    padding: 16px;
+  }
+}
+@media (max-width: 920px) {
+  .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .nav {
+    gap: 10px;
+  }
+  .nav nav svg,
+  .toolbar .ant-btn.fixture-link {
+    display: none;
+  }
+  .workspace:not(.wide) {
+    grid-template-columns: minmax(0, 1fr) 322px;
+  }
+  .unit {
+    padding: 14px;
+  }
+  .stats {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 14px;
+  }
+  .lab {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+}

@@ -43,10 +43,10 @@ services:
     build: ../../re-anchor-agent
     image: "${RA_AGENT_IMAGE:-re-anchor-agent:local}"
     environment:
-      RA_MODEL_MODE: "${RA_MODEL_MODE:-off}"
+      RA_MODEL_MODE: "${RA_MODEL_MODE:-auto}"
       RA_MODEL_KEY_FILE: /run/secrets/model_key
-      RA_MODEL_PROVIDER: "${RA_MODEL_PROVIDER:-none}"
-      RA_MODEL_ID: "${RA_MODEL_ID:-none}"
+      RA_MODEL_PROVIDER: kimi
+      RA_MODEL_ID: "${RA_MODEL_ID:-kimi-k3.1-pro}"
     secrets: [model_key]
     networks: [services]
     healthcheck:
@@ -67,4 +67,4 @@ secrets:
   db_app:
     file: ./secrets/db_app
   model_key:
-    file: ./secrets/model_key
+    file: ../../.secrets/kimi.key

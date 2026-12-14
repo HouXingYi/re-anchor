@@ -1,5 +1,5 @@
 """Allowlist for model-facing data. Only these fields may leave the service."""
-import re
+
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -21,7 +21,7 @@ class Candidate(Strict):
 
 
 class Step(Strict):
-    action: Literal["click","select","fill","hover","scroll","key","wait","input","change"]
+    action: Literal["click", "select", "fill", "hover", "scroll", "key", "wait", "input", "change"]
     intent: Text
 
 
@@ -62,19 +62,19 @@ class Suggestion(Candidate):
 
 class Risk(Strict):
     stepNo: int = Field(ge=1)
-    risk: Literal["read","unknown","possibleWrite"]
+    risk: Literal["read", "unknown", "possibleWrite"]
     reason: Text
 
 
 class Intent(Strict):
-    kind: Literal["intent","clarify"]
+    kind: Literal["intent", "clarify"]
     intent: Text
     suggestions: list[Text] = Field(max_length=5)
     question: Text | None = None
 
 
 class Choices(Strict):
-    kind: Literal["candidates","repairProposal","noProposal","clarify","requestContext"]
+    kind: Literal["candidates", "repairProposal", "noProposal", "clarify", "requestContext"]
     candidates: list[Suggestion] = Field(max_length=12)
     question: Text
 
@@ -103,19 +103,3 @@ class ChoicesReply(Envelope, Choices):
 
 class RiskReply(Envelope, RiskReport):
     pass
-
-
-def safe_context(context: Context) -> Context:
-    """Reject documents and credentials before any provider call. Mask identifiers again."""
-    def mask(v):
-        if isinstance(v, dict):
-            return {k: (item if k in {"ref","evidenceSetId","reasonCode"} else mask(item))
-                    for k,item in v.items()}
-        if isinstance(v, list):
-            return [mask(x) for x in v]
-        if not isinstance(v, str):
-            return v
-        if re.search(r"(?i)(https?://|<[/!a-z]|(?:password|token|secret|cookie|authorization|api.key|密码|验证码)\s*[:=：]|bearer\s+|sk-[\w-]{12,})",v):
-            raise ValueError("unsafe input")
-        return re.sub(r"[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|(?i:\b(?:so|ord)[-_][\w-]{5,})|\d(?:[ -]?\d){6,}", "[已隐藏]",v)
-    return Context.model_validate(mask(context.model_dump()))

@@ -1,0 +1,126 @@
+.lab {
+  grid-template-columns: clamp(236px, 22vw, 338px) minmax(0, 1fr);
+}
+.lab-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 15px;
+}
+.lab-list,
+.lab-content {
+  overflow: auto;
+}
+.lab-list {
+  flex: 1;
+  min-height: 0;
+}
+.lab-list button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.lab-list button > div {
+  flex: 1;
+}
+.lab-list button small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.lab-list button p {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.lab-list button svg {
+  visibility: hidden;
+}
+.lab-list button:hover {
+  background: #f6f8fb;
+}
+.lab-list button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--blue);
+}
+.lab-list button[aria-pressed='true'] svg {
+  visibility: visible;
+}
+.lab-content {
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.lab-toolbar {
+  padding-bottom: 17px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lab-toolbar h2 {
+  font-size: 20px;
+  margin-top: 3px;
+}
+.lab-fixture {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  margin: 12px;
+}
+.lab-fixture header {
+  padding: 12px 18px;
+}
+.case-detail,
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.case-detail > .line:not(:first-child) {
+  margin-top: 12px;
+}
+.keys {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  max-height: 200px;
+  overflow: auto;
+}
+.keys code {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #f1f5fb;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  border: 1px solid #e3e9f3;
+  border-radius: 9px;
+  background: #fafcff;
+  padding: 14px 0;
+}
+.stats > div {
+  display: grid;
+  gap: 6px;
+  padding: 0 16px;
+  border-right: 1px solid #e5eaf2;
+}
+.stats > div:first-child {
+  color: var(--blue);
+}
+.stats > div:last-child {
+  border: none;
+}
+.stats strong {
+  font-size: clamp(16px, 1.4vw, 23px);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.35px;
+}
+.state {
+  gap: 5px;
+  font-size: 12px;
+}

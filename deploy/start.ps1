@@ -10,7 +10,7 @@ try {
             $env:PATH = "$nodeDir;$env:PATH"
         }
     }
-    foreach ($program in 'java','mvn','uv','node','pnpm') { Get-Command $program -ErrorAction Stop | Out-Null }
+    foreach ($program in 'java','mvn','uv','node','pnpm','podman') { Get-Command $program -ErrorAction Stop | Out-Null }
     node -e "const [m,n]=process.versions.node.split('.').map(Number); if(m<22||(m===22&&n<12))process.exit(1)"
     if ($LASTEXITCODE) { throw 'Node.js 22.12 or later is required.' }
     if (-not $SkipBuild) {
@@ -22,7 +22,7 @@ try {
         if ($LASTEXITCODE) { throw 'Desktop build failed' }
         uv sync --project re-anchor-agent --frozen
         if ($LASTEXITCODE) { throw 'Python setup failed' }
-        mvn -f re-anchor-server/pom.xml -B -ntp package
+        node deploy/verify-server.mjs
         if ($LASTEXITCODE) { throw 'Java build failed' }
     }
     if ($Check) { node deploy/local.mjs --check } else { node deploy/local.mjs }

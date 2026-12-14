@@ -2,6 +2,10 @@
 
 独立的浏览器端 TypeScript 匹配 SDK。发布内容为 ESM 和类型声明，入口为 `dist/index.js`。SDK 只读 DOM，不发网络请求，不启动模型，不执行页面动作。浏览器应用和内置扩展使用相同的规则与评分。
 
+## 从指纹到命中
+
+从 `src/index.ts` 的 `compile`、`query` 和 `observe` 三个入口阅读。`compiler.ts` 校验指纹，`scope.ts` 限定查找范围，`candidates.ts` 与 `scoring.ts` 负责候选和评分，`resolve.ts` 给出判定。连续页面变化由 `observe.ts` 和 `row-cache.ts` 处理。
+
 ## 接入
 
 在仓库根目录运行 `pnpm --filter @re-anchor/matcher build`。工作区内可声明依赖 `"@re-anchor/matcher": "workspace:*"`。独立集成时可进入本目录执行 `pnpm pack`，将生成的包作为依赖安装到接入工程，使用该工程的浏览器打包器构建。运行时需要现代浏览器支持结构化克隆、弱引用和 MutationObserver。

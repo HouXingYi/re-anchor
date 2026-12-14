@@ -1,0 +1,9 @@
+**/dist/
+**/node_modules/
+**/target/
+**/.venv/
+.local/
+docs/
+out/
+**/*.lock
+pnpm-lock.yaml

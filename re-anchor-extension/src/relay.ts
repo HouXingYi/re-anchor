@@ -19,7 +19,7 @@ function connect() {
   })
   bridge.report({ kind: 'ready' })
 }
-bridge.listen(command => {
+bridge.listen((command) => {
   if (command.kind !== 'command') return
   if (port) port.postMessage(command)
   else bridge.report({ ...command, kind: 'result', ok: false, error: 'RELAY_DISCONNECTED' })

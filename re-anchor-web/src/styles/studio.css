@@ -1,0 +1,181 @@
+.launch,
+.fatal {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 30px;
+}
+.studio {
+  display: grid;
+  grid-template-rows: 60px minmax(0, 1fr);
+  height: 100%;
+  background: var(--paper);
+}
+.nav {
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: clamp(18px, 3.4vw, 68px);
+  background: white;
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  font-size: 19px;
+  letter-spacing: -0.65px;
+  font-weight: 750;
+  gap: 10px;
+  white-space: nowrap;
+}
+.brand > span {
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  border-radius: 9px;
+  color: white;
+  background: #285ee8;
+  box-shadow: 0 2px 4px #275be624;
+}
+.nav nav {
+  display: flex;
+  height: 100%;
+  gap: clamp(8px, 1.3vw, 24px);
+}
+.nav nav button {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: #53627a;
+}
+.nav nav button[aria-pressed='true'],
+.nav nav button:hover {
+  color: var(--blue);
+}
+.nav nav button[aria-pressed='true']:after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 6px;
+  right: 6px;
+  border-radius: 3px 3px 0 0;
+  height: 3px;
+  background: var(--blue);
+}
+.nav nav button:disabled {
+  color: #a0aaba;
+}
+.nav sup {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #ffeae6;
+  color: #c2462c;
+}
+.nav-tools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+}
+.environment {
+  width: clamp(135px, 11vw, 190px);
+}
+.environment .ant-select-prefix,
+.toolbar svg,
+.lab-nav .ant-input-prefix {
+  color: #607189;
+}
+.workspace,
+.lab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 28.4vw, 444px);
+  gap: 12px;
+  padding: 12px;
+  min-height: 0;
+}
+.workspace.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.browser,
+.panel,
+.lab-nav,
+.lab-content,
+.lab-fixture {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  box-shadow: 0 1px 3px #13274b05;
+}
+.browser {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.toolbar {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 9px;
+  border-bottom: 1px solid #e5eaf2;
+}
+.toolbar .ant-btn {
+  flex-shrink: 0;
+  width: 30px;
+  height: 32px;
+}
+.toolbar .ant-btn.fixture-link {
+  width: auto;
+  padding: 0 8px;
+  color: var(--blue);
+  font-size: 12px;
+}
+.toolbar .address {
+  flex: 1;
+  border-radius: 8px;
+  background: #f3f6fa;
+  min-width: 0;
+  border: 1px solid #e7edf5;
+  box-shadow: none;
+  margin: 0 5px;
+}
+.toolbar .address:focus-within {
+  background: white;
+  border-color: #89adff;
+}
+.toolbar .ant-input-prefix {
+  margin-right: 9px;
+}
+.address input {
+  color: #374b67;
+}
+.go {
+  display: flex;
+  align-items: center;
+}
+.viewport,
+.viewport-hint {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  min-height: 0;
+}
+.viewport-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  color: #8190a7;
+  gap: 10px;
+  background: #fcfdff;
+}

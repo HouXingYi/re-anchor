@@ -2,6 +2,12 @@
 
 供桌面端加载的 Manifest V3 扩展。以 `@re-anchor/matcher` 为唯一匹配引擎，构建时打包到内容脚本。扩展没有模型密钥、业务服务地址或发送页面内容的网络请求。
 
+## 按业务链路阅读
+
+- 宿主与页面通过 `relay.ts`、`worker.ts` 和 `channel.ts` 通信。`routes.ts` 解析文档路径，回包类型与 Electron 共享 [relay.d.ts](../contracts/relay.d.ts)。
+- `content.ts` 分发命令，`recorder.ts` 录制动作，`locator.ts`、`anchors.ts` 与 `strategies.ts` 负责提取指纹和候选。
+- `proposal.ts` 生成本地修复提案，`overlay.ts` 绘制高亮，`actions.ts` 与 `assertions.ts` 处理已授权步骤和验证。
+
 ## 构建与验证
 
 在仓库根目录执行。Playwright 浏览器已经安装时可以省略第一行。

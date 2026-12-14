@@ -1,22 +1,22 @@
 # Re:Anchor 首版验收记录
 
-2026-12-13 · Windows x64 · [执行计划](execution-plan.md) · [启动与演示](../README.md) · [PRD](prd.md)
+2026-12-14 · Windows x64 · [执行计划](execution-plan.md) · [启动与演示](../README.md) · [PRD](prd.md)
 
-七个工程、共享契约与部署脚本已落地。合成订单流程在真实 Electron 中完成了采集、判定、发布、授权回放、拒绝错误匹配、修复复验和版本回退。这个结论适用于本机开发版本。真实站点、外部推理质量和容器交付仍须单独验收。
+七个工程、共享契约与部署脚本已落地。合成订单流程在真实 Electron 中完成了采集、判定、发布、授权回放、拒绝错误匹配、修复复验和版本回退。这个结论适用于本机开发版本。真实站点、外部推理质量和全容器交付仍须单独验收。
 
 ## 可复现结果
 
 | 检查 | 本次结果 | 复现方式 |
 | --- | --- | --- |
-| 五个 TypeScript 工程 | 构建、类型检查通过。SDK 7、内置扩展 4、工作台 13、测试站点 14、桌面 5，共 43 项通过 | `pnpm build`、`pnpm typecheck`、`pnpm test` |
-| Java 服务 | 11 项在 H2 和独立 MySQL 8.4.13 上各跑一次。V1、V2 迁移成功。验证版本冲突、证据过期、执行权、回执去重、未决复核、定时合并、审批、用例和 AI 任务 | [Java 说明](../re-anchor-server/README.md) |
-| Python Agent | 11 项通过。校验数据范围、候选归属、风险、不可用与异常输入。真实 Pydantic AI 和 OpenAI 客户端使用内存传输层模拟服务商 | `uv run --directory re-anchor-agent --frozen python -m pytest -q` |
+| 五个 TypeScript 工程 | 构建、类型检查通过。SDK 9、内置扩展 4、工作台 31、测试站点 16、桌面 7，共 67 项通过 | `pnpm build`、`pnpm typecheck`、`pnpm test` |
+| Java 服务 | 15 项通过，含 12 项业务流程和 3 项 Agent 边界测试。业务流程分别用独立 Podman MySQL 8.4 和测试 H2 验证。V1、V2 迁移成功。验证版本冲突、证据过期、执行权、回执去重、未决复核、定时合并、审批、用例和 AI 任务 | `pnpm check:server` · [Java 说明](../re-anchor-server/README.md) |
+| Python Agent | 20 项通过。校验数据范围、候选归属、风险、不可用与异常输入。通过实际 Pydantic AI 客户端和模拟 HTTP 响应检查 Kimi K3.1 Pro 的四类请求、结构化输出、密钥重载及模型列表检查 | `uv run --directory re-anchor-agent --frozen python -m pytest -q` |
 | Electron 45.7.0 | 两分区合成 Cookie 隔离与单独清除。七步路径、重排后的回放、点选无副作用、真实点击屏蔽与解除、快照、双层跨源 iframe 与双层 Open Shadow DOM | `pnpm smoke` |
-| Electron、Java、Python | 隔离 MySQL 联测和 H2 临时库联测均通过。验证了写入、AI 引用返回、敏感字段拒绝、动作回执、定时补执行和版本恢复。真实 React 工作台通过 preload 与主进程交互，另验证了高亮、确认、屏蔽、授权、L2 审核、批量报告落库和现场样本复验 | `.\deploy\start.ps1 -Check` 可复现 H2 版本。使用专用临时数据，模型为固定回包 |
+| Electron、Java、Python | 通过临时 Podman MySQL 联测。验证了写入、AI 引用返回、敏感字段拒绝、动作回执、定时补执行和版本恢复。真实 React 工作台通过 preload 与主进程交互，另验证了高亮、确认、屏蔽、授权、L2 审核、批量报告落库和现场样本复验 | `.\deploy\start.ps1 -Check`。使用专用临时数据，模型为固定回包 |
 | Windows 便携开发版 | 已生成并由 Playwright 实际启动，确认打包模式、工作台通信、内置扩展和开始录制。无签名和安装器 | `pnpm package:win` 后执行 `node deploy/local.mjs --check-package` |
 | 共享协议与部署 | 指纹 JSON Schema 正反样本结果正确。生成 Java 46 个业务操作、健康检查和 Agent OpenAPI。Compose YAML 可解析，密钥初始化重跑保留原值，备份恢复脚本通过离线校验和拒绝覆盖测试 | [契约](../contracts/README.md) · [备份恢复](../deploy/compose/BACKUP.md) |
 
-服务端测试对同一套用例在两种数据库上复跑。上述数字不把同一个测试因复跑计作新增测试。工作台生产构建有约 1 MB 的 JavaScript 主包体积提示。SDK 独立包已输出为 `out/re-anchor-matcher-0.1.0.tgz`。便携版和测试日志是本机构建产物，由 Git 忽略。
+服务端测试对同一套用例在两种数据库上复跑。上述数字不把同一个测试因复跑计作新增测试。工作台构建分别输出应用、React、Ant Design 和其他组件。SDK 独立包已输出为 `out/re-anchor-matcher-0.1.0.tgz`。便携版和测试日志是本机构建产物，由 Git 忽略。
 
 ## 首次场景判定
 
@@ -54,6 +54,6 @@
 ## 运行限制与交付状态
 
 - 首版只加载 Electron 内置扩展。业务视图默认拒绝弹窗和权限请求，依赖第三方弹窗登录、设备授权的站点需要进一步适配。
-- 正式数据库选 MySQL。开发脚本提供 H2 本地模式用于快速启动。当前机器没有 Docker，容器镜像未构建，备份卷未做真实恢复演练。密钥文件和应用数据没有纳入仓库。
-- 未调用真实付费模型，未操作用户登录的站点。所有自动化业务数据来自本机合成页面。脱敏不能保证排除所有业务文本，样本保存和外部推理前仍需审核。
-- 本地 Git 仓库已初始化，未提交、推送或发布。联测用的 Java、Python、临时 MySQL 及浏览器进程在验证后停止。
+- 日常启动直接使用 Podman MySQL，H2 仅供独立测试。可选的全容器方案已验证 Compose 配置，未构建对应的 Java 和 Python 镜像，备份卷未做真实恢复演练。密钥文件和应用数据没有纳入仓库。
+- `pnpm check:kimi` 已通过账户模型列表检查。Kimi K3.1 Pro 对一条虚构的商品行编辑样例返回 HTTP 200 和可解析的 `clarify`，耗时约 11.1 秒。模型将“包含新增商品”扩大到额外按钮并询问截图。随后按操作分开提示词，限定新增行范围及反馈方式。修订后只做了本地请求测试，尚未复测真实推理效果。未操作用户登录的站点。所有自动化业务数据来自本机合成页面。脱敏不能保证排除所有业务文本，样本保存和外部推理前仍需审核。
+- 自动化检查使用临时数据库和浏览器分区。日常工作台使用持久 MySQL 卷，关闭工作台后容器继续运行。

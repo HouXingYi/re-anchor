@@ -8,7 +8,11 @@ export function accessibleName(element: Element) {
   const aria = element.getAttribute('aria-label')
   if (!element.hasAttribute('aria-labelledby')) {
     if (aria?.trim()) return normalized(aria)
-    if (!element.children.length && element.matches('button, a, [role="button"], [role="option"]') && element.textContent?.trim()) {
+    if (
+      !element.children.length &&
+      element.matches('button, a, [role="button"], [role="option"]') &&
+      element.textContent?.trim()
+    ) {
       return normalized(element.textContent)
     }
   }
@@ -27,22 +31,36 @@ export function visible(el: Element) {
 
 export function satisfies(el: Element, rule: Feature, boundary: Element | DomRoot): boolean {
   switch (rule.kind) {
-    case 'role': return roleOf(el) === rule.equals
-    case 'tag': return el.localName === rule.equals
-    case 'text': return normalized(el.textContent || '') === normalized(rule.equals)
-    case 'name': return accessibleName(el) === normalized(rule.equals)
-    case 'attribute': return el.getAttribute(rule.name) === rule.equals
+    case 'role':
+      return roleOf(el) === rule.equals
+    case 'tag':
+      return el.localName === rule.equals
+    case 'text':
+      return normalized(el.textContent || '') === normalized(rule.equals)
+    case 'name':
+      return accessibleName(el) === normalized(rule.equals)
+    case 'attribute':
+      return el.getAttribute(rule.name) === rule.equals
     case 'ancestor': {
       const ancestor = el.parentElement?.closest(rule.css)
       return !!ancestor && boundary.contains(ancestor)
     }
-    case 'adjacent': return [el.nextElementSibling, el.previousElementSibling].some(s => s?.matches(rule.css) && boundary.contains(s))
-    case 'descendant': return !!el.querySelector(rule.css)
-    case 'visible': return visible(el) === rule.equals
-    case 'self': return el.matches(rule.css)
-    case 'not': return !satisfies(el, rule.condition, boundary)
-    case 'all': return rule.conditions.every(c => satisfies(el, c, boundary))
-    case 'any': return rule.conditions.some(c => satisfies(el, c, boundary))
+    case 'adjacent':
+      return [el.nextElementSibling, el.previousElementSibling].some(
+        (s) => s?.matches(rule.css) && boundary.contains(s),
+      )
+    case 'descendant':
+      return !!el.querySelector(rule.css)
+    case 'visible':
+      return visible(el) === rule.equals
+    case 'self':
+      return el.matches(rule.css)
+    case 'not':
+      return !satisfies(el, rule.condition, boundary)
+    case 'all':
+      return rule.conditions.every((c) => satisfies(el, c, boundary))
+    case 'any':
+      return rule.conditions.some((c) => satisfies(el, c, boundary))
   }
 }
 
@@ -56,12 +74,12 @@ export function validateCSS(plan: Plan, doc: Document) {
   } catch (error) {
     throw new MatcherError('INVALID_SELECTOR', String(error))
   }
-  if (!cache) checked.set(doc, cache = new WeakSet())
+  if (!cache) checked.set(doc, (cache = new WeakSet()))
   cache.add(plan)
 }
 
 export function walkRoots(plan: Plan, base: DomRoot) {
-  const doc = base.ownerDocument ?? base as Document
+  const doc = base.ownerDocument ?? (base as Document)
   validateCSS(plan, doc)
   const { scope } = plan.bundle
   const url = doc.location
@@ -72,13 +90,19 @@ export function walkRoots(plan: Plan, base: DomRoot) {
   let root = base
   for (const [index, hop] of scope.roots.entries()) {
     const hosts = root.querySelectorAll(hop.host.css)
-    if (hosts.length !== 1) return { roots, error: hosts.length ? 'AMBIGUOUS_ROOT' : 'ROOT_UNAVAILABLE', index }
+    if (hosts.length !== 1)
+      return { roots, error: hosts.length ? 'AMBIGUOUS_ROOT' : 'ROOT_UNAVAILABLE', index }
     const host = hosts[0]
-    const child = hop.kind === 'openShadow' ? host.shadowRoot : (host as HTMLIFrameElement).contentDocument
+    const child =
+      hop.kind === 'openShadow' ? host.shadowRoot : (host as HTMLIFrameElement).contentDocument
     if (!child) return { roots, error: 'ROOT_UNAVAILABLE', index }
     if (hop.kind === 'frame') {
       const target = (child as Document).location
-      if (!target || target.origin !== hop.origin || (hop.pathHint && !target.pathname.startsWith(hop.pathHint))) {
+      if (
+        !target ||
+        target.origin !== hop.origin ||
+        (hop.pathHint && !target.pathname.startsWith(hop.pathHint))
+      ) {
         return { roots, error: 'ROOT_UNAVAILABLE', index }
       }
     }
