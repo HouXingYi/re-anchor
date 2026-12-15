@@ -1,13 +1,15 @@
-import { WebContentsView } from 'electron'
+import { BrowserWindow, WebContentsView } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Route } from '../../contracts/relay'
-import { address, Emit, Input, until } from './common'
+import { address, Emit, Input, until, sleep } from './common'
+import { installNavigation } from './navigation'
+import { cropArea, type ActiveTarget } from './policies'
 import { BrowserProfile, log, partition, sandbox } from './profile'
 
-const captureCommands = new Set(['capture.start', 'capture.stop', 'capture.pick', 'capture.cancel'])
 const pageEvents = new Set([
   'capture.picked',
-  'capture.step',
+  'policy.status',
+  'policy.observation',
   'matcher.changed',
   'matcher.stale',
   'matcher.blocked',
@@ -19,8 +21,10 @@ const pageEvents = new Set([
 export class Page {
   tab?: number
   readonly view: WebContentsView
-  private recording = false
   private picking = false
+  private selectTargets?: (url: string) => ActiveTarget[]
+  private applied = ''
+  private generation = 0
   get wc() {
     return this.view.webContents
   }
@@ -29,7 +33,6 @@ export class Page {
   }
   constructor(
     readonly profile: BrowserProfile,
-    readonly readonlyMode: boolean,
     private emit: Emit,
   ) {
     profile.attach(this)
@@ -38,41 +41,42 @@ export class Page {
         ...sandbox,
         session: partition(profile.env),
         backgroundThrottling: false,
-        disableDialogs: readonlyMode,
       },
     })
-    this.wc.setWindowOpenHandler(() => ({ action: 'deny' }))
-    const check = (e: Electron.Event, url: string) => {
-      try {
-        address(url)
-      } catch {
-        e.preventDefault()
-      }
-    }
-    this.wc.on('will-navigate', check)
-    this.wc.on('will-redirect', check)
-    if (readonlyMode) {
-      this.wc.on('before-input-event', (e) => e.preventDefault())
-      this.wc.on('before-mouse-event', (e) => e.preventDefault())
-    }
+    installNavigation(this.wc, {
+      canFollow: () =>
+        !this.picking &&
+        this.view.getVisible() &&
+        BrowserWindow.getAllWindows().some((window) =>
+          window.contentView.children.includes(this.view),
+        ),
+    })
     this.wc.on('will-prevent-unload', (e) => e.preventDefault())
     this.wc.on('did-start-loading', () => this.changed())
     this.wc.on('did-stop-loading', () => this.changed())
     this.wc.on('page-title-updated', () => this.changed())
-    this.wc.on('did-navigate-in-page', () => this.changed())
+    this.wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
+      if (isMainFrame) this.changed()
+    })
+    this.wc.on('did-navigate', () => this.changed())
     this.wc.on('console-message', ({ message }) => log('网页', message))
   }
   changed() {
     if (this.wc.isDestroyed()) return
+    this.refreshPolicy()
     this.emit('view.changed', {
       url: this.wc.getURL(),
       title: this.wc.getTitle(),
       loading: this.wc.isLoadingMainFrame(),
+      canGoBack: this.wc.navigationHistory.canGoBack(),
+      canGoForward: this.wc.navigationHistory.canGoForward(),
     })
   }
   async bind(origin: string) {
     const handshake = origin + '/handshake?nonce=' + randomUUID()
     await this.wc.loadURL(handshake)
+    // The extension handshake is internal and must never appear as a Back destination.
+    this.wc.once('did-navigate', () => this.wc.navigationHistory.clear())
     this.tab = await until(
       () =>
         [...this.profile.routes.values()].find((r) => r.url === handshake && r.frame === 0)?.tab,
@@ -83,7 +87,10 @@ export class Page {
   async navigate(url: string) {
     const previousEpoch = this.main?.documentEpoch
     const oldUrl = this.wc.getURL().split('#')[0]
-    await this.wc.loadURL(address(url))
+    const target = address(url)
+    await this.wc.loadURL(target).catch((error) => {
+      if (error.code !== 'ERR_ABORTED') throw error
+    })
     await until(
       () => {
         const route = this.main
@@ -95,11 +102,34 @@ export class Page {
     )
     this.changed()
   }
+
+  policies(select: (url: string) => ActiveTarget[]) {
+    this.selectTargets = select
+    this.applied = ''
+    this.refreshPolicy()
+  }
+
+  private refreshPolicy() {
+    const route = this.main
+    if (!route || !this.selectTargets || this.wc.isDestroyed()) return
+    const url = this.wc.getURL()
+    const signature = route.documentEpoch + ' ' + url
+    if (this.applied === signature || !url.startsWith('http')) return
+    this.applied = signature
+    const targets = this.selectTargets(url)
+    const generation = ++this.generation
+    void this.profile.send(route, 'policy.apply', { targets, url }).catch((e) => {
+      if (generation === this.generation) {
+        this.applied = ''
+        if (this.main === route)
+          this.emit('service.error', { message: '无法更新屏蔽规则，' + e.message })
+      }
+    })
+  }
+
   sync(route: Route) {
-    void (async () => {
-      if (this.recording) await this.profile.send(route, 'capture.start')
-      if (this.picking) await this.profile.send(route, 'capture.pick')
-    })().catch((error) => log('采集状态同步失败', error.message))
+    if (!route.frame) this.refreshPolicy()
+    if (this.picking) void this.profile.send(route, 'capture.pick').catch((e) => log(e.message))
   }
   onEvent(type: string, payload: unknown) {
     if (type === 'capture.picked' || type === 'capture.cancelled') {
@@ -108,28 +138,52 @@ export class Page {
         () => {},
       )
     }
-    if (type === 'capture.step' && !this.recording) return
+    if (type === 'policy.error')
+      this.emit('service.error', { message: '有一条元素指纹无法应用，请检查其选择器和范围。' })
     if (pageEvents.has(type)) this.emit(type, payload)
   }
-  async command(method: string, payload: Input = {}) {
-    if (!this.main) throw Error('页面尚未就绪')
-    if (!captureCommands.has(method)) return this.profile.send(this.main, method, payload)
-    return this.broadcastCapture(method, payload)
-  }
-  private async broadcastCapture(method: string, payload: Input) {
-    if (this.readonlyMode) throw Error('回放页面禁止采集')
-    if (method === 'capture.start') this.recording = true
-    if (method === 'capture.stop') this.picking = false
-    if (method === 'capture.pick') this.picking = true
-    if (method === 'capture.cancel') this.picking = false
-    const frames = [...this.profile.routes.values()].filter((r) => r.tab === this.tab)
-    // The content script flushes a pending post-action observation before
-    // acknowledging stop. Keep accepting it until all frames have replied.
-    try {
-      return (await Promise.all(frames.map((r) => this.profile.send(r, method, payload))))[0]
-    } finally {
-      if (method === 'capture.stop') this.recording = false
+  async viewport() {
+    // On Windows a just-resized native view can temporarily have no compositor surface.
+    for (const delay of [0, 80, 240]) {
+      if (delay) {
+        await sleep(delay)
+        this.wc.invalidate()
+      }
+      const image = await this.wc.capturePage().catch(() => undefined)
+      if (image && !image.isEmpty()) return image
     }
+    throw Error('无法读取页面截图，请恢复窗口后重试')
+  }
+  async command(method: string, payload: Input = {}): Promise<Input> {
+    if (['capture.stop', 'capture.cancel', 'capture.pick'].includes(method)) {
+      this.picking = method === 'capture.pick'
+      const frames = [...this.profile.routes.values()].filter((frame) => frame.tab === this.tab)
+      if (this.picking && !frames.length) throw Error('页面尚未连接')
+      await Promise.all(frames.map((r) => this.profile.send(r, method, payload)))
+      return {}
+    }
+    const route = this.main
+    if (!route) throw Error('页面尚未就绪')
+    if (method === 'capture.snapshot') {
+      const url = this.wc.getURL()
+      const [snapshot, image] = await Promise.all([
+        this.profile.send(route, method, payload),
+        this.viewport(),
+      ])
+      if (this.main !== route || url !== this.wc.getURL()) throw Error('页面已经改变，请重新点选')
+      const size = image.getSize()
+      const zoom = this.wc.getZoomFactor()
+      const area = snapshot.rect && cropArea(snapshot.rect, size, zoom)
+      const jpg = (part: Electron.NativeImage) =>
+        'data:image/jpeg;base64,' + part.toJPEG(85).toString('base64')
+      return {
+        ...snapshot,
+        url,
+        viewport: image.isEmpty() ? undefined : jpg(image),
+        crop: area ? jpg(image.crop(area)) : undefined,
+      }
+    }
+    return this.profile.send(route, method, payload)
   }
   close() {
     this.profile.detach(this)

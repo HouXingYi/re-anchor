@@ -13,7 +13,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 public class HttpBoundary extends OncePerRequestFilter {
-    static final int MAX_REQUEST_BYTES = 2 * 1024 * 1024;
+    public static final int MAX_REQUEST_BYTES = 16 * 1024 * 1024;
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     static final String REQUEST_ID = "X-Request-Id";
     private static final Set<String> HOSTS = Set.of("localhost", "127.0.0.1", "[::1]", "::1");
@@ -55,7 +55,7 @@ public class HttpBoundary extends OncePerRequestFilter {
             return false;
         }
         if (request.getContentLengthLong() > MAX_REQUEST_BYTES) {
-            reject(response, 413, "TOO_LARGE", "请求体超过 2 MiB");
+            reject(response, 413, "TOO_LARGE", "请求体超过 16 MiB");
             return false;
         }
         return true;

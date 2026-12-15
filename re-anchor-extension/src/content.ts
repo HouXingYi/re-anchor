@@ -1,90 +1,38 @@
-import { compile, createDOMAdapter, sdkVersion, type DomRoot, type Plan } from '@re-anchor/matcher'
+import { createDOMAdapter, sdkVersion } from '@re-anchor/matcher'
 import { requiresLogin } from './auth'
-import { replayer } from './actions'
-import { check } from './assertions'
 import { documentChannel } from './channel'
-import { describe, snapshot } from './evidence'
-import { localRoot } from './anchors'
+import { snapshot } from './evidence'
+import { previewSession } from './preview'
 import { overlay } from './overlay'
-import { recorder } from './recorder'
+import { picker } from './picker'
+import { policyGuards } from './guards'
 import { propose } from './proposal'
-import { randomId, type Command, type Payload } from './wire'
+import { randomId, type Command } from './wire'
 
 const documentEpoch = randomId()
 const adapter = createDOMAdapter(document, { epoch: documentEpoch })
 const display = overlay()
-const replay = replayer(adapter)
-const { report, scope } = documentChannel(documentEpoch, run)
-const recording = recorder(report, scope, display.hover, adapter)
-let blocked: Plan | undefined
-let release: (() => void) | undefined
-let previewActive = false
-let revision = 0
+const { report, scope, refreshFrames, frameViews } = documentChannel(
+  documentEpoch,
+  run,
+  revoke,
+  (node) => guards.blocked(node),
+  (covered) => guards.frameCover(covered),
+)
+const guards = policyGuards(adapter, display, report, refreshFrames)
+const selection = picker(documentEpoch, report, scope, display.hover, adapter, guards.blocked)
+const previews = previewSession(adapter, display, (contextRevision) => {
+  report('matcher.stale', { documentEpoch, contextRevision })
+})
 
-function affectsPage(record: MutationRecord) {
-  // 忽略自身高亮层的挂载、卸载和属性变化，避免预览使自己失效。
-  if (record.target === display.host) return false
-  if (record.type !== 'childList') return true
-  return [...record.removedNodes, ...record.addedNodes].some((node) => node !== display.host)
-}
-
-function invalidate(records: MutationRecord[]) {
-  if (!records.some(affectsPage)) return
-  revision++
-  display.update()
-  if (previewActive) {
-    previewActive = false
-    display.preview([])
-    report('matcher.stale', { documentEpoch, contextRevision: revision })
-  }
-}
-const monitor = new MutationObserver(invalidate)
-const watch = (root: DomRoot) =>
-  monitor.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
-watch(document)
-
-function preview(payload: Payload) {
-  const plan = compile(payload.fingerprint!)
-  const result = adapter.query(plan, payload.cssOnly ? 'css' : 'verify')
-  const evidence = describe(result, adapter, plan.bundle)
-  monitor.disconnect()
-  watch(document)
-  if (plan.bundle.scope.roots.length) {
-    try {
-      localRoot(plan.bundle.scope, watch)
-    } catch {
-      /* SDK 已在结果中标明不可达根。 */
-    }
-  }
-  previewActive = true
-  display.preview(evidence.nodes)
-  return { ...evidence.report, contextRevision: revision }
-}
-
-function setBlocking(payload: Payload) {
-  const plan = payload.enabled ? compile(payload.fingerprint!) : undefined
-  release?.()
-  release = undefined
-  display.watch([])
-  blocked = plan
-  if (plan)
-    release = adapter.observe(plan, (delta) => {
-      const { nodes, report: result } = describe(delta.current, adapter, plan.bundle)
-      display.watch(nodes)
-      report('matcher.changed', {
-        ...result,
-        added: delta.added.length,
-        removed: delta.removed.length,
-      })
-    })
-  return { enabled: !!plan }
+function revoke() {
+  previews.clear()
+  selection.cancel()
+  guards.preview()
 }
 
 function authenticationRequired(method: string) {
-  replay.revoke()
-  previewActive = false
-  display.preview([])
-  if (method === 'replay.check') return { passed: false, reason: 'AUTH_EXPIRED' }
+  revoke()
   if (method === 'matcher.propose') return { candidates: [] }
   if (method === 'capture.snapshot') throw Error('AUTH_EXPIRED')
   return {
@@ -96,7 +44,7 @@ function authenticationRequired(method: string) {
     missingUnits: [],
     targets: [],
     documentEpoch,
-    contextRevision: revision,
+    contextRevision: previews.revision(),
     sdkVersion,
   }
 }
@@ -105,52 +53,45 @@ function run(command: Command) {
   if (command.documentEpoch !== documentEpoch) throw Error('STALE_DOCUMENT')
   const payload = command.payload ?? {}
   if (
-    [
-      'replay.locate',
-      'replay.check',
-      'matcher.preview',
-      'matcher.propose',
-      'capture.snapshot',
-    ].includes(command.method) &&
-    requiresLogin(payload.locator?.scope ?? payload.fingerprint?.scope ?? payload.assertion?.scope)
-  ) {
+    ['matcher.preview', 'matcher.propose', 'capture.snapshot'].includes(command.method) &&
+    requiresLogin(payload.fingerprint?.scope)
+  )
     return authenticationRequired(command.method)
-  }
-  if (command.routeUnavailable) throw Error('ROOT_UNAVAILABLE')
   switch (command.method) {
-    case 'capture.start':
-      recording.start()
+    case 'capture.discover':
+      return { ...selection.discover(payload.intent), frames: frameViews() }
+    case 'capture.resolve':
+      return selection.resolve(payload.groups ?? [], payload.intent ?? '')
+    case 'capture.layer':
+      return selection.layer(payload.id ?? '')
+    case 'matcher.previewGroup': {
+      const fingerprints = payload.fingerprints ?? []
+      if (fingerprints.some((fp) => requiresLogin(fp.scope)))
+        return { results: fingerprints.map(() => authenticationRequired(command.method)) }
+      return previews.previewGroup(fingerprints)
+    }
+    case 'capture.pick':
+      selection.pick()
       break
     case 'capture.stop':
-      recording.stop()
-      break
-    case 'capture.pick':
-      recording.pick()
-      break
     case 'capture.cancel':
-      recording.cancel()
+      selection.cancel()
       break
     case 'capture.snapshot':
-      return snapshot(payload.fingerprint!)
+      return snapshot(adapter, payload.fingerprint, selection.selected())
     case 'matcher.propose':
       return propose(payload.fingerprint!, adapter)
     case 'matcher.preview':
-      return preview(payload)
+      return previews.preview(payload)
     case 'matcher.clear':
-      previewActive = false
-      display.preview([])
-      monitor.disconnect()
-      watch(document)
+      previews.clear()
+      guards.preview()
       break
     case 'matcher.block':
-      return setBlocking(payload)
-    case 'replay.locate':
-      return replay.locate(payload)
-    case 'replay.perform':
-      return replay.perform(payload)
-    case 'replay.check':
-      if (!payload.assertion) throw Error('INVALID_ASSERTION')
-      return check(payload.assertion)
+      return guards.preview(payload.enabled ? payload.fingerprint : undefined, payload.mode)
+    case 'policy.apply':
+      guards.apply(payload.targets ?? [], payload.visit ?? documentEpoch)
+      break
     default:
       throw Error('UNKNOWN_METHOD')
   }
@@ -172,6 +113,9 @@ for (const type of [
   'keyup',
   'beforeinput',
   'submit',
+  'dragstart',
+  'drop',
+  'paste',
 ]) {
   addEventListener(
     type,
@@ -179,15 +123,17 @@ for (const type of [
       const path = event.composedPath()
       const target = path.find((node) => node instanceof Element)
       if (!target) return
-      if (!recording.picking() && blocked && adapter.checkTarget(blocked, path) === 'match') {
+      if (
+        guards.intercept(event, path) &&
+        !(event instanceof KeyboardEvent && ['Escape', 'Tab'].includes(event.key))
+      ) {
         event.preventDefault()
         event.stopImmediatePropagation()
-        if (['click', 'auxclick', 'keydown', 'contextmenu', 'submit'].includes(type)) {
+        if (['click', 'auxclick', 'keydown', 'contextmenu', 'submit'].includes(type))
           report('matcher.blocked', { type, documentEpoch })
-        }
         return
       }
-      recording.handle(event, target)
+      selection.handle(event, target)
     },
     { capture: true, passive: false },
   )

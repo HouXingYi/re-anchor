@@ -1,4 +1,4 @@
-import { satisfies } from './dom.js'
+import { createCandidateMatcher } from './dom.js'
 import { rank, type Rank } from './scoring.js'
 import type { Boundary, UnitMap } from './scope.js'
 import type { FingerprintV1, VerificationEvidence } from './types.js'
@@ -12,9 +12,15 @@ export function querySelectors(root: Boundary, selectors: string[]) {
 }
 
 function fallbackSelector(target: FingerprintV1['target']) {
+  // 必须由候选本身满足的选择器可先行收窄搜索。大型链接列表无需逐个遍历
+  // 页面上的所有链接才知道它们无法满足同一个硬约束。
+  const self = target.must.find((rule) => rule.kind === 'self')
+  if (self?.kind === 'self' && !self.css.includes(':scope')) return self.css
   const role = target.must.find((rule) => rule.kind === 'role')
-  if (role?.kind === 'role' && role.equals === 'button') return 'button,input,[role="button"]'
-  if (role?.kind === 'role' && role.equals === 'link') return 'a,[role="link"]'
+  // 这里仅缩小候选范围。原生语义和多值 role 的最终判断统一由 getRole 处理。
+  if (role?.kind === 'role' && role.equals === 'button')
+    return 'button,input,summary,[role~="button"]'
+  if (role?.kind === 'role' && role.equals === 'link') return 'a,area,[role~="link"]'
   return '*'
 }
 
@@ -29,6 +35,7 @@ export function candidateSearch(
   budget: number,
 ) {
   const direct = new Map<Boundary, Element[]>()
+  const satisfies = createCandidateMatcher()
   const fallback = fallbackSelector(target)
   const rowOf = (el: Element) => (units ? el.closest(units.css) : area)
 
@@ -74,6 +81,15 @@ export function candidateSearch(
       for (const el of direct.get(boundary) ?? []) consider(el, true)
     } else {
       for (const css of target.css) {
+        // querySelectorAll 不包含查询根。整块模块既是区域又是目标，事件路径
+        // 也须检查该节点本身，才能与全量预览对同一后代点击作出一致判断。
+        if (
+          !units &&
+          boundary.nodeType === 1 &&
+          !css.includes(':scope') &&
+          (boundary as Element).matches(css)
+        )
+          consider(boundary as Element, true)
         for (const el of boundary.querySelectorAll(css)) consider(el, true)
       }
     }

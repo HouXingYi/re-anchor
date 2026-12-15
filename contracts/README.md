@@ -1,8 +1,17 @@
-# 共享契约
+# Re:Anchor 协议索引
 
-- `fingerprint/v1.schema.json` 约束用于传输的指纹对象。正反样本分别在 `example.json` 和 `invalid.json`。还需经过 SDK 编译与 Java 发布校验，核对身份字段、作用域、覆盖策略以及特征数量、深度与权重。
-- `agent/openapi.json` 由 `re-anchor-agent` 下 `uv run --frozen python ../contracts/agent/export.py` 生成。仅 Java 调用，禁止网页直接访问。页面资料只发白名单字段。模型只能引用请求中的候选，不能发送脚本、浏览器动作或发布命令。
-- `server/` 定义桌面到业务服务的接口。桌面主进程固定请求本机服务，写入附请求标识和幂等键。授权、运行、步骤核验与释放控制权需按顺序进行。
-- Electron 与扩展共享的文档路由和回包类型在 `relay.d.ts`，扩展命令及动作定义在 `re-anchor-extension/src/wire.ts`。中继绑定浏览器分区、标签、Frame 与文档代次，过时回包失效。SDK 的公开输入、结果和观察事件见 `re-anchor-matcher/src/types.ts`。
+| 文件 | 作用 |
+| --- | --- |
+| [policy.d.ts](policy.d.ts) | 工作台、桌面、访问策略和 AI 建议的数据结构。注释中的业务路径相对于 /api/v1 |
+| [relay.d.ts](relay.d.ts) | 扩展中继事件和文档标识 |
+| [fingerprint/v1.schema.json](fingerprint/v1.schema.json) | SDK 与服务端共用的指纹 JSON 结构。格式版本 1，匹配策略 dom-v1 |
+| [server/openapi.json](server/openapi.json) | Spring Boot 接口、请求头、写入幂等键和错误响应 |
+| [agent/openapi.json](agent/openapi.json) | Python 结构化分析请求和响应 |
 
-升级指纹结构时同步调整两个校验器、JSON Schema、正反样本和浏览器回归。编译失败的旧版本不可降级为纯 CSS 执行。
+仅工作台主文档可以通过受限 IPC 操作主进程。网页不持有密钥、Java 写接口或 Python 客户端。策略启用时由宿主按完整网址筛选，`policy.apply` 只携带适用目标。主进程接收 `policy.observation` 并提交机会统计。修复建议必须重新预览并确认，才进入覆盖事务。
+
+一次对话通过 `capture.assist` 获取结构化建议，只有确认才通过 `POST /api/v1/captures` 提交整组配置。静态用例由 `POST /api/v1/cases` 独立保存，补标使用 `PATCH /api/v1/cases/{id}`。
+
+更新接口后，先在 Agent 目录执行 `uv run --frozen python ../contracts/agent/export.py`。运行 `pnpm check:server` 后于根目录执行 `node contracts/server/export.mjs --from-test`。
+
+分析成功或失败时可携带 `X-RA-Trace` 回执，Base64URL JSON 上限 5120 字符。字段见 [ModelCall 和 TraceEntry](policy.d.ts)。桌面编号仅用于关联本地验证反馈，不等于模型服务的请求 ID。

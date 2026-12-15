@@ -10,5 +10,4 @@ spring:
       jsonType: VARCHAR(16777216)
       identifierType: VARCHAR(96)
 reanchor:
-  snapshot-dir: ./target/test-local/snapshots
   agent-url: ${RA_AGENT_URL:http://127.0.0.1:18001}

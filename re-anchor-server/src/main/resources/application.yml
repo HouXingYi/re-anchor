@@ -30,6 +30,3 @@ springdoc:
     path: /api/v1/openapi
 reanchor:
   agent-url: ${RA_AGENT_URL:http://127.0.0.1:8000}
-  snapshot-dir: ${RA_SNAPSHOT_DIR:./data/snapshots}
-  lease-seconds: ${RA_LEASE_SECONDS:120}
-  scan-ms: ${RA_SCAN_MS:30000}

@@ -35,7 +35,7 @@ function productRow(key: string, i: number, scenario: string) {
   return `<article class="${redesigned ? 'sku-line' : 'product-row'}" data-item="${key}">
       <span class="icon">${String(i + 1).padStart(2, '0')}</span>
       <div><b>${titles[key] || '测试商品'}</b><small>${key}</small></div>
-      <span>× 1</span>${edit}${scenario === 'duplicate' && !i ? edit : ''}
+      <span class="stock">${scenario === 'stock' ? '库存 ' + [7, 13, 9][i] : '× 1'}</span>${edit}${scenario === 'duplicate' && !i ? edit : ''}
     </article>`
 }
 

@@ -2,85 +2,171 @@ import {
   accessibleName,
   compile,
   sdkVersion,
+  type DomRoot,
   type FingerprintV1,
   type LocalRootAdapter,
   type MatchResult,
 } from '@re-anchor/matcher'
+import type { Snapshot } from '../../contracts/policy'
 import { localRoot } from './anchors'
-import { isSensitive, safeText } from './controls'
+import { iconPath, isSensitive, safeText } from './controls'
+import { mediaLabel, publicDestination } from './links'
+import { isAreaRule } from './regions'
 
-export interface SnapshotNode {
-  tag: string
-  attrs: Record<string, string>
-  text?: string
-  children: SnapshotNode[]
-}
 const unsafeTag =
-  /^(script|link|base|style|iframe|frame|object|embed|template|meta|noscript|canvas|audio|video|source|svg|math|textarea)$/i
-const allowedAttribute =
-  /^(id|class|role|type|disabled|hidden|aria-(?:label|disabled|busy|expanded|selected|hidden|rowcount)|data-(?:act|action|op|testid|test|item|order|package|key|row|id|empty|sku|command))$/
-const budget = 512 * 1024
+  /^(script|link|base|style|iframe|frame|object|embed|template|meta|noscript|source|svg|math|textarea|portal|applet|xmp|plaintext|noembed|noframes|title)$/i
+const attribute =
+  /^(id|class|role|name|type|title|alt|for|disabled|hidden|dir|open|checked|selected|placeholder|aria-[a-z-]+|data-[a-z][\w-]*)$/i
+const forbidden =
+  /secret|token|nonce|credentials?|auth|password|signature|cookie|access[-_]?key|^data-ra-|^data-v-|^data-react/i
 const encoder = new TextEncoder()
 
-/** Keep an inert, bounded tree. Never send innerHTML, attributes containing
- * URLs, events, input values or instructions for fetching external resources. */
-export function snapshot(fingerprint: FingerprintV1) {
-  const plan = compile(fingerprint)
-  const root = localRoot(plan.bundle.scope)
-  const css = plan.bundle.region?.css
-  const hits = css
-    ? root.querySelectorAll(css)
-    : root.querySelectorAll(plan.bundle.target.css.join(','))
-  if (!hits.length || (css && hits.length !== 1)) throw Error('REGION_UNAVAILABLE')
-  const area = css ? hits[0] : (hits[0].parentElement ?? hits[0])
+// 仅在显式采集或发起修复时执行，不向业务页面注入标识，不复制可执行属性、URL 参数、脚本及表单值。
+function freeze(root: DomRoot, expectedNodes: Element[]) {
+  const doc = document.implementation.createHTMLDocument('')
+  const selected = new Set(expectedNodes)
+  const matched: string[] = []
+  const bytes = 3_000_000
   let count = 0,
-    remaining = budget,
+    remaining = bytes,
     truncated = false
-  function visit(node: Element, depth: number): SnapshotNode | undefined {
+  const freezeNode = (source: Element, depth: number): Element | undefined => {
+    // 仅创建全新的静态几何图标。SVG 原始节点及其属性、动画、脚本和引用都不进入快照。
+    if (source.localName === 'svg' && remaining >= 4096 && count < 23990) {
+      const icon = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      const bounds = source.getBoundingClientRect()
+      icon.setAttribute('width', String(Math.round(bounds.width)))
+      icon.setAttribute('height', String(Math.round(bounds.height)))
+      for (const path of source.querySelectorAll('path[d]')) {
+        if (icon.childElementCount >= 6) break
+        const d = iconPath(path)
+        if (!d) continue
+        const shape = doc.createElementNS(icon.namespaceURI, 'path')
+        shape.setAttribute('d', d)
+        icon.append(shape)
+      }
+      if (!icon.childElementCount) return
+      remaining -= encoder.encode(icon.outerHTML).length
+      count += icon.childElementCount + 1
+      return icon
+    }
     if (
-      unsafeTag.test(node.localName) ||
-      isSensitive(node) ||
-      node.matches('[contenteditable],[aria-live]')
+      unsafeTag.test(source.localName) ||
+      isSensitive(source) ||
+      source.matches('[contenteditable]')
     )
       return
-    if (depth > 40 || count >= 2000 || remaining < 64) {
+    if (depth > 96 || count >= 24000 || remaining < 256) {
       truncated = true
       return
     }
-    const attrs: Record<string, string> = {}
-    for (const entry of node.attributes) {
+    const tag = /^[a-z][\w-]*$/i.test(source.localName) ? source.localName : 'div'
+    const copy = doc.createElement(tag)
+    const id = String(++count)
+    copy.setAttribute('data-ra-id', id)
+    if (selected.has(source)) matched.push(id)
+    for (const { name, value } of source.attributes) {
       if (
-        allowedAttribute.test(entry.name) &&
-        entry.value.length <= 160 &&
-        !/https?:|javascript:|data:|[<>]/i.test(entry.value)
-      ) {
-        attrs[entry.name] = safeText(entry.value)
+        !attribute.test(name) ||
+        forbidden.test(name) ||
+        value.length > 512 ||
+        /https?:|javascript:|data:|[<>]/i.test(value)
+      )
+        continue
+      if (
+        name === 'class' ||
+        name === 'id' ||
+        name === 'role' ||
+        name.startsWith('data-') ||
+        name.startsWith('aria-')
+      )
+        copy.setAttribute(name, value)
+      else copy.setAttribute(name, safeText(value))
+    }
+    if (tag === 'a' && source.hasAttribute('href')) {
+      const path = publicDestination(source)
+        ? source.getAttribute('href')!.trim().split(/[?#]/)[0]
+        : '#'
+      copy.setAttribute('href', path)
+    }
+    const style = getComputedStyle(source)
+    if (style.display === 'none') copy.hidden = true
+    else if (style.visibility === 'hidden' || style.opacity === '0')
+      copy.style.visibility = 'hidden'
+    else if (['flex', 'inline-flex', 'grid', 'contents'].includes(style.display)) {
+      copy.style.display = style.display
+      if (style.display === 'grid')
+        copy.style.gridTemplateColumns = style.gridTemplateColumns.slice(0, 300)
+      if (style.display.includes('flex')) copy.style.flexFlow = style.flexFlow
+    }
+    if (['img', 'video', 'canvas'].includes(tag) || !source.childNodes.length) {
+      copy.style.width = style.width
+      copy.style.height = style.height
+    }
+    remaining -= encoder.encode(copy.outerHTML).length
+    for (const child of source.childNodes) {
+      if (remaining < 256 || count >= 24000) {
+        truncated = true
+        break
+      }
+      if (child.nodeType === 3) {
+        const raw = child.textContent ?? ''
+        if (raw.length > 2048) truncated = true
+        const text = raw.replace(/[\w.+-]+@[\w.-]+|\d{8,}/g, '[脱敏]').slice(0, 2048)
+        remaining -= encoder.encode(text).length
+        copy.append(text)
+      }
+      if (child instanceof Element) {
+        const item = freezeNode(child, depth + 1)
+        if (item) copy.append(item)
       }
     }
-    const out: SnapshotNode = { tag: node.localName, attrs, children: [] }
-    const text = safeText(
-      Array.from(node.childNodes)
-        .filter((child) => child.nodeType === 3)
-        .map((child) => child.textContent)
-        .join(' '),
-    )
-    if (text && !node.matches('input,select,option')) out.text = text
-    remaining -= encoder.encode(JSON.stringify(out)).length + 1
-    if (remaining < 0) {
-      truncated = true
-      return
-    }
-    count++
-    for (const child of node.children) {
-      const serialized = visit(child, depth + 1)
-      if (serialized) out.children.push(serialized)
-      if (truncated) break
-    }
-    return out
+    return copy
   }
-  const tree = visit(area, 0)
-  if (!tree) throw Error('UNSAFE_REGION')
-  return { tree, truncated, count, sdkVersion }
+  if (root === document) {
+    if (document.body) {
+      const body = freezeNode(document.body, 0)
+      if (body) doc.body.replaceWith(body)
+    }
+  } else {
+    for (const child of root.children) {
+      const captured = freezeNode(child, 0)
+      if (captured) doc.body.append(captured)
+    }
+  }
+  if (matched.length !== expectedNodes.length) truncated = true
+  return {
+    html: doc.body.outerHTML,
+    expected: matched,
+    count,
+    truncated,
+    localRoot: window !== parent || root !== document,
+  }
+}
+
+export function snapshot(
+  adapter: LocalRootAdapter,
+  fp?: FingerprintV1,
+  clicked?: Element,
+): Snapshot {
+  const plan = fp && compile(fp)
+  const root = localRoot(plan?.bundle.scope)
+  const result = plan && adapter.query(plan, 'verify')
+  const targets =
+    result?.decision === 'matched'
+      ? result.targets.map((ref) => adapter.resolve(ref)).filter((el): el is Element => !!el)
+      : []
+  const selected = targets.find((el) => el === clicked) ?? targets[0] ?? clicked
+  const box = selected?.getBoundingClientRect()
+  const rect = box && { x: box.left, y: box.top, width: box.width, height: box.height }
+  return { ...freeze(root, targets), url: location.href, rect, sdkVersion }
+}
+
+function readableLabel(el: Element) {
+  if (isSensitive(el)) return '[脱敏]'
+  if (el.matches('a[href],[role=link]'))
+    return safeText(mediaLabel(el) ?? accessibleName(el)) || el.localName
+  return safeText(accessibleName(el)) || el.localName
 }
 
 export function describe(
@@ -90,21 +176,35 @@ export function describe(
 ) {
   const labels: string[] = [],
     items: string[] = [],
-    nodes: Element[] = []
+    nodes: Element[] = [],
+    actual: string[] = []
   const units = fingerprint.units
   for (const ref of result.targets) {
     const el = adapter.resolve(ref)
     if (!el) continue
-    const label = isSensitive(el) ? '[脱敏]' : safeText(accessibleName(el)) || el.localName
+    const label = isAreaRule(fingerprint)
+      ? (result.targets.length === 1 && fingerprint.region?.heading?.equals) || '整块区域'
+      : readableLabel(el)
     const key = units?.unitKey && el.closest(units.css)?.getAttribute(units.unitKey)
     labels.push(label)
     items.push(key || label)
     nodes.push(el)
+    if (el.hasAttribute('data-ra-id')) actual.push(el.getAttribute('data-ra-id')!)
   }
+  const diagnostics = result.verification?.candidates?.map(({ ref, ...scores }) => {
+    const node = adapter.resolve(ref)
+    return {
+      ...scores,
+      key: node?.getAttribute('data-ra-id') ?? ref.token,
+      label: node ? (isAreaRule(fingerprint) ? '整块区域' : readableLabel(node)) : '',
+    }
+  })
   const report = {
     ...result,
     labels,
     items,
+    actual,
+    diagnostics,
     count: result.targets.length,
     rawCount: result.verification?.rawCount ?? 0,
   }

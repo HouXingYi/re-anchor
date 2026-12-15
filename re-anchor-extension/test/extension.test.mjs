@@ -114,22 +114,628 @@ async function setup(t) {
   return { page, peers, relay, top, call, request, event }
 }
 
-test('MV3 对真实事件拦截、采集、快照、动态屏蔽和一次性回放', async (t) => {
+// Synthetic media cards deliberately have no ids or per-row business keys.
+const mediaBoard = `
+  <header><nav class="top-nav"><a href="/channel"><span>频道</span></a></nav></header>
+  <main class="feed">
+    ${['alpha', 'beta']
+      .map(
+        (slug) => `
+      <div class="media-card">
+        <a class="cover" href="//media.invalid/watch/${slug}?token=private-link"><picture><img width="48" height="30" alt="同名视频"></picture></a>
+        <h3><a href="//media.invalid/watch/${slug}?spm_id=private-trace"><span>同名视频</span></a></h3>
+      </div>`,
+      )
+      .join('')}
+  </main>
+  <footer><a href="/channel"><span>频道</span></a></footer>`
+
+async function board(t, markup = mediaBoard) {
+  const { page, relay, ...api } = await setup(t)
+  await page.evaluate((html) => {
+    document.body.innerHTML = html
+  }, markup)
+  async function pick(selector, options) {
+    await api.call('capture.pick')
+    const start = await relay.evaluate(() => messages.length)
+    await page.locator(selector).first().click(options)
+    const event = await relay.waitForFunction(
+      (start) =>
+        messages
+          .slice(start)
+          .find((m) => m.type === 'capture.picked' || m.type === 'capture.error'),
+      start,
+    )
+    const { type, payload } = await event.jsonValue()
+    assert.equal(type, 'capture.picked', payload.reason || '缺少点选结果')
+    return payload
+  }
+  return { page, relay, pick, ...api }
+}
+
+test('导航文字与页尾同名同址，点选嵌套 span 后应限定在导航区域', async (t) => {
+  const { pick, call } = await board(t)
+  const { fingerprint } = await pick('nav span')
+  assert.equal(fingerprint.target.cardinality, 'one')
+  const result = await call('matcher.preview', { fingerprint })
+  assert.equal(result.count, 1)
+  assert.equal(result.decision, 'matched')
+})
+
+test('无业务键的封面和标题链接按公开路径与卡片位置消歧，同时提供整组方案', async (t) => {
+  const { pick, page, call } = await board(t)
+  for (const selector of ['.cover img', 'h3 span']) {
+    const picked = await pick(selector)
+    assert.doesNotMatch(
+      JSON.stringify(picked),
+      /private-link|private-trace|spm_id|:nth-|:first-|:last-/,
+    )
+    const single = picked.candidates.find((c) => c.fingerprint.target.cardinality === 'one')
+    const group = picked.candidates.find((c) => c.fingerprint.target.cardinality !== 'one')
+    assert.ok(single)
+    assert.ok(group)
+    assert.equal((await call('matcher.preview', single)).count, 1)
+    assert.equal((await call('matcher.preview', group)).count, 2)
+    await page
+      .locator('.media-card')
+      .first()
+      .evaluate((el) => el.parentElement.append(el))
+    const target = await call('matcher.preview', single)
+    assert.equal(target.decision, 'matched')
+    await page
+      .locator('.media-card')
+      .last()
+      .evaluate((el) => el.remove())
+    assert.notEqual((await call('matcher.preview', single)).decision, 'matched')
+    await page.evaluate((html) => {
+      document.body.innerHTML = html
+    }, mediaBoard)
+  }
+})
+
+test('完全相同的重复链接只能整组，禁止将其当作可验证的单项', async (t) => {
+  const links = '<a class="tile" href="/same"><span>相同</span></a>'
+  const { pick, call } = await board(t, '<main>' + links.repeat(3) + '</main>')
+  const picked = await pick('.tile span')
+  assert.equal(picked.clarification.kind, 'ambiguous')
+  assert.ok(picked.candidates.every((c) => c.fingerprint.target.cardinality !== 'one'))
+  assert.equal((await call('matcher.preview', picked)).count, 3)
+})
+
+const strip =
+  '<div class="topic-strip" style="padding:20px">' +
+  '<span>private-label' +
+  '动态菜单'.repeat(36) +
+  '</span>' +
+  '<div style="opacity:0"><a href="/hidden">透明入口</a></div>' +
+  '<div class="entries"><a href="/category/a?token=private-token">专题一</a><a href="/category/b">专题二</a></div>' +
+  '<div><a href="/category/c">专题三</a><a href="/more" hidden>隐藏入口</a><button data-act="all">全部分区</button></div>' +
+  '</div>'
+const padding = { position: { x: 6, y: 6 } }
+
+function ranking(heading, slug) {
+  const links = Array.from(
+    { length: 12 },
+    (_, i) =>
+      '<li><a class="item-title" href="/episode/' +
+      slug +
+      '-' +
+      i +
+      '?token=private-token"><span>动态条目' +
+      i +
+      '</span></a></li>',
+  ).join('')
+  return (
+    '<div class="ranking-block" style="width:320px;padding:12px">' +
+    '<div class="caption"><h3 class="module-title"><span>' +
+    heading +
+    '</span></h3><a href="/more/' +
+    slug +
+    '">更多</a></div>' +
+    '<ul class="entries" style="padding:12px">' +
+    links +
+    '</ul></div>'
+  )
+}
+
+test('同构榜单按局部标题识别，点留白、标题或列表间隙均选整块，点普通链接保留原行为', async (t) => {
+  const { pick, page, call } = await board(
+    t,
+    ranking('本周热榜', 'current') + ranking('经典回顾', 'classic'),
+  )
+  for (const [selector, options] of [
+    ['.ranking-block', padding],
+    ['h3 span', undefined],
+    ['ul.entries', padding],
+  ]) {
+    const picked = await pick(selector, options)
+    assert.deepEqual(picked.clarification, { kind: 'region', linkCount: 13, heading: '本周热榜' })
+    assert.deepEqual(
+      picked.candidates.map((c) => [c.fingerprint.target.cardinality, c.count]),
+      [
+        ['one', 1],
+        ['many', 13],
+      ],
+    )
+    assert.doesNotMatch(JSON.stringify(picked), /动态条目|private-|:nth-|:first-|:last-/)
+    const [whole, group] = picked.candidates
+    assert.equal((await call('matcher.preview', whole)).count, 1)
+    assert.equal((await call('matcher.preview', group)).count, 13)
+    const sample = await call('capture.snapshot', whole)
+    assert.match(JSON.stringify(sample), /本周热榜/)
+    assert.match(sample.html, /经典回顾/)
+  }
+  const direct = await pick('.item-title span')
+  assert.notEqual(direct.clarification?.kind, 'region')
+  assert.equal(direct.fingerprint.target.cardinality, 'one')
+  await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault(), true))
+  const picked = await pick('h3 span')
+  await call('matcher.block', { ...picked, enabled: true })
+  await page.locator('.ranking-block').first().locator('.item-title span').first().click()
+  assert.deepEqual(await page.evaluate(() => events), [])
+  await page.locator('.ranking-block').last().locator('.item-title span').first().click()
+  assert.equal(await page.evaluate(() => events.length), 1)
+})
+
+test('榜单重排、项目更新和同名文章不改变范围，标题重复或丢失会撤销命中', async (t) => {
+  const { pick, page, call } = await board(
+    t,
+    ranking('本周热榜', 'current') + ranking('经典回顾', 'classic'),
+  )
+  const picked = await pick('.ranking-block', padding)
+  assert.equal(picked.candidates.length, 2)
+  const [whole, group] = picked.candidates
+  await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault(), true))
+  await call('matcher.block', { ...whole, enabled: true })
+  await page
+    .locator('.ranking-block')
+    .first()
+    .evaluate((el) => {
+      const replacement = el.cloneNode(true)
+      replacement.querySelector('.item-title').textContent = '新作品'
+      el.parentElement.append(replacement)
+      el.remove()
+      document.querySelector('.item-title').textContent = '本周热榜'
+    })
+  assert.equal((await call('matcher.preview', whole)).count, 1)
+  assert.ok((await call('matcher.preview', group)).items.includes('新作品'))
+  await page
+    .locator('h3 span')
+    .first()
+    .evaluate((el) => (el.textContent = '本周热榜'))
+  for (const c of [whole, group]) {
+    const result = await call('matcher.preview', c)
+    assert.notEqual(result.decision, 'matched')
+    assert.equal(result.count, 0)
+  }
+  const duplicate = await pick('.ranking-block', padding)
+  assert.deepEqual(duplicate.candidates, [])
+  assert.equal(duplicate.clarification.reason, 'duplicate')
+  async function clickBoth() {
+    for (const block of await page.locator('.ranking-block').all())
+      await block.locator('.item-title').first().click()
+  }
+  await clickBoth()
+  assert.equal(await page.evaluate(() => events.length), 2)
+  await page
+    .locator('h3 span')
+    .evaluateAll((nodes) => nodes.forEach((el) => (el.textContent = '已更名')))
+  assert.notEqual((await call('matcher.preview', whole)).decision, 'matched')
+  await clickBoth()
+  assert.equal(await page.evaluate(() => events.length), 4)
+})
+
+test('多层非语义标题、标题栏空白与静态重建均定位同一模块，标题旁链接仍为控件', async (t) => {
+  function deepPanel(title, slug) {
+    return (
+      '<div id="switch" class="dashboard-block content-wrap" style="width:340px;padding:15px">' +
+      '<div class="panel-head" style="padding:12px"><div class="section-title-wrapper"><div class="title-left"><div class="module-title-name">' +
+      title +
+      '</div></div><a class="title-right" href="/more/' +
+      slug +
+      '">更多内容</a></div></div>' +
+      '<div class="panel-body" style="padding:12px"><a href="/item/' +
+      slug +
+      '">条目一</a><a href="/second/' +
+      slug +
+      '">条目二</a><a href="/hidden" style="display:none">隐藏</a></div></div>'
+    )
+  }
+  const { pick, page, call } = await board(
+    t,
+    '<div class="dashboard">' +
+      deepPanel('本周精选', 'featured') +
+      deepPanel('新作预告', 'upcoming') +
+      '</div>',
+  )
+  const direct = await pick('.title-right')
+  assert.equal(direct.clarification, undefined)
+  assert.equal(direct.fingerprint.target.cardinality, 'one')
+  for (const selector of ['.module-title-name', '.panel-head', '.panel-body', '.dashboard-block']) {
+    const picked = await pick(selector, selector === '.module-title-name' ? undefined : padding)
+    assert.deepEqual(picked.clarification, { kind: 'region', linkCount: 3, heading: '本周精选' })
+    assert.equal(picked.candidates.length, 2)
+    for (const candidate of picked.candidates)
+      assert.equal(candidate.fingerprint.region.heading.equals, '本周精选')
+  }
+  const picked = await pick('.module-title-name')
+  const snapshot = await call('capture.snapshot', picked)
+  assert.match(snapshot.html, /新作预告/)
+  await page.evaluate((html) => {
+    const source = new DOMParser().parseFromString(html, 'text/html')
+    document.body.replaceChildren(...source.body.childNodes)
+  }, snapshot.html)
+  assert.deepEqual((await call('matcher.preview', picked)).actual, snapshot.expected)
+  for (const candidate of picked.candidates)
+    assert.equal((await call('matcher.preview', candidate)).count, candidate.count)
+})
+
+const playerColumn = `
+  <div class="watch-column" style="width:66%;padding:12px">
+    <div class="watch-info">
+      <div><h1 class="video-title" title="决赛回顾" style="margin:0"><span>决赛</span>回顾</h1></div>
+      <div>播放次数</div>
+    </div>
+    <video width="480" height="270"></video>
+    <div><button>点赞</button><button>分享</button></div>
+  </div>`
+
+test('主标题只选标题本身，仍能手动选择外层和返回标题', async (t) => {
+  const { pick, call } = await board(t, playerColumn)
+  const heading = await pick('h1 span')
+  assert.equal(heading.layerId, heading.layers[1].id)
+  assert.match(heading.layers[1].name, /^标题 · /)
+  assert.notEqual(heading.clarification?.kind, 'region')
+  assert.equal((await call('matcher.preview', heading)).count, 1)
+  const outer = await call('capture.layer', { id: heading.layers.at(-1).id })
+  assert.equal(outer.clarification?.kind, 'region')
+  const back = await call('capture.layer', { id: heading.layerId })
+  assert.deepEqual(back.fingerprint, heading.fingerprint)
+  assert.deepEqual((await pick('h1')).fingerprint, heading.fingerprint)
+})
+
+test('非标准视频标题不扩到整栏，主标题中的交互控件仍可单独选择', async (t) => {
+  const markup =
+    playerColumn.replace('<h1', '<div').replace('</h1>', '</div>') +
+    '<h1><a href="/related"><span>相关内容</span></a></h1>'
+  const { pick } = await board(t, markup)
+  const title = await pick('.video-title span')
+  assert.equal(title.layerId, title.layers[1].id)
+  assert.notEqual(title.clarification?.kind, 'region')
+  const link = await pick('h1 a span')
+  assert.match(link.layers.find((layer) => layer.id === link.layerId).name, /^链接 · /)
+})
+
+test('蓝色外框覆盖实际目标，榜单标题选整块，视频标题、链接及按钮单独选', async (t) => {
+  const markup =
+    ranking('本周热榜', 'current').replace('</ul>', '</ul><button>换一批</button>') +
+    ranking('经典回顾', 'classic') +
+    playerColumn
+  const { page, call } = await board(t, markup)
+  const cdp = await page.context().newCDPSession(page)
+  await call('capture.pick')
+  // 仅在合成测试页读取扩展自己绘制的闭合覆盖层，不更改内容脚本。
+  async function checkBox(source, expected, options) {
+    await page.locator(source).first().hover(options)
+    await page.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    )
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    const html = root.children.find((node) => node.nodeName === 'HTML')
+    const overlay = html.children.find(
+      (node) => node.shadowRoots?.length && node.attributes?.includes('inert'),
+    )
+    const box = overlay?.shadowRoots[0]?.children?.[0]
+    assert.ok(box, source)
+    assert.match(box.attributes.join('|'), /rgb\(7, 87, 255\)/)
+    assert.doesNotMatch(box.attributes.join('|'), /background/)
+    const { model } = await cdp.send('DOM.getBoxModel', { nodeId: box.nodeId })
+    const rect = await page.locator(expected).first().boundingBox()
+    const { x, y, width, height } = rect
+    const expectedCorners = [x, y, x + width, y, x + width, y + height, x, y + height]
+    assert.ok(
+      model.border.every((n, i) => Math.abs(n - expectedCorners[i]) < 1),
+      source + ' -> ' + expected,
+    )
+  }
+  await checkBox('h3 span', '.ranking-block')
+  await checkBox('.ranking-block', '.ranking-block', padding)
+  await checkBox('.caption a', '.caption a')
+  await checkBox('button', 'button')
+  await checkBox('h1 span', 'h1')
+  await call('capture.cancel')
+  await cdp.detach()
+})
+
+test('敏感标题不得作为澄清或指纹依据', async (t) => {
+  const { pick } = await board(
+    t,
+    ranking('private@example.invalid', 'current') + ranking('经典回顾', 'classic'),
+  )
+  const picked = await pick('.ranking-block', padding)
+  assert.deepEqual(picked.candidates, [])
+  assert.equal(picked.clarification.heading, undefined)
+  assert.doesNotMatch(JSON.stringify(picked), /private-|example.invalid/)
+})
+
+test('点选导航空白处可核实整块和区内可见链接，重绘重排后仍可定位，不影响区外', async (t) => {
+  const { pick, page, call } = await board(
+    t,
+    '<header>' +
+      strip +
+      '</header><main>' +
+      '<div></div>'.repeat(450) +
+      '</main><footer><a href="/category/a" data-op="outside">专题一</a></footer>',
+  )
+  const picked = await pick('.topic-strip', padding)
+  assert.deepEqual(picked.clarification, { kind: 'region', linkCount: 3 })
+  assert.deepEqual(
+    picked.candidates.map((c) => [c.fingerprint.target.cardinality, c.count]),
+    [
+      ['one', 1],
+      ['many', 3],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(picked), /private-|专题一|:nth-|:first-|:last-/)
+  const [whole, links] = picked.candidates
+  const initial = await call('matcher.preview', whole)
+  assert.equal(initial.count, 1)
+  assert.doesNotMatch(JSON.stringify(initial), /private-|专题一/)
+  assert.match((await call('capture.snapshot', whole)).html, /topic-strip/)
+  assert.deepEqual((await call('matcher.preview', links)).items, ['专题一', '专题二', '专题三'])
+  await page.locator('.topic-strip').evaluate((node) => {
+    const replacement = node.cloneNode(true)
+    replacement.querySelector('span').textContent = '动态徽标 100'
+    replacement
+      .querySelector('.entries')
+      .insertAdjacentHTML('afterbegin', '<a href="/more">新增入口</a>')
+    node.replaceWith(replacement)
+  })
+  assert.equal((await call('matcher.preview', whole)).count, 1)
+  assert.equal((await call('matcher.preview', links)).count, 4)
+  await call('matcher.block', { ...whole, enabled: true })
+  await page.locator('.topic-strip button').click()
+  await page.locator('footer a').evaluate((el) => {
+    el.addEventListener('click', (e) => e.preventDefault())
+    el.click()
+  })
+  assert.deepEqual(await page.evaluate(() => events), ['outside'])
+  await call('matcher.block', { enabled: false })
+  await page.locator('.topic-strip').evaluate((node) => node.replaceChildren())
+  assert.notEqual((await call('matcher.preview', whole)).decision, 'matched')
+})
+
+test('相同区域无法消歧时保留线索，无候选可发布；重复普通控件也可澄清', async (t) => {
+  const { pick, call, relay } = await board(
+    t,
+    strip.repeat(2) + '<button>查看</button><button>查看</button>',
+  )
+  for (const [selector, options] of [
+    ['.topic-strip', padding],
+    ['body > button', undefined],
+  ]) {
+    const picked = await pick(selector, options)
+    assert.ok(picked.clarification)
+    assert.deepEqual(picked.candidates, [])
+    assert.ok(picked.fingerprint)
+    assert.notEqual((await call('matcher.preview', picked)).decision, 'matched')
+    assert.doesNotMatch(JSON.stringify(picked), /private-|:nth-|:first-|:last-/)
+  }
+  assert.equal(await relay.evaluate(() => messages.some((m) => m.type === 'capture.error')), false)
+})
+
+test('跨源子文档中的导航与普通歧义线索都保留完整作用域，点入口仍定位链接', async (t) => {
+  const { page, peers, call, event } = await setup(t)
+  const peer = peers.find((peer) => peer.url.startsWith(deepOrigin))
+  const deepPage = page.frame({ url: deepOrigin + '/inner' })
+  await deepPage.evaluate((html) => {
+    const root = document.getElementById('panel').shadowRoot.querySelector('#inner').shadowRoot
+    root.innerHTML = html
+  }, '<nav class="topic-strip" style="padding:10px"><span class="entries"><a href="/a">甲</a><a href="/b">乙</a><a href="/c">丙</a></span></nav><button class="duplicate">复制</button><button class="duplicate">复制</button>')
+  async function pick(selector, index, options) {
+    await call('capture.pick', {}, peer)
+    await deepPage.locator(selector).first().click(options)
+    return event('capture.picked', index)
+  }
+  const region = await pick('.topic-strip', 1, padding)
+  assert.deepEqual(region.clarification, { kind: 'region', linkCount: 3 })
+  for (const candidate of region.candidates) {
+    assert.equal(candidate.fingerprint.scope.roots.length, 4)
+    assert.equal((await call('matcher.preview', candidate)).count, candidate.count)
+  }
+  const link = await pick('.entries a', 2)
+  assert.equal(link.clarification, undefined)
+  assert.equal(link.fingerprint.target.cardinality, 'one')
+  const ambiguous = await pick('.duplicate', 3)
+  assert.deepEqual(ambiguous.candidates, [])
+  assert.deepEqual(ambiguous.fingerprint.scope, region.fingerprint.scope)
+})
+
+test('遮挡层和含密码输入的区域不进入澄清', async (t) => {
+  const { page, call, event, relay } = await board(
+    t,
+    '<div class="login-panel-popover" style="padding:20px">' +
+      strip +
+      '</div>' +
+      '<nav style="padding:20px"><input type="password" value="private-password"><a href="/a">首页</a><a href="/b">频道</a></nav>' +
+      '<button>查看</button><button>查看</button>',
+  )
+  await call('capture.pick')
+  await page.locator('.login-panel-popover').click(padding)
+  assert.equal((await event('capture.error')).reason, 'OBSCURED_TARGET')
+  await call('capture.pick')
+  await page.locator('nav').click(padding)
+  assert.equal((await event('capture.error', 2)).reason, 'SENSITIVE_CONTROL')
+  assert.equal(await relay.evaluate(() => messages.some((m) => m.type === 'capture.picked')), false)
+})
+
+test('点选中突然出现的遮罩和页面布局层单独提示，不采集整个布局，不穿透', async (t) => {
+  const { page, call, relay, event, pick } = await board(t)
+  const img = page.locator('.cover img').first()
+  await call('capture.pick')
+  await img.hover()
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="login-panel-popover" style="position:fixed;inset:0"><button>扫码登录</button></div>',
+    )
+  })
+  const rect = await img.boundingBox()
+  await page.mouse.click(rect.x + 4, rect.y + 4)
+  assert.equal((await event('capture.error')).reason, 'OBSCURED_TARGET')
+  await event('capture.cancelled')
+  assert.equal(await relay.evaluate(() => messages.some((m) => m.type === 'capture.picked')), false)
+  assert.deepEqual(await page.evaluate(() => events), [])
+  await page.locator('.login-panel-popover').evaluate((el) => el.remove())
+  await call('capture.pick')
+  await page.mouse.click(1, 1)
+  assert.equal((await event('capture.error', 2)).reason, 'OBSCURED_TARGET')
+  await event('capture.cancelled', 2)
+  assert.equal((await pick('nav span')).fingerprint.target.cardinality, 'one')
+})
+
+test('同址同类封面不会因实时计数不同而被误作唯一单项，采集时丢弃私密属性', async (t) => {
+  const markup = ['AAA', 'BBB']
+    .map(
+      (sig, i) =>
+        '<article data-signature="private' +
+        sig +
+        '"><a href="/watch?v=private' +
+        sig +
+        '#privatefragment"><img width="48" height="30"><span>播放 ' +
+        i +
+        '</span></a></article>',
+    )
+    .join('')
+  const { pick, call } = await board(t, '<main>' + markup + '</main>')
+  const picked = await pick('img')
+  assert.doesNotMatch(JSON.stringify(picked), /private|signature|播放/)
+  assert.deepEqual(
+    picked.candidates.map((c) => c.fingerprint.target.cardinality),
+    ['many'],
+  )
+  assert.equal((await call('matcher.preview', picked)).count, 2)
+})
+
+test('同一结构散落在互不关联的区域时，不能把其他区域纳入整组', async (t) => {
+  const area =
+    '<section><a class="tile" href="/a">视频</a><a class="tile" href="/b">视频</a></section>'
+  const { pick, call } = await board(
+    t,
+    '<main>' + area + area.replace('/a', '/c').replace('/b', '/d') + '</main>',
+  )
+  const picked = await pick('.tile')
+  assert.equal((await call('matcher.preview', picked)).count, 1)
+  assert.ok(picked.candidates.every((c) => c.fingerprint.target.cardinality === 'one'))
+})
+
+test('同一区域的同类包装层按直接子项分组，不含展开菜单的同类链接', async (t) => {
+  const markup =
+    '<div class="navigation"><div class="entry"><a class="trigger" href="/a">频道</a><div class="entry"><a class="trigger" href="/other">弹出菜单</a></div></div><div class="entry"><a class="trigger" href="/b">首页</a></div></div>'
+  const { pick, call } = await board(t, markup)
+  const picked = await pick('.trigger')
+  const group = picked.candidates.find((c) => c.fingerprint.target.cardinality === 'many')
+  assert.ok(group)
+  assert.deepEqual((await call('matcher.preview', group)).items, ['频道', '首页'])
+})
+
+test('SPA 改变路径后点选的定位器可从当前视图立即预览', async (t) => {
+  const { page, pick, call } = await board(
+    t,
+    '<main><a href="/unique"><span>专题导航</span></a></main>',
+  )
+  await page.evaluate(() => history.pushState({}, '', '/discover?token=secret-opaque'))
+  const picked = await pick('span')
+  assert.equal(picked.fingerprint.scope.pathPrefix, '/discover')
+  assert.equal((await call('matcher.preview', picked)).count, 1)
+})
+
+test('动态封面无标题，旁侧轮播、埋点与播放次数更新不影响保存，目标替换会失效', async (t) => {
+  const { page, pick, call, relay, event } = await board(
+    t,
+    mediaBoard.replaceAll('alt="同名视频"', 'alt=""') +
+      '<aside><a class="cover" href="/suggest"><img width="40" height="30"></a></aside>',
+  )
+  const picked = await pick('.cover img')
+  assert.equal(picked.intent, '定位封面链接「同名视频」')
+  assert.equal(picked.candidates[0].count, 1)
+  const group = picked.candidates.find((c) => c.fingerprint.target.cardinality === 'many')
+  assert.equal((await call('matcher.preview', group)).count, 2)
+  const before = await call('matcher.preview', picked)
+  await page.evaluate(() => {
+    const other = document.querySelector('aside')
+    const link = document.querySelector('.cover')
+    for (let i = 0; i < 20; i++) {
+      other.setAttribute('data-counter', String(i))
+      other.append('新推荐')
+      link.append('播放 ' + i)
+      link.setAttribute('href', '//media.invalid/watch/alpha?spm_id=' + i)
+    }
+  })
+  await page.waitForTimeout(180)
+  const after = await call('matcher.preview', picked)
+  assert.equal(after.decision, 'matched')
+  assert.deepEqual(after.items, before.items)
+  assert.equal(after.contextRevision, before.contextRevision)
+  assert.equal(await relay.evaluate(() => messages.some((m) => m.type === 'matcher.stale')), false)
+  await page
+    .locator('.cover')
+    .first()
+    .evaluate((el) => el.replaceWith(el.cloneNode(true)))
+  assert.ok((await event('matcher.stale')).contextRevision > before.contextRevision)
+})
+
+test('播放数据不作标题，没有唯一同址文案时封面使用固定意图', async (t) => {
+  const { pick, page, call } = await board(
+    t,
+    '<main><a aria-label="13.3万 59 01:34" href="/watch/only"><img width="48" height="30"><span>13.3万 59 01:34</span></a></main>',
+  )
+  const picked = await pick('img')
+  assert.equal(picked.intent, '定位封面链接')
+  assert.doesNotMatch(JSON.stringify(picked), /13.3万|01:34/)
+  const first = await call('matcher.preview', picked)
+  await page.locator('a').evaluate((el) => el.setAttribute('aria-label', '14.5万 65 01:34'))
+  const second = await call('matcher.preview', picked)
+  assert.deepEqual(first.items, ['封面链接'])
+  assert.deepEqual(second.items, first.items)
+  assert.equal(first.contextRevision, second.contextRevision)
+})
+
+test('Esc、手动取消及敏感控件错误均退出点选，双击点选不会穿透至业务处理', async (t) => {
+  const { page, call, event } = await setup(t)
+  const target = page.locator('article button').first()
+  await call('capture.pick')
+  await target.dblclick()
+  await event('capture.picked')
+  await call('capture.stop')
+  assert.deepEqual(await page.evaluate(() => events), [])
+  await call('capture.pick')
+  await page.keyboard.press('Escape')
+  await event('capture.cancelled')
+  await target.click()
+  await call('capture.pick')
+  await call('capture.cancel')
+  await target.click()
+  await call('capture.pick')
+  await page.locator('input[type=password]').click()
+  assert.equal((await event('capture.error')).reason, 'SENSITIVE_CONTROL')
+  await event('capture.cancelled', 2)
+  await target.click()
+  assert.deepEqual(await page.evaluate(() => events), ['A', 'A', 'A'])
+})
+
+test('MV3 对真实事件拦截、采集、快照、动态屏蔽', async (t) => {
   const { page, call, request, event, top } = await setup(t)
   assert.equal(await page.evaluate(() => window.reAnchorRelay), undefined)
   assert.equal(
-    (await request('capture.start', {}, { ...top, documentEpoch: 'expired' })).error,
+    (await request('capture.pick', {}, { ...top, documentEpoch: 'expired' })).error,
     'STALE_DOCUMENT',
   )
-  await call('capture.start')
   const nav = page.locator('nav button')
   await nav.click()
-  const step = await event('capture.step')
-  assert.equal(step.action, 'click')
-  assert.equal(step.after[0].kind, 'active')
-  assert.equal(step.risk, 'read')
-  assert.equal((await call('replay.check', { assertion: step.after[0] })).passed, true)
-  await call('capture.stop')
   await call('capture.pick')
   const first = page.locator('article button').first()
   await first.click()
@@ -159,7 +765,7 @@ test('MV3 对真实事件拦截、采集、快照、动态屏蔽和一次性回�
   assert.deepEqual(preview.labels, ['编辑', '编辑'])
   const snapshot = await call('capture.snapshot', { fingerprint })
   assert.equal(snapshot.truncated, false)
-  assert.equal(snapshot.tree.tag, 'section')
+  assert.equal(snapshot.expected.length, 2)
   assert.doesNotMatch(
     JSON.stringify(snapshot),
     /private|example.invalid|13888888888|onclick|unused/,
@@ -178,20 +784,7 @@ test('MV3 对真实事件拦截、采集、快照、动态屏蔽和一次性回�
   assert.equal((await event('matcher.changed', 2)).count, 3)
   assert.deepEqual(await page.evaluate(() => window.events), ['open', 'address'])
   await call('matcher.block', { enabled: false })
-  const locate = () => call('replay.locate', { locator: picked.fingerprint })
-  const stale = await locate()
-  assert.ok(stale.token)
-  await first.evaluate((el) => el.replaceWith(el.cloneNode(true)))
-  assert.equal(
-    (await request('replay.perform', { action: 'click', token: stale.token })).error,
-    'STALE_ACTION',
-  )
-  const target = await locate()
-  await call('replay.perform', { action: 'click', token: target.token })
-  assert.equal(
-    (await request('replay.perform', { action: 'click', token: target.token })).error,
-    'STALE_ACTION',
-  )
+  await first.click()
   assert.deepEqual(await page.evaluate(() => window.events), ['open', 'address', 'A'])
 })
 
@@ -220,8 +813,11 @@ test('MV3 从顶层路由到两层跨源 frame 和两层 Open Shadow，拒绝错
   await button.click()
   assert.equal(await frame.evaluate(() => window.total), 0)
   await call('matcher.block', { enabled: false })
-  const target = await call('replay.locate', { locator: picked.fingerprint })
-  await call('replay.perform', { action: 'click', token: target.token })
+  const snapshot = await call('capture.snapshot', { fingerprint })
+  assert.ok(snapshot.localRoot)
+  assert.equal(snapshot.expected.length, 2)
+  assert.ok(snapshot.rect.x > 0)
+  await button.click()
   assert.equal(await frame.evaluate(() => window.total), 1)
   await frame.evaluate(redesign)
   const { candidates } = await call('matcher.propose', { fingerprint })
@@ -279,8 +875,8 @@ test('改版只从旧证据发现候选，禁止越界、自证、歧义或替�
   await page.locator('.other').evaluate((el) => el.remove())
   const first = page.locator('article button').first()
   await first.evaluate((el) => (el.dataset.op = 'delete-item'))
-  assert.deepEqual(await propose(single), [])
   await first.evaluate((el) => (el.textContent = '删除'))
+  assert.deepEqual(await propose(single), [])
   assert.deepEqual(await propose(group), [])
   await page
     .locator('article')
@@ -289,7 +885,7 @@ test('改版只从旧证据发现候选，禁止越界、自证、歧义或替�
   assert.deepEqual(await propose(single), [])
 })
 
-test('显式登录挑战阻止预览、定位、校验与未消费的动作，忽略隐藏和改密表单', async (t) => {
+test('显式登录挑战阻止预览及快照，忽略隐藏和改密表单', async (t) => {
   const { page, call, event, request } = await setup(t)
   await call('capture.pick')
   await page.locator('article button').first().click()
@@ -317,15 +913,12 @@ test('显式登录挑战阻止预览、定位、校验与未消费的动作，�
     document.querySelector('#auth input[type=password]').autocomplete = 'current-password'
     document.getElementById('gate').style.opacity = '0'
   })
-  const { token } = await call('replay.locate', { locator: fingerprint })
-  assert.ok(token)
+  assert.equal((await preview()).decision, 'matched')
   await page.evaluate(() => (document.getElementById('gate').style.opacity = '1'))
-  assert.equal((await request('replay.perform', { token, action: 'click' })).error, 'AUTH_EXPIRED')
   const redirected = structuredClone(fingerprint)
   redirected.scope.pathPrefix = '/former-page'
   for (const result of [
     await preview(),
-    await call('replay.locate', { locator: fingerprint }),
     await call('matcher.preview', { fingerprint: redirected }),
   ]) {
     assert.equal(result.decision, 'unavailable')
@@ -333,12 +926,501 @@ test('显式登录挑战阻止预览、定位、校验与未消费的动作，�
     assert.equal(result.count, 0)
     assert.doesNotMatch(JSON.stringify(result), /private|credential|example.invalid/)
   }
-  assert.deepEqual(await call('replay.check', { assertion: { kind: 'loaded' } }), {
-    passed: false,
-    reason: 'AUTH_EXPIRED',
-  })
   assert.equal((await request('capture.snapshot', { fingerprint })).error, 'AUTH_EXPIRED')
   assert.deepEqual(await page.evaluate(() => window.events), [])
   await page.evaluate(() => document.getElementById('gate').remove())
   assert.equal((await preview()).decision, 'matched')
+})
+
+function guard(id, css, mask = 'overlay', appearance = { kind: 'page' }) {
+  return {
+    id,
+    revision: 1,
+    enabled: true,
+    mask,
+    appearance,
+    fingerprint: {
+      schemaVersion: 1,
+      enginePolicy: 'dom-v1',
+      intent: '屏蔽' + id,
+      scope: { origin: topOrigin, pathPrefix: '/', roots: [] },
+      target: { cardinality: 'one', css: [css], must: [], signals: [], exclude: [] },
+      verify: { ready: 'documentReady', coverage: 'target', empty: 'reject' },
+    },
+  }
+}
+async function latest(relay, ids) {
+  await relay.waitForFunction((expected) => {
+    const last = messages.filter((m) => m.type === 'policy.status').at(-1)
+    return last && last.payload.ids.slice().sort().join(',') === expected.slice().sort().join(',')
+  }, ids)
+}
+async function seen(relay) {
+  return relay.evaluate(() =>
+    messages.filter((m) => m.type === 'policy.observation').map((m) => m.payload),
+  )
+}
+async function masks(page) {
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  )
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
+    const html = root.children.find((node) => node.nodeName === 'HTML')
+    const overlay = html.children.find(
+      (node) => node.shadowRoots?.length && node.attributes?.includes('inert'),
+    )
+    return (overlay?.shadowRoots[0]?.children ?? []).map((box) => box.attributes.join('|'))
+  } finally {
+    await cdp.detach()
+  }
+}
+
+test('点选小图标优先完整按钮，同尺寸包装可回退到任意原层级，选中保持橙色外框', async (t) => {
+  const { pick, page, call, request } = await board(
+    t,
+    '<div style="display:inline-flex"><span style="display:inline-flex"><button><i style="display:block;width:4px;height:4px"></i>赞</button></span></div>',
+  )
+  const picked = await pick('i')
+  const { layers, layerId } = picked
+  assert.equal(layers.length, 4)
+  assert.equal(layerId, layers.at(-1).id)
+  const button = await call('capture.layer', { id: layers[1].id })
+  assert.deepEqual(button.layers, layers)
+  assert.equal(button.layerId, layers[1].id)
+  assert.equal(button.fingerprint.target.must[0].equals, 'button')
+  assert.equal((await call('matcher.preview', button)).count, 1)
+  const [outline] = await masks(page)
+  assert.match(outline, /rgb\(239, 73, 0\)/)
+  assert.doesNotMatch(outline, /background/)
+  const tiny = await call('capture.layer', { id: layers[0].id })
+  assert.deepEqual(tiny.layers, layers)
+  assert.equal((await call('matcher.preview', tiny)).count, 1)
+  await page.locator('button').evaluate((el) => el.replaceWith(el.cloneNode(true)))
+  assert.equal((await request('capture.layer', { id: button.layerId })).error, 'STALE_ELEMENT')
+})
+
+test('无点选发现真实目标，同名控件按区域拆分，重复复核保留完整组证据，替换元素使证据过期', async (t) => {
+  const { call, page, event } = await board(
+    t,
+    '<nav aria-label="视频操作"><button aria-label="点赞">123</button><button>投币</button><button hidden>隐藏</button></nav>' +
+      '<section><h2>评论</h2><button aria-label="点赞">5</button></section>',
+  )
+  const { elements, truncated } = await call('capture.discover')
+  assert.equal(truncated, false)
+  assert.ok(!elements.some((el) => el.name === '隐藏'))
+  const actions = elements.filter((el) => el.role === 'button' && el.region.includes('视频操作'))
+  assert.deepEqual(
+    actions.map((el) => el.name),
+    ['点赞', '投币'],
+  )
+  assert.ok(actions.every((el) => el.rect.width > 0 && el.rect.height > 0))
+  const groups = [{ name: '屏蔽点赞和投币', ids: actions.map((el) => el.id) }]
+  const { picks, unresolved } = await call('capture.resolve', {
+    groups,
+    intent: '只屏蔽视频点赞和投币',
+  })
+  assert.deepEqual(unresolved, [])
+  assert.deepEqual(
+    picks.map((p) => p.name),
+    ['点赞', '投币'],
+  )
+  const fingerprints = picks.map((p) => p.fingerprint)
+  const preview = async () => (await call('matcher.previewGroup', { fingerprints })).results
+  const before = await preview()
+  assert.deepEqual(
+    before.map((r) => r.items),
+    [['点赞'], ['投币']],
+  )
+  assert.equal((await masks(page)).length, 2)
+  for (const fingerprint of fingerprints)
+    assert.equal((await call('capture.snapshot', { fingerprint })).expected.length, 1)
+  const after = await preview()
+  assert.deepEqual(
+    after.map((r) => r.contextRevision),
+    before.map((r) => r.contextRevision),
+  )
+  await page
+    .locator('nav button')
+    .first()
+    .evaluate((el) => el.replaceWith(el.cloneNode(true)))
+  assert.ok((await event('matcher.stale')).contextRevision > before[0].contextRevision)
+  assert.deepEqual(await call('capture.resolve', { groups }), {
+    picks: [],
+    unresolved: ['屏蔽点赞和投币'],
+  })
+})
+
+test('播放页的控件按静态标题和区域区分，不把点赞计数或评论按钮当作定位依据', async (t) => {
+  const { page, call, pick } = await board(
+    t,
+    '<div class="video-like" title="点赞（Q）"><span>123</span></div>' +
+      '<div class="comment-like" title="点赞（Q）"><span>456</span></div>',
+  )
+  const picked = await pick('.video-like span')
+  const { elements } = await call('capture.discover')
+  const actions = elements.filter((el) => el.name === '点赞（Q）')
+  assert.equal(actions.length, 2)
+  const { picks } = await call('capture.resolve', {
+    groups: [{ name: '点赞', ids: [actions[0].id] }],
+  })
+  assert.equal(picks.length, 1)
+  await page
+    .locator('span')
+    .first()
+    .evaluate((span) => (span.textContent = '456'))
+  for (const choice of [picked, picks[0]]) {
+    assert.doesNotMatch(JSON.stringify(choice.fingerprint), /123|456/)
+    assert.equal((await call('matcher.preview', choice)).count, 1)
+    const snapshot = await call('capture.snapshot', choice)
+    const expected = await page.evaluate(
+      (html) =>
+        new DOMParser().parseFromString(html, 'text/html').querySelector('.video-like').dataset
+          .raId,
+      snapshot.html,
+    )
+    assert.deepEqual(snapshot.expected, [expected])
+  }
+})
+
+test('发现索引超限时优先保留用户提到的入口，歧义目标和未知编号均不生成规则', async (t) => {
+  const { call } = await board(t, '<button>查看</button>'.repeat(310) + '<button>打印发票</button>')
+  const { elements, truncated } = await call('capture.discover', { intent: '屏蔽打印发票' })
+  assert.equal(truncated, true)
+  assert.equal(elements.length, 300)
+  const print = elements.find((e) => e.name === '打印发票')
+  const first = elements.find((e) => e.name === '查看')
+  const { picks, unresolved } = await call('capture.resolve', {
+    groups: [
+      { name: '打印发票', ids: [print.id] },
+      { name: '其中一个', ids: [first.id] },
+      { name: '已失效', ids: ['unknown'] },
+    ],
+  })
+  assert.deepEqual(
+    picks.map((p) => p.ids),
+    [[print.id]],
+  )
+  assert.deepEqual(unresolved.sort(), ['其中一个', '已失效'].sort())
+})
+
+test('同名分组按标题和同行双条件过滤，换序、状态更新和新增行继续生效', async (t) => {
+  const section = (name) =>
+    '<section><h2>' +
+    name +
+    '</h2><table><tbody>' +
+    [
+      ['甲', '员工', '启用'],
+      ['乙', '主管', '启用'],
+      ['丙', '员工', '停用'],
+      ['丁', '员工', '启用'],
+    ]
+      .map((row) => '<tr><td>' + row.join('</td><td>') + '</td><td><button>移除</button></td></tr>')
+      .join('') +
+    '</tbody></table></section>'
+  const { page, call } = await board(t, section('设计') + section('运营'))
+  const { elements } = await call('capture.discover')
+  const ids = elements
+    .filter((e) => e.name === '移除' && e.region.includes('运营') && /员工\s+启用/.test(e.context))
+    .map((e) => e.id)
+  assert.equal(ids.length, 2)
+  const { picks, unresolved } = await call('capture.resolve', {
+    groups: [{ name: '限制移除', ids }],
+    intent: '运营组启用的员工',
+  })
+  assert.deepEqual(unresolved, [])
+  assert.equal(picks.length, 1)
+  const { fingerprint } = picks[0]
+  assert.equal(fingerprint.region.heading.equals, '运营')
+  assert.equal(fingerprint.condition.and.length, 1)
+  assert.equal((await call('matcher.preview', { fingerprint })).count, 2)
+  await page
+    .locator('section')
+    .last()
+    .evaluate((section) => {
+      section.parentNode.prepend(section)
+      const body = section.querySelector('tbody')
+      body.append(body.firstChild.cloneNode(true))
+      body.rows[2].cells[2].textContent = '启用'
+    })
+  assert.equal((await call('matcher.preview', { fingerprint })).count, 4)
+})
+
+test('无文字图标按静态路径而非位置识别，快照仅保留安全绘制路径', async (t) => {
+  const { page, call } = await board(
+    t,
+    '<button><svg><path d="M1 1L2 2"/></svg></button>' +
+      '<button><svg onload="void 0"><path d="M3 6h18" onclick="void 0"/><use href="#other"/></svg></button>',
+  )
+  const actions = (await call('capture.discover')).elements.filter((el) => el.role === 'button')
+  const { picks, unresolved } = await call('capture.resolve', {
+    groups: [{ name: '清除', ids: [actions[1].id] }],
+    intent: '清除图标',
+  })
+  assert.deepEqual(unresolved, [])
+  assert.match(picks[0].fingerprint.target.css[0], /path/)
+  const snap = await call('capture.snapshot', picks[0])
+  assert.match(snap.html, /M3 6h18/)
+  assert.doesNotMatch(snap.html, /onload|onclick|use href/)
+  await page.evaluate((html) => {
+    document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML
+    document.body.prepend(document.body.lastChild)
+  }, snap.html)
+  assert.deepEqual((await call('matcher.preview', picks[0])).actual, snap.expected)
+})
+
+test('发现、解析、层级和混合预览跨两层 frame 和两层开放组件工作，证据按请求顺序返回', async (t) => {
+  const { call, page } = await setup(t)
+  const child = page.frame({ url: deepOrigin + '/inner' })
+  await child
+    .locator('button')
+    .first()
+    .evaluate((button) => {
+      button.textContent = '内层编辑'
+    })
+  const { elements } = await call('capture.discover')
+  const childButton = elements.find((el) => el.name === '内层编辑')
+  const mainButton = elements.find((el) => el.name === '展开')
+  assert.ok(childButton && mainButton)
+  assert.ok(childButton.rect.y > mainButton.rect.y)
+  const { picks, unresolved } = await call('capture.resolve', {
+    groups: [
+      { name: '内层', ids: [childButton.id] },
+      { name: '外层', ids: [mainButton.id] },
+    ],
+  })
+  assert.deepEqual(unresolved, [])
+  assert.deepEqual(
+    picks.map((p) => p.fingerprint.scope.roots.length),
+    [4, 0],
+  )
+  const layer = await call('capture.layer', { id: picks[0].layerId })
+  assert.equal(layer.fingerprint.scope.roots.length, 4)
+  const { results } = await call('matcher.previewGroup', {
+    fingerprints: picks.map((p) => p.fingerprint),
+  })
+  assert.deepEqual(
+    results.map((r) => r.labels),
+    [['内层编辑'], ['展开']],
+  )
+  assert.notEqual(results[0].documentEpoch, results[1].documentEpoch)
+  await page.locator('iframe').evaluate((frame) => (frame.hidden = true))
+  assert.ok(!(await call('capture.discover')).elements.some((el) => el.name === '内层编辑'))
+})
+
+test('长期策略按父级优先、同级最严格合并，撤销后恢复，点选不能绕过', async (t) => {
+  const { page, relay, call, event } = await setup(t)
+  const parent = guard('parent', 'section', 'transparent')
+  const child = guard('child', 'article:first-child button', 'overlay')
+  const weak = { ...child, id: 'weak', mask: 'blur' }
+  const apply = (targets) => call('policy.apply', { targets })
+  const first = page.locator('article button').first()
+  await apply([parent, child, weak])
+  await latest(relay, ['parent'])
+  assert.equal((await masks(page)).length, 0)
+  await call('capture.pick')
+  await first.click()
+  await event('matcher.blocked')
+  await call('capture.cancel')
+  assert.equal(await relay.evaluate(() => messages.some((m) => m.type === 'capture.picked')), false)
+  const observed = await event('policy.observation')
+  assert.equal(observed.targetId, 'parent')
+  assert.equal(observed.hit, true)
+  assert.equal((await seen(relay)).length, 1)
+  await apply([child, weak])
+  await latest(relay, ['child', 'weak'])
+  const strong = await masks(page)
+  assert.equal(strong.length, 1)
+  assert.match(strong[0], /background: rgb\(229, 234, 243\)/)
+  await apply([weak])
+  await latest(relay, ['weak'])
+  assert.match((await masks(page))[0], /backdrop-filter: blur/)
+  await call('matcher.clear')
+  await first.click()
+  await first.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('article button').last().click()
+  assert.deepEqual(await page.evaluate(() => events), ['B'])
+  await apply([])
+  await latest(relay, [])
+  await first.click()
+  assert.deepEqual(await page.evaluate(() => events), ['B', 'A'])
+  assert.deepEqual(await masks(page), [])
+})
+
+test('同一 SPA 页面及高频变化只统计一次。URL 变化后按宿主新规则立即启停', async (t) => {
+  const { page, relay, call, event } = await setup(t)
+  const entry = guard('edit', 'article:first-child button', 'blur')
+  entry.fingerprint.scope.pathPrefix = '/captured-at/other-item'
+  await call('policy.apply', { targets: [entry], url: page.url() })
+  const first = await event('policy.observation')
+  assert.equal(first.hit, true)
+  await page.evaluate(() => {
+    const button = document.querySelector('article button')
+    for (let i = 0; i < 100; i++) button.className = 'batch' + i
+  })
+  for (let i = 0; i < 4; i++) await call('policy.apply', { targets: [entry], url: page.url() })
+  await page.waitForTimeout(175)
+  assert.equal((await seen(relay)).length, 1)
+  await page.evaluate(() => history.pushState(null, '', '/elsewhere?a=2#/tab'))
+  await call('policy.apply', { targets: [], url: page.url() })
+  await latest(relay, [])
+  await page.locator('article button').first().click()
+  assert.deepEqual(await page.evaluate(() => events), ['A'])
+  await page.evaluate(() => history.pushState(null, '', '/different/item?a=2#/tab'))
+  await call('policy.apply', { targets: [entry], url: page.url() })
+  const other = await event('policy.observation', 2)
+  assert.notEqual(first.opportunityId, other.opportunityId)
+  await page.locator('article button').first().click()
+  assert.deepEqual(await page.evaluate(() => events), ['A'])
+})
+
+test('区域按每次可见机会单独采样；禁用统计和无可验证区域不产生假异常', async (t) => {
+  const { page, relay, call, event } = await setup(t)
+  const region = guard('dialog', 'nav button', 'transparent', { kind: 'region', css: 'nav' })
+  const disabled = guard('no-stat', 'aside button', 'transparent', { kind: 'none' })
+  const unknown = guard('unknown', 'article:last-of-type button', 'transparent', {
+    kind: 'region',
+    css: '.not-present',
+  })
+  await page.evaluate(() => (document.querySelector('nav').hidden = true))
+  await call('policy.apply', { targets: [region, disabled, unknown] })
+  await page.locator('aside button').click()
+  await page.locator('article button').last().click()
+  assert.deepEqual(await page.evaluate(() => events), [])
+  assert.deepEqual(await seen(relay), [])
+  const hide = (hidden) =>
+    page.evaluate((flag) => (document.querySelector('nav').hidden = flag), hidden)
+  await hide(false)
+  const first = await event('policy.observation')
+  assert.equal(first.targetId, 'dialog')
+  await hide(true)
+  await page.waitForTimeout(170)
+  await hide(false)
+  const second = await event('policy.observation', 2)
+  assert.notEqual(first.opportunityId, second.opportunityId)
+  assert.equal((await seen(relay)).length, 2)
+})
+
+test('延迟加载的目标成功后升级同次页面访问，未命中不会反复上报', async (t) => {
+  const { page, relay, call, event } = await setup(t)
+  const late = guard('late', '.delayed')
+  await call('policy.apply', { targets: [late] })
+  const miss = await event('policy.observation')
+  assert.equal(miss.hit, false)
+  await page.evaluate(() => document.querySelector('aside button').classList.add('delayed'))
+  const hit = await event('policy.observation', 2)
+  assert.equal(hit.hit, true)
+  assert.equal(hit.opportunityId, miss.opportunityId)
+  await page.evaluate(() => document.querySelector('aside button').classList.remove('delayed'))
+  await page.waitForTimeout(160)
+  assert.equal((await seen(relay)).length, 2)
+})
+
+test('顶层策略跨两个 iframe 和两个 Shadow 根命中，父级屏蔽和重建子文档均可恢复', async (t) => {
+  const { page, peers, call, event, relay } = await setup(t)
+  const peer = peers.find((p) => p.url.startsWith(deepOrigin))
+  const deepPage = page.frame({ url: deepOrigin + '/inner' })
+  await call('capture.pick', {}, peer)
+  const button = deepPage.locator('article button').first()
+  await button.click()
+  const picked = await event('capture.picked')
+  const sub = { ...guard('nested', 'button', 'transparent'), fingerprint: picked.fingerprint }
+  let url = page.url()
+  const apply = (targets) => call('policy.apply', { targets, url })
+  await apply([sub])
+  await latest(relay, ['nested'])
+  await button.click()
+  assert.equal(await deepPage.evaluate(() => total), 0)
+  await apply([guard('cover', 'iframe'), sub])
+  await latest(relay, ['cover'])
+  await deepPage.locator('article button').last().click()
+  assert.equal(await deepPage.evaluate(() => total), 0)
+  await apply([sub])
+  await latest(relay, ['nested'])
+  const start = await relay.evaluate(() => messages.length)
+  await deepPage.evaluate(() => location.reload())
+  await relay.waitForFunction(
+    (start) =>
+      messages.slice(start).some((m) => m.kind === 'hello') &&
+      messages
+        .slice(start)
+        .some((m) => m.type === 'policy.status' && m.payload.ids.includes('nested')),
+    start,
+  )
+  await latest(relay, ['nested'])
+  await button.click()
+  assert.equal(await deepPage.evaluate(() => total), 0)
+  await apply([])
+  await latest(relay, [])
+  await button.click()
+  assert.equal(await deepPage.evaluate(() => total), 1)
+})
+
+test('无业务键表格的每行候选支持按位置和按库存过滤，库存变化实时调整', async (t) => {
+  const html =
+    '<table><tbody>' +
+    [5, 12, 0]
+      .map(
+        (n) =>
+          '<tr><td class="stock">' +
+          n +
+          '</td><td><button data-op="remove">删除</button></td></tr>',
+      )
+      .join('') +
+    '</tbody></table>'
+  const { page, pick, call, relay } = await board(t, html)
+  const picked = await pick('button')
+  assert.equal(picked.appearance.kind, 'none')
+  const candidate = picked.candidates.find((c) => c.fingerprint.target.cardinality === 'onePerUnit')
+  assert.ok(candidate)
+  const base = candidate.fingerprint
+  const positioned = { ...base, mode: 'position', position: 2 }
+  const conditioned = {
+    ...base,
+    mode: 'condition',
+    condition: { css: '.stock', op: 'lt', value: '10' },
+  }
+  const expected = await call('capture.snapshot', { fingerprint: positioned })
+  assert.equal(expected.expected.length, 1)
+  assert.equal((await call('matcher.preview', { fingerprint: conditioned })).count, 2)
+  await call('policy.apply', {
+    targets: [{ ...guard('in-stock', 'button'), fingerprint: conditioned }],
+  })
+  await latest(relay, ['in-stock'])
+  const buttons = page.locator('button')
+  await buttons.first().click()
+  await buttons.nth(1).click()
+  await buttons.last().click()
+  assert.deepEqual(await page.evaluate(() => events), ['remove'])
+  await page
+    .locator('.stock')
+    .nth(1)
+    .evaluate((node) => (node.textContent = '9'))
+  await buttons.nth(1).click()
+  assert.deepEqual(await page.evaluate(() => events), ['remove'])
+  await call('policy.apply', { targets: [] })
+  await page.evaluate((html) => {
+    const frozen = new DOMParser().parseFromString(html, 'text/html')
+    document.body.replaceChildren(...frozen.body.childNodes)
+  }, expected.html)
+  assert.deepEqual(
+    (await call('matcher.preview', { fingerprint: positioned })).actual,
+    expected.expected,
+  )
+})
+
+test('SPA 切换后，原有跨域子文档采集的顶层作用域与当前网址一致', async (t) => {
+  const { page, peers, relay, call, event } = await setup(t)
+  const peer = peers.find((p) => p.url.startsWith(deepOrigin))
+  const frame = page.frame({ url: deepOrigin + '/inner' })
+  await page.evaluate(() => history.replaceState(null, '', '/product/new?id=123#tab'))
+  await call('policy.apply', { targets: [], url: page.url() })
+  await latest(relay, [])
+  await call('capture.pick', {}, peer)
+  await frame.locator('article button').first().click()
+  const { fingerprint } = await event('capture.picked')
+  assert.equal(fingerprint.scope.pathPrefix, '/product/new')
+  assert.equal((await call('matcher.preview', { fingerprint })).count, 1)
 })

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Button, Input } from 'antd'
 import {
   ArrowLeft,
@@ -20,6 +20,8 @@ export interface ViewState {
   url: string
   title?: string
   loading?: boolean
+  canGoBack?: boolean
+  canGoForward?: boolean
 }
 
 export function Browser({
@@ -33,59 +35,56 @@ export function Browser({
   toggle: () => void
   blocked: boolean
 }) {
-  const { workspace, env, busy } = useStudio()
-  const readOnly = workspace === 'replay'
-  const [text, setText] = useState(page.url)
-  const [editing, setEditing] = useState(false)
+  const { env, busy } = useStudio()
+  // Focus alone must not freeze the address after an in-page link or redirect.
+  const [draft, setDraft] = useState<string>()
   const { perform } = useAction()
-  useEffect(() => {
-    if (!editing) setText(page.url)
-  }, [page.url, editing])
   const navigate = () =>
-    perform(() => invoke('view.navigate', { url: validURL(text), envId: env.id }))
+    perform(async () => {
+      const url = validURL(draft ?? page.url)
+      await invoke('view.navigate', { url, envId: env.id })
+      setDraft((current) => (current === draft ? undefined : current))
+    })
   return (
     <section className="browser">
       <div className="toolbar">
-        {!readOnly && (
-          <>
-            {(
-              [
-                ['back', '后退', ArrowLeft],
-                ['forward', '前进', ArrowRight],
-                ['reload', '刷新', RotateCw],
-              ] as const
-            ).map(([method, title, Icon]) => (
-              <Button
-                key={method}
-                disabled={standalone || busy}
-                title={title}
-                aria-label={title}
-                type="text"
-                icon={<Icon size={16} />}
-                onClick={() => perform(() => invoke('view.' + method))}
-              />
-            ))}
-          </>
-        )}
-        {readOnly && <span className="badge">只读回放</span>}
+        <>
+          {(
+            [
+              ['back', '后退', ArrowLeft, page.canGoBack],
+              ['forward', '前进', ArrowRight, page.canGoForward],
+              ['reload', '刷新', RotateCw, true],
+            ] as const
+          ).map(([method, title, Icon, available]) => (
+            <Button
+              key={method}
+              disabled={standalone || busy || !available}
+              title={title}
+              aria-label={title}
+              type="text"
+              icon={<Icon size={16} />}
+              onClick={() => perform(() => invoke('view.' + method))}
+            />
+          ))}
+        </>
         <Input
           prefix={page.loading ? <LoaderCircle size={15} className="spin" /> : <Globe2 size={15} />}
           className="address"
           aria-label="页面地址"
           title={page.title}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onFocus={(e) => {
-            setEditing(true)
-            e.target.select()
+          value={draft ?? page.url}
+          onChange={(e) => setDraft(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onBlur={() => setDraft(undefined)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setDraft(undefined)
           }}
-          onBlur={() => setEditing(false)}
           onPressEnter={() => {
-            if (!standalone && !readOnly && !busy) void navigate()
+            if (!standalone && !busy) void navigate()
           }}
-          readOnly={readOnly || standalone || busy}
+          readOnly={standalone || busy}
           suffix={
-            !readOnly && !standalone ? (
+            !standalone ? (
               <button
                 className="go"
                 aria-label="访问网址"
@@ -98,7 +97,7 @@ export function Browser({
             ) : null
           }
         />
-        {!readOnly && !standalone && (
+        {!standalone && (
           <Button
             type="text"
             className="fixture-link"

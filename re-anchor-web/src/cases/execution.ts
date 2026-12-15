@@ -1,56 +1,51 @@
-import type { Sample, TestResult } from '../contracts'
-import { api, fault, invoke } from '../bridge'
-
+import type { TestResult, Fixture, SavedCase, ReportEntry } from '../contracts'
+import { invoke, fault } from '../bridge'
 import { compare } from './metrics'
 
-export type CaseSource = 'fixture' | 'snapshot'
-export interface CaseSummary {
-  id: string
-  name: string
-  description?: string
-  expected: string[]
-  version?: number
-}
-
-export function snapshotInput(record: Sample, selected?: Sample) {
-  const baseline = record.versions?.find((version) => version.version === 1) || record
-  const page = selected || record
-  if (!baseline.fingerprint) throw Error('缺少基准指纹或指定的现场版本')
-  if (!page.snapshot) throw Error('本机快照已失效，请重新保存现场')
-  const snapshot =
-    'tree' in page.snapshot ? page.snapshot : { tree: page.snapshot, truncated: false }
-  // Only the first fingerprint and the chosen page go to the matcher. Keep expected answers separate.
-  return { snapshot, fingerprint: baseline.fingerprint }
-}
-
-export function casePassed(source: CaseSource, expected: string[], response: TestResult) {
-  const identities = compare(expected, response.actual)
-  const accepted =
-    source === 'fixture' ? response.passed : ['matched', 'empty'].includes(response.decision || '')
-  return !!identities?.exact && !!accepted
-}
-
-export async function runCase(
-  item: CaseSummary,
-  source: CaseSource,
-  selected?: Sample,
-): Promise<TestResult> {
-  const { id } = item
-  let { name, expected } = item
+export type Entry = SavedCase | (Fixture & { source: 'fixture' })
+export async function runCase(item: Entry, useAI = false): Promise<TestResult> {
+  const { id, name, source } = item
+  if (useAI && source !== 'healing') throw Error('仅自愈样本支持 AI 测试。')
   try {
-    let observed: TestResult
-    if (source === 'fixture') {
-      const responses = await invoke<TestResult[]>('testing.run', { caseIds: [id] })
-      observed = responses[0]
-    } else {
-      const record = await api<Sample>('/cases/' + id)
-      const page = selected || record
-      expected = page.expected
-      name += ' · V' + page.version
-      observed = await invoke<TestResult>('testing.run', snapshotInput(record, page))
-    }
-    return { ...observed, id, name, expected, passed: casePassed(source, expected, observed) }
+    const response = await invoke<TestResult>(useAI ? 'testing.ai' : 'testing.run', { id, source })
+    const expected = item.source === 'fixture' ? item.expected : response.expected
+    const same = compare(expected, response.actual)
+    return { ...response, name, id, expected, passed: !!response.passed && !!same?.exact }
   } catch (error) {
-    return { id, name, expected, durationMs: 0, actual: null, passed: false, reason: fault(error) }
+    return {
+      id,
+      name,
+      passed: false,
+      reason: fault(error),
+      expected: item.source === 'fixture' ? item.expected : [],
+      actual: null,
+      durationMs: 0,
+    }
+  }
+}
+
+export function changes(old: ReportEntry, next: ReportEntry) {
+  const prior = new Map(old.results.map((item) => [item.id, item]))
+  const shared = next.results.filter(
+    (item) =>
+      item.actual &&
+      prior.get(item.id)?.actual &&
+      compare(item.expected, prior.get(item.id)!.expected)?.exact,
+  )
+  return {
+    compared: shared.length,
+    regressions: shared.filter((item) => prior.get(item.id)?.passed && !item.passed),
+    improved: shared.filter((item) => !prior.get(item.id)?.passed && item.passed),
+  }
+}
+export function timings(results: TestResult[]) {
+  const ms = results
+    .filter((r) => r.actual)
+    .map((r) => r.durationMs)
+    .sort((a, b) => a - b)
+  if (!ms.length) return { p95: '—', mean: '—' }
+  return {
+    p95: ms[Math.ceil(ms.length * 0.95) - 1].toFixed(1),
+    mean: (ms.reduce((sum, x) => sum + x, 0) / ms.length).toFixed(1),
   }
 }

@@ -13,6 +13,12 @@ try {
     foreach ($program in 'java','mvn','uv','node','pnpm','podman') { Get-Command $program -ErrorAction Stop | Out-Null }
     node -e "const [m,n]=process.versions.node.split('.').map(Number); if(m<22||(m===22&&n<12))process.exit(1)"
     if ($LASTEXITCODE) { throw 'Node.js 22.12 or later is required.' }
+    # 先唤醒已在运行的工作台，避免重建时覆盖仍由 Java 使用的文件。
+    if (-not $Check -and -not $SkipBuild -and (Test-Path -LiteralPath 're-anchor-desktop/dist/tray.js')) {
+        node deploy/local.mjs --activate-only
+        if ($LASTEXITCODE -eq 0) { return }
+        if ($LASTEXITCODE -ne 2) { throw 'Could not check running desktop' }
+    }
     if (-not $SkipBuild) {
         pnpm install --frozen-lockfile
         if ($LASTEXITCODE) { throw 'pnpm install failed' }

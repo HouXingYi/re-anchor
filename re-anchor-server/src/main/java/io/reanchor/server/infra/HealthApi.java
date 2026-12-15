@@ -17,7 +17,7 @@ public class HealthApi {
 
     @GetMapping({"/health", "/actuator/health", "/api/v1/health"})
     public ObjectNode health() {
-        store.one("select id from browser_control where id=1");
+        store.one("select id from policy_write_lock where id=1");
         return Json.obj().put("status", "UP");
     }
 

@@ -30,13 +30,13 @@ public class Commands {
 
     @Transactional
     public ObjectNode run(String operation, ObjectNode input, Supplier<ObjectNode> action) {
-        require(bytes(input.toString()).length <= HttpBoundary.MAX_REQUEST_BYTES, "请求体超过 2 MiB");
+        require(bytes(input.toString()).length <= HttpBoundary.MAX_REQUEST_BYTES, "请求体超过 16 MiB");
         inspect(input, 0);
         var token = bytes(request.getHeader(HttpBoundary.IDEMPOTENCY_KEY));
         var canonical = obj().put("path", request.getRequestURI()).put("query", request.getQueryString());
         canonical.set("body", input);
         var hash = sha(canonical);
-        store.lockControl();
+        store.lockWrites();
         var prior =
                 store.maybe("select * from command_receipt where operation=? and idempotency_key=?", operation, token);
         if (prior.isPresent()) {
@@ -54,16 +54,7 @@ public class Commands {
         return result;
     }
 
-    public ObjectNode lookup(String operation, String key) {
-        return duplicate((ObjectNode) store.one(
-                        "select response_json from command_receipt where operation=? and idempotency_key=?",
-                        operation,
-                        bytes(key))
-                .get("response"));
-    }
-
     private ObjectNode duplicate(ObjectNode response) {
-        if (response.has("dispatchAllowed")) response.put("dispatchAllowed", false);
-        return response.put("replayed", true);
+        return response.put("duplicate", true);
     }
 }

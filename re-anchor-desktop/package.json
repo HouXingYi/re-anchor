@@ -4,6 +4,7 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
+    "icons": "electron scripts/icons.cjs",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "electron .",

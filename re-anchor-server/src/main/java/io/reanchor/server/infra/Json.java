@@ -18,7 +18,7 @@ public final class Json {
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z0-9_:.-]{1,96}");
     private static final Pattern PRIVATE = Pattern.compile(
-            "password|passwd|cookie|cookies|authorization|accessToken|refreshToken|localStorage|sessionStorage|apiKey|secret|rawHtml|outerHTML|innerHTML|screenshot|javascript|script|eval|documentBody|pageSource",
+            "password|passwd|cookie|cookies|authorization|accessToken|refreshToken|localStorage|sessionStorage|apiKey|secret|rawHtml|outerHTML|innerHTML|javascript|script|eval|documentBody|pageSource",
             Pattern.CASE_INSENSITIVE);
 
     private Json() {}
@@ -112,9 +112,9 @@ public final class Json {
         return value.getBytes(StandardCharsets.UTF_8);
     }
 
-    /** This is a last line of defence. The host must redact values before crossing IPC. */
+    /** Bound nested data and reject active code or credential fields, preserving image data URLs. */
     public static void inspect(JsonNode node, int depth) {
-        require(depth <= 90 && node.size() <= 4096, "数据层级或集合过大");
+        require(depth <= 90 && node.size() <= 65536, "数据层级或集合过大");
         if (node.isObject())
             node.properties().forEach(e -> {
                 require(!PRIVATE.matcher(e.getKey()).matches(), "请移除凭据、原始页面和脚本字段");
@@ -122,7 +122,9 @@ public final class Json {
             });
         else if (node.isArray()) node.forEach(item -> inspect(item, depth + 1));
         else if (node.isTextual()) {
-            String s = node.textValue().stripLeading().toLowerCase(Locale.ROOT);
+            String s = node.textValue().stripLeading();
+            if (s.startsWith("data:image/")) return;
+            s = s.toLowerCase(Locale.ROOT);
             require(
                     !s.startsWith("javascript:")
                             && !s.startsWith("data:text/html")

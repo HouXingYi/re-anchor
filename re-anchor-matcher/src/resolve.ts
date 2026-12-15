@@ -2,6 +2,7 @@ import { candidateSearch, querySelectors } from './candidates.js'
 import { walkRoots } from './dom.js'
 import { resolveArea, resolveUnits } from './scope.js'
 import { decide, type Rank } from './scoring.js'
+import { conditionMatches } from './selection.js'
 import type { RowCache } from './row-cache.js'
 import type {
   Decision,
@@ -31,7 +32,7 @@ export type Evaluation = {
 function decideRow(
   ranked: Rank<Element>[],
   key: string,
-  { plan, mode }: Evaluation,
+  { plan, mode, reference }: Evaluation,
   result: MatchResult,
 ) {
   const { target } = plan.bundle
@@ -41,11 +42,15 @@ function decideRow(
   const winners: Rank<Element>[] = []
   let ambiguous = false
   for (const group of groups) {
-    const { winner, reasonCode, ...diagnostics } = decide(
-      group,
-      mode === 'step',
-      target.signals.length > 0,
-    )
+    const { winner, reasonCode, ...diagnostics } = decide(group, target.signals.length > 0)
+    if (mode === 'verify' && result.verification) {
+      const details = (result.verification.candidates ??= [])
+      for (const candidate of group) {
+        if (details.length >= MAX_CONFLICTS) break
+        const { item, ...scores } = candidate
+        details.push({ ...scores, ref: reference(item), winner: candidate === winner })
+      }
+    }
     if (winner) {
       winners.push(winner)
     } else if (reasonCode) {
@@ -99,7 +104,7 @@ export function evaluate(input: Evaluation) {
     return raw.size ? finish('matched') : finish('mismatch', 'ZERO_MATCH')
   }
 
-  const areaResult = resolveArea(root, plan.bundle)
+  const areaResult = resolveArea(root, plan.bundle, mode === 'live')
   if ('decision' in areaResult) return finish(areaResult.decision, areaResult.reasonCode)
   const { area } = areaResult
   if (mode !== 'live') result.verification = evidence
@@ -119,8 +124,23 @@ export function evaluate(input: Evaluation) {
       continue
     }
 
-    const ranked = rankRow(boundary)
+    let ranked = rankRow(boundary)
     if (!ranked) return finish('uncertain', 'BUDGET_EXCEEDED')
+    const { bundle } = plan
+    if (!bundle.units && bundle.mode === 'position') {
+      ranked = ranked
+        .sort((a, b) => (a.item.compareDocumentPosition(b.item) & 4 ? -1 : 1))
+        .slice(bundle.position! - 1, bundle.position!)
+    }
+    if (!bundle.units && bundle.mode === 'condition') {
+      ranked = ranked.filter(({ item }) =>
+        conditionMatches(
+          item.closest('tr,li,article,[role=row],[role=listitem]') ?? item.parentElement ?? item,
+          bundle.condition!,
+        ),
+      )
+      if (!ranked.length) return finish('empty', 'NO_ELIGIBLE_ITEMS')
+    }
     const row = decideRow(ranked, key, input, result)
     ambiguous ||= row.ambiguous
     if (row.winners.length && key) evidence.coveredUnits.push(key)

@@ -2,6 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Re:Anchor FingerprintV1",
   "$defs": {
+    "rowField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["css", "op", "value"],
+      "properties": {
+        "css": { "type": "string", "maxLength": 2048, "pattern": "\\S" },
+        "op": { "enum": ["contains", "equals", "lt", "gt", "lte", "gte"] },
+        "attribute": { "type": "string", "maxLength": 100, "pattern": "^[a-zA-Z_][\\w:.-]*$" },
+        "value": { "type": "string", "maxLength": 256, "pattern": "\\S" }
+      }
+    },
     "feature": {
       "oneOf": [
         {
@@ -317,7 +328,37 @@
     "target",
     "verify"
   ],
+  "allOf": [
+    {
+      "if": { "required": ["mode"], "properties": { "mode": { "const": "position" } } },
+      "then": { "required": ["position"] }
+    },
+    {
+      "if": { "required": ["mode"], "properties": { "mode": { "const": "condition" } } },
+      "then": { "required": ["condition"] }
+    }
+  ],
   "properties": {
+    "mode": {
+      "enum": ["specific", "position", "many", "condition"]
+    },
+    "position": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["css", "op", "value"],
+      "properties": {
+        "css": { "$ref": "#/$defs/rowField/properties/css" },
+        "op": { "$ref": "#/$defs/rowField/properties/op" },
+        "attribute": { "$ref": "#/$defs/rowField/properties/attribute" },
+        "value": { "$ref": "#/$defs/rowField/properties/value" },
+        "and": { "type": "array", "maxItems": 3, "items": { "$ref": "#/$defs/rowField" } }
+      }
+    },
     "schemaVersion": {
       "const": 1
     },
@@ -447,6 +488,28 @@
         },
         "cardinality": {
           "const": "one"
+        },
+        "heading": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "css",
+            "equals"
+          ],
+          "properties": {
+            "css": {
+              "type": "string",
+              "maxLength": 2048,
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "equals": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "\\S"
+            }
+          }
         }
       }
     },

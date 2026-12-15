@@ -1,0 +1,35 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { taskbarDetails } = require('../dist/taskbar')
+
+test('图标更新使用新路径，同一图标重启后沿用路径和应用分组', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'ra-icons-'))
+  const source = join(folder, 're-anchor.ico')
+  const exe = join(folder, 'Re Anchor.exe')
+  const paths = new Set([source])
+  t.after(() => {
+    for (const path of paths) unlinkSync(path)
+    rmdirSync(join(folder, 'icons'))
+    rmdirSync(folder)
+  })
+  const create = (content, dev) => {
+    writeFileSync(source, content)
+    const details = taskbarDetails(source, folder, exe, dev)
+    paths.add(details.appIconPath)
+    assert.deepEqual(readFileSync(details.appIconPath), readFileSync(source))
+    return details
+  }
+  const old = create('old')
+  assert.deepEqual(create('old'), old)
+  const updated = create('new')
+  assert.notEqual(updated.appIconPath, old.appIconPath)
+  assert.equal(updated.appId, old.appId)
+  assert.equal(updated.relaunchCommand, `"${exe}"`)
+  assert.equal(updated.appIconIndex, 0)
+  const development = create('new', 're-anchor desktop')
+  assert.equal(development.appIconPath, updated.appIconPath)
+  assert.equal(development.relaunchCommand, `"${exe}" "re-anchor desktop"`)
+})

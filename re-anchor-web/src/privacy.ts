@@ -1,5 +1,8 @@
-export function maskText(value: string) {
-  return value
+export function maskText(value: string, localHeading?: string) {
+  // A local region title can also appear in free-form feedback. Strip it before truncation.
+  const heading = localHeading?.trim()
+  const text = heading ? value.replaceAll(heading, '[区域标题]') : value
+  return text
     .slice(0, 512)
     .replace(/(?:https?:\/\/|www\.)\S+/gi, '[网址]')
     .replace(

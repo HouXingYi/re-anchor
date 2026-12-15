@@ -1,9 +1,7 @@
 import type { Signal } from './types.js'
 
-const thresholds = {
-  step: { minimum: 0.92, lead: 0.2 },
-  target: { minimum: 0.85, lead: 0.15 },
-}
+const minimum = 0.85
+const lead = 0.15
 
 // 可访问名称与可见文本可能来自同一处文案，只计一组独立证据。
 function evidenceGroup(signal: Signal) {
@@ -46,7 +44,6 @@ export function rank<T>(
 
 export function decide<T>(
   candidates: Rank<T>[],
-  step: boolean,
   hasSignals: boolean,
 ): {
   reasonCode?: string
@@ -55,7 +52,6 @@ export function decide<T>(
   runnerUpGap?: number
   winner?: Rank<T>
 } {
-  const { minimum, lead } = step ? thresholds.step : thresholds.target
   let best: Rank<T> | undefined, second: Rank<T> | undefined
   for (const next of candidates) {
     if (!best || next.score > best.score) {

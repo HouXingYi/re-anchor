@@ -25,6 +25,7 @@
     "format:check": "prettier --check \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\""
   },
   "devDependencies": {
-    "prettier": "3.6.2"
+    "prettier": "3.6.2",
+    "resedit": "3.1.1"
   }
 }

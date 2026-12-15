@@ -1,4 +1,4 @@
-import type { DomRoot, RootHop } from '@re-anchor/matcher'
+import { visible, type DomRoot, type RootHop } from '@re-anchor/matcher'
 import { anchor, shadowPath } from './anchors'
 import type { Command, Scope } from './wire'
 
@@ -13,7 +13,13 @@ function frameFor(source: MessageEventSource, root: DomRoot): HTMLIFrameElement 
     }
 }
 
-export function documentChannel(documentEpoch: string, run: (command: Command) => unknown) {
+export function documentChannel(
+  documentEpoch: string,
+  run: (command: Command) => unknown,
+  revoke: () => void,
+  blocked: (element: Element) => boolean,
+  frameCover: (covered: boolean) => void,
+) {
   let port: chrome.runtime.Port | undefined
   let scope: Scope | undefined
   function send(message: object) {
@@ -26,6 +32,39 @@ export function documentChannel(documentEpoch: string, run: (command: Command) =
   function report(type: string, payload: unknown) {
     send({ kind: 'event', type, payload })
   }
+
+  const children = new Map<HTMLIFrameElement, string>()
+  // 页面布局在截图前可能已经移动，但未触发滚动。显式索引时重新读取可见子文档边界。
+  function frameViews() {
+    return [...children].flatMap(([frame, epoch]) => {
+      if (!visible(frame) || blocked(frame) || frame.closest('[inert]')) return []
+      const rect = frame.getBoundingClientRect()
+      return [{ epoch, x: rect.left + frame.clientLeft, y: rect.top + frame.clientTop }]
+    })
+  }
+  let frameRequest = 0
+  function refreshFrames() {
+    if (!children.size || frameRequest) return
+    frameRequest = requestAnimationFrame(() => {
+      frameRequest = 0
+      for (const [frame, childEpoch] of children) {
+        if (!frame.isConnected) {
+          children.delete(frame)
+          continue
+        }
+        const box = frame.getBoundingClientRect()
+        send({
+          kind: 'frame-state',
+          childEpoch,
+          x: box.left + frame.clientLeft,
+          y: box.top + frame.clientTop,
+          covered: blocked(frame),
+        })
+      }
+    })
+  }
+  addEventListener('resize', refreshFrames, true)
+  addEventListener('scroll', refreshFrames, true)
 
   addEventListener(
     'message',
@@ -49,7 +88,17 @@ export function documentChannel(documentEpoch: string, run: (command: Command) =
             pathHint: String(event.data.path || '/'),
           },
         ]
-        send({ kind: 'link', childEpoch: event.data.childEpoch, origin: event.origin, roots })
+        children.set(frame, event.data.childEpoch)
+        const box = frame.getBoundingClientRect()
+        send({
+          kind: 'link',
+          childEpoch: event.data.childEpoch,
+          origin: event.origin,
+          roots,
+          x: box.left + frame.clientLeft,
+          y: box.top + frame.clientTop,
+        })
+        refreshFrames()
       } catch {
         /* ambiguous frame hosts remain unavailable */
       }
@@ -61,28 +110,39 @@ export function documentChannel(documentEpoch: string, run: (command: Command) =
     port = channel
     scope = undefined
     let retry: ReturnType<typeof setInterval> | undefined
-    channel.onMessage.addListener((message: Command | { kind: 'bind'; scope: Scope }) => {
-      if (message.kind === 'bind') {
-        scope = message.scope
-        clearInterval(retry)
-        return
-      }
-      if (message.kind !== 'command') return
-      try {
-        const value = run(message)
-        if (message.requestId)
-          send({ kind: 'result', requestId: message.requestId, ok: true, value })
-      } catch (error) {
-        if (message.requestId)
-          send({
-            kind: 'result',
-            requestId: message.requestId,
-            ok: false,
-            error: error instanceof Error ? error.message : 'COMMAND_FAILED',
-          })
-      }
-    })
+    channel.onMessage.addListener(
+      (
+        message:
+          | Command
+          | { kind: 'bind'; scope: Scope }
+          | { kind: 'revoke' }
+          | { kind: 'cover'; covered: boolean },
+      ) => {
+        if (message.kind === 'revoke') return revoke()
+        if (message.kind === 'cover') return frameCover(message.covered)
+        if (message.kind === 'bind') {
+          scope = message.scope
+          clearInterval(retry)
+          return
+        }
+        if (message.kind !== 'command') return
+        try {
+          const value = run(message)
+          if (message.requestId)
+            send({ kind: 'result', requestId: message.requestId, ok: true, value })
+        } catch (error) {
+          if (message.requestId)
+            send({
+              kind: 'result',
+              requestId: message.requestId,
+              ok: false,
+              error: error instanceof Error ? error.message : 'COMMAND_FAILED',
+            })
+        }
+      },
+    )
     channel.onDisconnect.addListener(() => {
+      revoke()
       clearInterval(retry)
       scope = undefined
       port = undefined
@@ -100,5 +160,5 @@ export function documentChannel(documentEpoch: string, run: (command: Command) =
     }
   }
   connect()
-  return { report, scope: () => scope }
+  return { report, scope: () => scope, refreshFrames, frameViews }
 }

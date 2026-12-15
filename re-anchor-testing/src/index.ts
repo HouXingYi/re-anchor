@@ -1,6 +1,8 @@
 import { createServer, type Server } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { blindCases } from './blind'
+export { blindCases }
 import style from './fixture.css'
 export { scenarios, baseline } from './scenarios'
 
@@ -9,7 +11,7 @@ const headers = {
   'content-type': 'text/html;charset=utf-8',
   'cache-control': 'no-store',
   'content-security-policy':
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; frame-src http://127.0.0.1:*; form-action 'none'; base-uri 'none'",
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; frame-src http://127.0.0.1:* http://localhost:*; form-action 'none'; base-uri 'none'",
 }
 
 function pageBody(url: URL, layer: number, origins: string[]) {
@@ -18,12 +20,18 @@ function pageBody(url: URL, layer: number, origins: string[]) {
       return ''
     case '/empty':
       return '<script src="/runner.js"></script>'
+    case '/site-frame':
+      // localhost and 127.0.0.1 are distinct Chromium sites, not just different ports.
+      if (layer !== 0) return
+      return `<iframe title="跨站子页面" id="level0" width="99%" height="980" src="${origins[1].replace('127.0.0.1', 'localhost')}/frame?ready=1&shadow=1"></iframe>`
     case '/frame':
       if (layer < frameDepth) {
         return `<iframe title="子页面" id="level${layer}" width="99%" height="980" src="${origins[layer + 1]}/frame?ready=1&shadow=1"></iframe>`
       }
       break
     case '/':
+    case '/navigation':
+    case '/orders':
       break
     default:
       return undefined
@@ -42,6 +50,13 @@ function fixtureServer(layer: number, origins: string[], scripts: Map<string, Bu
       return response
         .writeHead(200, { 'content-type': 'application/javascript;charset=utf-8' })
         .end(script)
+    if (url.pathname === '/blind') {
+      const spec = blindCases.find((s) => s.id === url.searchParams.get('id'))
+      if (!spec) return response.writeHead(404).end()
+      return response
+        .writeHead(200, headers)
+        .end(spec.html.replace('</body>', '<script src="/runner.js"></script></body>'))
+    }
     const html = pageBody(url, layer, origins)
     if (html === undefined) return response.writeHead(404).end()
     response.writeHead(200, headers)

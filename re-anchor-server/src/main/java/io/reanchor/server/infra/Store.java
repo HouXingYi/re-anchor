@@ -1,5 +1,6 @@
 package io.reanchor.server.infra;
 
+import static com.baomidou.mybatisplus.core.toolkit.StringUtils.underlineToCamel;
 import static io.reanchor.server.infra.Json.array;
 import static io.reanchor.server.infra.Json.hex;
 import static io.reanchor.server.infra.Json.obj;
@@ -57,12 +58,8 @@ public class Store {
         return array().addAll(rows(sql, args));
     }
 
-    public ObjectNode lockControl() {
-        return one("select * from browser_control where id=1 for update");
-    }
-
-    public ObjectNode control() {
-        return one("select * from browser_control where id=1");
+    public void lockWrites() {
+        one("select id from policy_write_lock where id=1 for update");
     }
 
     private ObjectNode row(ResultSet rs, int index) throws SQLException {
@@ -73,7 +70,7 @@ public class Store {
             String field = propertyName(label);
             if (rs.getObject(column) == null) out.putNull(field);
             else if (label.endsWith("_json")) out.set(field, parse(rs.getString(column)));
-            else if (field.equals("targetChecked") || field.equals("enabled")) out.put(field, rs.getBoolean(column));
+            else if (field.equals("enabled")) out.put(field, rs.getBoolean(column));
             else putScalar(out, field, rs, column, metadata.getColumnType(column));
         }
         return out;
@@ -81,12 +78,7 @@ public class Store {
 
     private static String propertyName(String label) {
         if (label.endsWith("_json")) label = label.substring(0, label.length() - "_json".length());
-        String[] parts = label.split("_");
-        StringBuilder field = new StringBuilder(parts[0]);
-        for (int i = 1; i < parts.length; i++) {
-            field.append(Character.toUpperCase(parts[i].charAt(0))).append(parts[i].substring(1));
-        }
-        return field.toString();
+        return underlineToCamel(label);
     }
 
     private static void putScalar(ObjectNode out, String field, ResultSet rs, int column, int type)

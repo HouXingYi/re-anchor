@@ -1,0 +1,192 @@
+{
+  "v1": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽视频下方点赞按钮",
+        "ids": [
+          "n6"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "仅选择视频操作栏的点赞按钮，不影响评论区点赞。",
+    "source": "archive"
+  },
+  "v2": {
+    "status": "found",
+    "groups": [
+      {
+        "ids": [
+          "n6",
+          "n7",
+          "n8",
+          "n9"
+        ],
+        "name": "屏蔽视频点赞、投币、收藏和分享按钮"
+      }
+    ],
+    "pattern": "",
+    "reason": "仅屏蔽视频操作栏中的四个指定按钮，保留举报及其他区域。",
+    "source": "archive"
+  },
+  "v3": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽视频点赞",
+        "ids": [
+          "n6"
+        ]
+      }
+    ],
+    "pattern": "^https://video\\.example\\.test/video/(?:BV[0-9A-Za-z]+|av\\d+)/?(?:[?#].*)?$",
+    "reason": "仅屏蔽视频操作栏的点赞，网址范围限定为本站 BV 号或 av 数字编号的普通视频播放页，包含分 P 参数。",
+    "source": "archive"
+  },
+  "o1": {
+    "status": "found",
+    "groups": [
+      {
+        "ids": [
+          "n8",
+          "n10",
+          "n12",
+          "n14",
+          "n16",
+          "n18",
+          "n20",
+          "n22",
+          "n24",
+          "n26",
+          "n28",
+          "n30",
+          "n32",
+          "n34",
+          "n36",
+          "n38",
+          "n40",
+          "n42",
+          "n44",
+          "n46"
+        ],
+        "name": "订单列表各行删除按钮"
+      }
+    ],
+    "pattern": "",
+    "reason": "已选中全部20行订单的删除按钮，保留常用筛选方案的删除功能。",
+    "source": "archive"
+  },
+  "o2": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽未发货订单的删除按钮",
+        "ids": [
+          "n10",
+          "n14",
+          "n18",
+          "n24",
+          "n30",
+          "n34",
+          "n40",
+          "n46"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "已仅选择未发货订单的删除按钮，保留其他状态订单及筛选方案的删除按钮。",
+    "source": "archive"
+  },
+  "o3": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽订单 QL-5127 的查看详情按钮",
+        "ids": [
+          "n39"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "已定位订单 QL-5127 所在行的“查看详情”按钮。",
+    "source": "archive"
+  },
+  "o4": {
+    "status": "absent",
+    "groups": [],
+    "pattern": "",
+    "reason": "当前订单列表中未发现“申请退款”按钮。",
+    "source": "archive"
+  },
+  "o5": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽所有修改商品售价按钮",
+        "ids": [
+          "n5",
+          "n7",
+          "n10",
+          "n13",
+          "n16",
+          "n19",
+          "n22"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "已选中批量调整售价及六个商品的修改售价按钮，保留查看价格和修改库存功能。",
+    "source": "archive"
+  },
+  "x1": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽番剧热播榜整个模块",
+        "ids": [
+          "n10"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "选择番剧热播榜整个区域，包含标题、查看全部及全部卡片，不影响其他榜单。",
+    "source": "archive"
+  },
+  "x2": {
+    "status": "clarify",
+    "groups": [],
+    "pattern": "",
+    "reason": "要屏蔽“收入明细”还是“支出明细”区域的“导出”按钮？",
+    "source": "archive"
+  },
+  "x3": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "删除按钮",
+        "ids": [
+          "n7"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "已定位文件工具栏中的垃圾桶图标按钮。",
+    "source": "archive"
+  },
+  "x4": {
+    "status": "found",
+    "groups": [
+      {
+        "name": "屏蔽运营组已启用普通成员的移除按钮",
+        "ids": [
+          "n16",
+          "n22"
+        ]
+      }
+    ],
+    "pattern": "",
+    "reason": "已选中运营组内叶岚和方思的移除按钮，排除管理员、已停用成员及设计组。",
+    "source": "archive"
+  }
+}

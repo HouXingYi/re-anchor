@@ -1,130 +1,317 @@
 import assert = require('node:assert/strict')
 import { WebContentsView } from 'electron'
-import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { api, root, sleep, until } from './common'
-import { startFixtures } from './lab'
+import { writeFileSync } from 'node:fs'
+import { api, root, sleep, until, type Input } from './common'
+import { startFixtures, runLab } from './lab'
 import { click } from './smoke'
 import { Studio } from './studio'
 
-// Exercise the compiled Web UI and its actual preload. Only for the disposable local fixture stack.
 export async function workbenchTest() {
   assert.equal(process.env.RA_ALLOW_TEST_DATA, '1')
   assert.equal((await api('/capabilities')).mode, 'fixture')
-  const origin = await startFixtures(0)
-  const studio = new Studio(origin.origin, true)
-  const wc = studio.win.webContents
-  const read = () => wc.executeJavaScript('document.body.innerText') as Promise<string>
-  const find = (text: string, selector = 'button', ms = 8000) =>
-    until(
-      async () => {
-        const clicked = await wc.executeJavaScript(`(()=>{
-      const b=[...document.querySelectorAll(${JSON.stringify(selector)})].find(node=>
-        node.offsetWidth&&!node.disabled&&!node.querySelector("input:disabled")&&node.textContent.replace(/\\s/g,'').includes(${JSON.stringify(text.replace(/\s/g, ''))}))
-      if(!b)return false
-      b.click()
-      return true
-    })()`)
-        if (clicked) return true
-      },
-      ms,
-      '无法点击 ' + text,
-    )
-  const waitText = (text: string, ms = 12000) =>
-    until(async () => (await read()).includes(text) || undefined, ms, '未显示 ' + text)
-  const save = async (name: string) => {
-    await sleep(280)
-    mkdirSync(join(root, '.local'), { recursive: true })
-    writeFileSync(join(root, '.local', name + '.png'), (await wc.capturePage()).toPNG())
+  const site = await startFixtures(0)
+  const studio = new Studio(site.origin, true)
+  const win = studio.win,
+    wc = win.webContents
+  const run = (js: string) => wc.executeJavaScript(js)
+  const shot = async (name: string) => {
+    await sleep(240)
+    writeFileSync(join(root, '.local', 'v5-' + name + '.png'), (await wc.capturePage()).toPNG())
   }
+  const press = (id: string) =>
+    until(
+      async () =>
+        await run(`(()=>{
+    const el=document.querySelector('[data-testid="${id}"]')
+    if(!el || el.disabled || el.getAttribute('aria-disabled')==='true' || !el.offsetWidth)return
+    el.click()
+    return true
+  })()`),
+      12000,
+      '找不到可操作按钮 ' + id,
+    )
+  const go = (name: string) =>
+    until(
+      async () =>
+        await run(`(()=>{
+    const b=Array.from(document.querySelectorAll('.nav nav button:not(:disabled)')).find(b=>b.offsetWidth&&b.textContent.trim().includes('${name}'))
+    if(!b)return
+    b.click()
+    return true
+  })()`),
+      6000,
+      '无法进入 ' + name,
+    )
   try {
+    // Keep Chromium's compositor active for real screenshot capture, without taking focus.
+    win.setSkipTaskbar(true)
+    win.setOpacity(0)
+    win.setIgnoreMouseEvents(true)
+    win.showInactive()
     await studio.start()
-    await waitText('开始录制')
-    const page = await until(
+    const view = await until(
       () =>
-        studio.win.contentView.children.find((c) => c instanceof WebContentsView) as
+        win.contentView.children.find((c) => c instanceof WebContentsView) as
           | WebContentsView
           | undefined,
     )
-    const guest = page.webContents
-    assert.equal(new URL(guest.getURL()).origin, origin.origin)
+    const guest = view.webContents
+    await until(() => (guest.getURL() === site.origin + '/' && !guest.isLoading()) || undefined)
     assert.equal(await guest.executeJavaScript('typeof window.reAnchor'), 'undefined')
-    await save('capture')
-    await find('开始录制')
-    await waitText('取消录制')
-    for (const action of ['pending', 'store', 'page2', 'more', 'details', 'package', 'expand']) {
-      const selector =
-        '[data-act="' + action + '"]' + (action === 'more' ? '[data-order-id$="1042"]' : '')
-      await click({ wc: guest }, selector)
-      await sleep(100)
+    await shot('browse')
+    const ask = async (text: string) => {
+      await until(
+        async () =>
+          await run(
+            `document.querySelector('[data-testid="intent"]')?.disabled===false||undefined`,
+          ),
+      )
+      await run(`(()=>{const box=document.querySelector('[data-testid="intent"]')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(box,${JSON.stringify(text)})
+        box.dispatchEvent(new Event('input',{bubbles:true}))
+      })()`)
+      await press('ask-ai')
     }
-    await waitText('7 步')
-    await find('点选目标')
-    await waitText('取消点选')
-    await guest.executeJavaScript(
-      "document.querySelector('.item-edit').scrollIntoView({block:'center'})",
+    const proof = () =>
+      until(
+        async () =>
+          await run(`document.querySelector('[data-testid="proof"]')?.textContent || undefined`),
+        9500,
+        '没有看到本地验证结果',
+      )
+    await ask('屏蔽待发货和北岸直营店')
+    assert.match(await proof(), /2 项/)
+    // Reproduce a model that claims success but mixes prose into the generated regex.
+    const originalPattern = await run(`document.querySelector('[aria-label="完整网址正则"]').value`)
+    const originalFetch = globalThis.fetch
+    try {
+      globalThis.fetch = async (resource, init) => {
+        if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
+        const reply = {
+          status: 'update',
+          action: 'update',
+          groups: [],
+          source: 'external',
+          reason: '错误地声称修改成功',
+          pattern: '^https://www(?!xxx)question我误入了无意义字符串，需重写',
+        }
+        const trace = {
+          mode: 'external',
+          model: 'test-model',
+          provider: 'test',
+          attempted: true,
+          httpStatus: 200,
+          requestId: 'test-request-001',
+          completionId: 'test-reply-001',
+          inputTokens: 201,
+          outputTokens: 102,
+          elapsedMs: 20,
+          content: JSON.stringify(reply),
+        }
+        return Response.json(reply, {
+          headers: { 'x-ra-trace': Buffer.from(JSON.stringify(trace)).toString('base64url') },
+        })
+      }
+      await ask('所有的视频都屏蔽这个')
+      await until(
+        async () => await run(`document.body.innerText.includes('未修改草稿')||undefined`),
+      )
+      assert.equal(
+        await run(`document.querySelector('[aria-label="完整网址正则"]').value`),
+        originalPattern,
+      )
+      assert.equal(await run(`document.body.innerText.includes('错误地声称修改成功')`), false)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+    const [denied, previous] = (await studio.dispatch('ai.logs', {})).records
+    assert.equal(previous.modelCall.mode, 'fixture')
+    assert.equal(previous.modelCall.attempted, false)
+    assert.equal(previous.review.verdict, 'accepted')
+    assert.equal(denied.review.verdict, 'rejected')
+    assert.equal(denied.modelCall.inputTokens, 201)
+    await press('ai-history')
+    await until(
+      async () =>
+        await run(
+          `document.querySelector('[data-testid="call-details"]')?.innerText.includes('test-request-001')||undefined`,
+        ),
     )
-    await click({ wc: guest }, '.item-edit')
-    await find('整组，含新增')
-    await find('确认意图')
-    await find('确认保存指纹')
-    await waitText('我已核对高亮的 3 个对象')
-    await find('我已核对高亮', 'label')
-    await find('确认发布V1')
-    await waitText('已保存至指纹库')
-    await find('回放与自愈')
-    await find('手动复验')
-    await find('我已核对操作', 'label')
-    await find('授权并开始')
-    await waitText('已通过', 22000)
-    await save('replay')
-    await find('浏览与采集')
-    await find('体验屏蔽')
-    await waitText('关闭屏蔽')
-    await click({ wc: guest }, '.item-edit')
-    assert.equal(await guest.executeJavaScript('document.body.dataset.callbacks'), undefined)
-    await find('关闭屏蔽')
-    await waitText('体验屏蔽')
-    await guest.executeJavaScript("localStorage.setItem('fixtureVersion','redesign')")
-    await find('回放与自愈')
-    await find('手动复验')
-    await find('我已核对操作', 'label')
-    await find('授权并开始')
-    await find('已核实页面就绪', 'label', 20000)
-    await waitText('本页结构候选')
-    await find('分析本地候选')
-    await waitText('继续分析')
-    await find('本页结构候选', 'button.candidate')
-    await find('高亮预览')
-    await find('提交待验证')
-    await find('授权验证')
-    await find('我已核对操作', 'label')
-    await find('授权并开始')
-    await find('审核新版本', 'button', 20000)
-    await find('已核对差异', 'label')
-    await find('确认发布新版本')
-    await waitText('已发布新版本')
-    await find('测试用例集')
-    await find('运行当前用例')
-    await waitText('1 通过')
-    await find('批量运行')
-    await waitText('10 通过 · 2 未通过', 30000)
-    assert.ok(!(await read()).includes('历史未完整保存'))
-    const suites = await api('/suites')
-    assert.ok(suites.length >= 2)
-    await save('suite')
-    await find('现场快照', 'button, label')
-    await waitText('核对基准指纹')
-    await find('运行当前用例')
-    await waitText('1 通过')
-    assert.ok(!(await read()).includes('历史未完整保存'))
-    console.log('工作台通过真实 IPC 完成录制、点选、意图确认、预览、发布、授权回放与用例执行')
-  } catch (e) {
-    console.log((await read()).slice(-1100))
-    await save('ui-failure')
-    throw e
+    await shot('ai-log')
+    await run(`document.querySelector('.ant-modal-close').click()`)
+    await until(() => view.getVisible() || undefined)
+    await ask('改成模糊屏蔽')
+    await until(
+      async () =>
+        await run(
+          `document.querySelector('.cap-masks input:checked')?.closest('label')?.textContent === '模糊' || undefined`,
+        ),
+    )
+    await press('undo')
+    await press('redo')
+    await proof()
+    await run(
+      `Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='放弃草稿').click()`,
+    )
+    const env = (await api('/environments'))[0]
+    const listing = () => api('/studio?envId=' + env.id)
+    assert.equal((await listing()).targets.length, 0)
+    await press('pick')
+    await sleep(250)
+    await click({ wc: guest }, '[data-act="pending"]')
+    await proof()
+    await shot('confirm')
+    // Preview is local to the draft. Its exit stays available in the collapsed view.
+    await press('mask-preview')
+    await until(
+      async () =>
+        await run(
+          `document.querySelector('[data-testid="mask-preview"]')?.getAttribute('aria-pressed')==='true'||undefined`,
+        ),
+    )
+    await press('collapse-settings')
+    await press('mask-preview')
+    await until(
+      async () =>
+        await run(
+          `document.querySelector('[data-testid="proof"]')?.textContent.includes('高亮')||undefined`,
+        ),
+    )
+    assert.equal((await listing()).targets.length, 0)
+    await press('collapse-settings')
+    for (const id of ['rules', 'advanced']) {
+      await press(id)
+      assert.ok(
+        await run(`document.querySelector('[data-testid="${id}"]').closest('details').open`),
+      )
+      await press(id)
+    }
+    await press('save-target')
+    const target = await until(async () => (await listing()).targets[0])
+    await until(async () => await run(`document.body.innerText.includes('已保存「')||undefined`))
+    await go('访问策略')
+    await shot('policies')
+    const targetState = () =>
+      run(`document.querySelector('[data-testid="target-switch"]')?.closest('label')?.innerText`)
+    assert.match(await targetState(), /策略已停用/)
+    await press('policy-switch')
+    await until(async () => (await listing()).policies[0]?.enabled || undefined)
+    await until(
+      async () => (await listing()).targets[0]?.hits || undefined,
+      6500,
+      '启用后没有命中事件',
+    )
+    await until(async () => (await targetState())?.trim() === '已开启' || undefined)
+    await press('heal-target')
+    await sleep(750)
+    await press('start-heal')
+    await until(
+      async () =>
+        await run(
+          'document.querySelector(\'[data-testid="approve-heal"]\')?.disabled===false||undefined',
+        ),
+    )
+    assert.equal((await listing()).targets[0].revision, 1)
+    await shot('healing')
+    await press('approve-heal')
+    const item = await until(async () =>
+      (await listing()).cases.find((c: Input) => c.source === 'healing'),
+    )
+    const current = await api('/targets/' + target.id)
+    assert.equal(current.revision, 2)
+    assert.equal(current.snapshot.expected.length, 1)
+    const persisted = await runLab(site.origin, item)
+    assert.ok(persisted.passed, JSON.stringify(persisted).slice(0, 360))
+    const isolated = await runLab(site.origin, item, true)
+    assert.ok(isolated.analysis?.source === 'fixture')
+    await sleep(450)
+    await go('测试实验室')
+    await press('run-case')
+    await sleep(850)
+    await shot('testing')
+    await press('run-all')
+    const report = await until(
+      async () => {
+        const reports = await api('/reports?envId=' + env.id)
+        return reports.find((value: Input) => value.results.length > 1)
+      },
+      32000,
+      '批量回归报告没有保存',
+    )
+    assert.equal(report.results.filter((r: Input) => !r.passed).length, 2)
+    assert.ok(report.results.find((r: Input) => r.id === item.id)?.passed)
+    assert.equal((await listing()).targets[0].revision, 2)
+    await shot('report')
+    await press('blind')
+    await press('blind-all')
+    await until(
+      async () => await run(`document.body.innerText.includes('通过 12 项')||undefined`),
+      15000,
+      '专项的本地归档校验失败',
+    )
+    console.log('12 个专项已验证，单独验证模拟模型')
+    const test = await studio.dispatch('testing.blind', { id: 'v3', live: true })
+    assert.equal(test.source, 'fixture')
+    assert.ok(test.urlOK)
+    console.log('开始核对静态样本标记')
+    await studio.dispatch('snapshot.show', { snapshot: current.snapshot, mark: true })
+    assert.deepEqual(await studio.dispatch('snapshot.marked', {}), current.snapshot.expected)
+    await studio.dispatch('snapshot.hide', {})
+    console.log('返回浏览与采集，检查失败留样')
+    await go('浏览与采集')
+    await ask('屏蔽这里没有的月球按钮')
+    await press('sample-draft')
+    const marker = await until(() => {
+      const view = win.contentView.children.find((c) => c instanceof WebContentsView) as
+        | WebContentsView
+        | undefined
+      if (view?.webContents.getURL() === site.origin + '/empty' && view.getVisible())
+        return view.webContents
+    })
+    await sleep(250)
+    await click({ wc: marker }, 'nav button:last-of-type')
+    await press('save-marks')
+    const standalone = await until(async () =>
+      (await listing()).cases.find((c: Input) => c.source === 'snapshot'),
+    )
+    assert.equal((await api('/cases/' + standalone.id)).snapshot.expected.length, 1)
+    assert.equal((await listing()).targets.length, 1)
+    await ask('屏蔽重置和北岸直营店')
+    assert.match(await proof(), /2 项/)
+    await press('save-target')
+    const batch = await until(
+      async () => {
+        const state = await listing()
+        if (state.targets.length === 3)
+          return state.targets.filter((t: Input) => t.id !== target.id)
+      },
+      9500,
+      '多目标事务未保存',
+    )
+    for (const stored of batch) {
+      const detail = await api('/targets/' + stored.id)
+      assert.equal(detail.snapshot.expected.length, 1)
+    }
+    const { records } = await studio.dispatch('ai.logs', {})
+    for (const operation of ['configure', 'repair', 'test', 'blind']) {
+      assert.ok(
+        records.some(
+          (r: Input) => r.operation === operation && r.modelCall?.mode === 'fixture' && r.review,
+        ),
+      )
+    }
+    assert.equal(records.filter((r: Input) => r.operation === 'blind').length, 1)
+    console.log('错误网址未写入草稿，调用记录和本地验证已核对')
+    console.log('整组保存及逐个快照核验通过')
+    console.log('无点选对话、修改、撤销重做、十二个归档样例、模拟模型及冻结标注通过')
+    console.log('真实 IPC：点选、AI、默认停用、即时生效、人工覆盖及前后快照归档、单例与AI测试通过')
+  } catch (error) {
+    console.error((await run('document.body.innerText')).slice(-900))
+    await shot('failure')
+    throw error
   } finally {
-    studio.win.destroy()
-    origin.close()
+    win.destroy()
+    site.close()
   }
 }

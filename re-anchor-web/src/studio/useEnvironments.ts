@@ -1,51 +1,47 @@
-import { useState, useRef, useCallback, useEffect } from 'react'
-
-import type { Workspace, Environment, Task } from '../contracts'
-import { api, fault, invoke, setWorkspace, stopPreview } from '../bridge'
-
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { emptyListing, type Listing, type Environment } from '../contracts'
+import { api, invoke, setWorkspace, stopPreview, fault } from '../bridge'
 import { defaultURL } from './navigation'
 
-const getTasks = (id: string) => api<Task[]>('/tasks?envId=' + encodeURIComponent(id))
+export const loadListing = (id: string) => api<Listing>('/studio?envId=' + encodeURIComponent(id))
 
-export function useEnvironments(workspace: Workspace, onActivated: () => void) {
+/** A delayed observation may complete after the operator switched environments. */
+export function useEnvironments(onActivated: () => void) {
   const [envs, setEnvs] = useState<Environment[]>([])
   const [env, setEnv] = useState<Environment>()
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [taskId, selectTask] = useState('')
-  const task = tasks.find((item) => item.id === taskId) || tasks[0]
+  const [data, setData] = useState(emptyListing)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  // Ignore task responses from an environment the operator has already left.
   const active = useRef('')
-  const reload = useCallback(async (choose?: string) => {
+  const sequence = useRef(0)
+  const reload = useCallback(async () => {
     const id = active.current
     if (!id) return
-    const fresh = await getTasks(id)
-    if (id !== active.current) return
-    setTasks(fresh)
-    if (choose) selectTask(choose)
+    const token = ++sequence.current
+    const fresh = await loadListing(id)
+    if (active.current === id && token === sequence.current) setData(fresh)
   }, [])
   async function load(id?: string) {
     const records = await api<Environment[]>('/environments')
     if (!records.length)
       records.push(await api<Environment>('/environments', 'POST', { name: '默认环境' }))
     const next = records.find((e) => e.id === id) || records[0]
-    if (active.current !== next.id) {
-      const list = await getTasks(next.id)
-      if (active.current && workspace === 'browse') await stopPreview()
+    if (next.id !== active.current) {
+      const initial = await loadListing(next.id)
+      if (active.current) await stopPreview()
       await setWorkspace('browse')
       await invoke('view.navigate', { envId: next.id, url: defaultURL })
       active.current = next.id
-      setTasks(list)
-      selectTask('')
+      sequence.current++
+      setData(initial)
       onActivated()
     }
     setEnv(next)
     setEnvs(records)
   }
   async function initialize() {
-    setError('')
     setLoading(true)
+    setError('')
     try {
       await load()
     } catch (e) {
@@ -57,6 +53,5 @@ export function useEnvironments(workspace: Workspace, onActivated: () => void) {
   useEffect(() => {
     void initialize()
   }, [])
-
-  return { env, envs, tasks, task, selectTask, reload, load, loading, error, initialize }
+  return { envs, env, data, reload, load, loading, error, initialize }
 }

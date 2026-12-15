@@ -1,70 +1,88 @@
-import { useState } from 'react'
-import { Button, App, ConfigProvider, Spin } from 'antd'
+import { useEffect, useState } from 'react'
+import { App, Button, Spin } from 'antd'
 import { WifiOff } from 'lucide-react'
-
-import type { Workspace } from '../contracts'
-import { isActive } from '../replay/runState'
-import { useWire, StudioContext } from '../shared/hooks'
+import type { Workspace, Destination, Detail } from '../contracts'
+import { StudioContext, useWire } from '../shared/hooks'
 import { fault, hideView, setWorkspace, stopPreview } from '../bridge'
+import { listenForMarks, type MarkRequest } from '../cases/saveCase'
+import { CaseMarker } from '../cases/CaseMarker'
 import { CaseLab } from '../cases/CaseLab'
-import { Replay } from '../replay/Replay'
 import { Capture } from '../capture/Capture'
-
+import { Policies } from '../policies/Policies'
+import { TodoList } from '../healing/TodoList'
+import { Repair } from '../healing/Repair'
 import { defaultURL } from './navigation'
 import { Browser, type ViewState } from './Browser'
 import { useAgentMode } from './useAgentMode'
 import { useEnvironments } from './useEnvironments'
-import { useRunEvents, usePendingRuns } from './useRunEvents'
-import { Navigation, Logo } from './WorkspaceNav'
-import { ScheduledRun } from './ScheduledRun'
+import { Logo, Navigation } from './WorkspaceNav'
 import { EnvironmentManager } from './EnvironmentManager'
 
 export function Studio() {
   const { message } = App.useApp()
-  const [workspace, changeWorkspace] = useState<Workspace>('browse')
+  const [workspace, setSpace] = useState<Workspace>('browse')
+  const [destination, choose] = useState<Destination>({})
+  const [repair, setRepair] = useState<Detail>()
   const [managing, setManaging] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [activeDialog, setDialog] = useState(false)
   const [selecting, setSelecting] = useState(false)
-  const [captureLock, lockCapture] = useState(false)
-  const [testLock, lockTest] = useState(false)
+  const [locked, setLocked] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [page, setPage] = useState<ViewState>({ url: defaultURL })
-  useWire<ViewState>('view.changed', (value) => setPage((previous) => ({ ...previous, ...value })))
-  function onEnvironmentActivated() {
-    clearProgress()
-    setCollapsed(false)
-    changeWorkspace('browse')
-  }
+  const [hits, setHits] = useState<string[]>([])
   const mode = useAgentMode()
-  const { env, envs, tasks, task, selectTask, reload, load, loading, error, initialize } =
-    useEnvironments(workspace, onEnvironmentActivated)
-  const { progress, scheduled, onStart, clearProgress } = useRunEvents(env, selectTask, reload)
-  const queue = usePendingRuns(env, workspace, progress?.status)
-  const busy = switching || captureLock || testLock || isActive(progress)
-
+  const [marking, mark] = useState<MarkRequest>()
+  useEffect(() => listenForMarks(mark), [])
+  const busy = locked || switching || !!marking
+  const report = (error: unknown) => {
+    void message.error(fault(error))
+  }
+  const { envs, env, data, load, reload, loading, error, initialize } = useEnvironments(() => {
+    setSpace('browse')
+    setCollapsed(false)
+    choose({})
+    setRepair(undefined)
+    setHits([])
+  })
+  useWire<ViewState>('view.changed', (value) => setPage((previous) => ({ ...previous, ...value })))
+  useWire<{ ids: string[] }>('policy.status', (value) => setHits(value.ids))
+  useWire('matcher.blocked', () => {
+    void message.info({ key: 'blocked', content: '此区域已被访问策略限制', duration: 1.8 })
+  })
+  useWire<{ message: string }>('service.error', (e) => report(e.message))
+  const [changed, notify] = useState(0)
+  useWire('health.changed', () => notify((n) => n + 1))
+  useEffect(() => {
+    if (!changed) return
+    const timer = setTimeout(() => void reload().catch(report), 360)
+    return () => clearTimeout(timer)
+  }, [changed, reload])
   async function selectEnvironment(id: string) {
     setSwitching(true)
     try {
       await load(id)
-    } catch (error) {
-      void message.error(fault(error))
+    } catch (e) {
+      report(e)
     } finally {
       setSwitching(false)
     }
   }
-  async function switchTo(next: Workspace) {
-    if (busy || next === workspace || activeDialog) return
+  async function switchTo(next: Workspace, where: Destination = {}, detail?: Detail) {
+    if (busy) return
+    if (next === workspace && !detail && !repair) return
     setSwitching(true)
     try {
-      if (workspace === 'browse') await stopPreview()
+      await stopPreview()
       await hideView()
       await setWorkspace(next)
       setCollapsed(false)
-      changeWorkspace(next)
-      void reload().catch((e) => message.error(fault(e)))
+      setSpace(next)
+      choose(where)
+      setRepair(detail)
+      void reload().catch(report)
     } catch (e) {
-      void message.error(fault(e))
+      report(e)
     } finally {
       setSwitching(false)
     }
@@ -78,9 +96,8 @@ export function Studio() {
         ) : (
           <>
             <WifiOff />
-            <h2>工作台暂时无法连接</h2>
+            <h2>当前无法连接工作台</h2>
             <p>{error}</p>
-            <p>请检查桌面宿主和本机业务服务。</p>
             <Button type="primary" onClick={initialize}>
               重新连接
             </Button>
@@ -88,65 +105,62 @@ export function Studio() {
         )}
       </main>
     )
-  const otherEnvironment = workspace === 'replay' && progress?.envId && progress.envId !== env.id
-  const runEnv = otherEnvironment ? envs.find((item) => item.id === progress.envId) : undefined
+  const browser = workspace === 'browse' || (workspace === 'healing' && !!repair)
   return (
     <StudioContext.Provider
       value={{
         workspace,
         env,
-        tasks,
-        task,
+        data,
+        hits,
+        destination: destination,
         reload,
         switchTo,
-        selectTask,
         busy,
+        lock: setLocked,
         mode,
         showModal: setDialog,
+        activeDialog,
       }}
     >
-      <ConfigProvider componentSize="middle">
-        <main className="studio">
-          <Navigation
-            queue={queue}
-            envs={envs}
-            onManage={() => setManaging(true)}
-            onSelect={selectEnvironment}
-            onSelecting={setSelecting}
-          />
-          {managing && (
-            <EnvironmentManager close={() => setManaging(false)} envs={envs} refresh={load} />
-          )}
-          {workspace === 'testing' ? (
-            <CaseLab lock={lockTest} key={env.id} />
-          ) : (
-            <div className={'workspace' + (collapsed ? ' wide' : '')}>
-              <Browser
-                page={page}
-                collapsed={collapsed}
-                toggle={() => setCollapsed(!collapsed)}
-                blocked={activeDialog || switching || (selecting && collapsed)}
-              />
-              <aside className="panel" hidden={collapsed} key={env.id}>
-                <div className="panel-body" hidden={workspace !== 'browse'}>
-                  <Capture lock={lockCapture} page={page} />
-                </div>
-
-                {otherEnvironment ? (
-                  <ScheduledRun
-                    progress={progress}
-                    runEnv={runEnv}
-                    scheduled={scheduled}
-                    close={clearProgress}
-                  />
+      <main className="studio">
+        <Navigation
+          queue={data.todos.length}
+          envs={envs}
+          onManage={() => setManaging(true)}
+          onSelect={selectEnvironment}
+          onSelecting={setSelecting}
+        />
+        {managing && (
+          <EnvironmentManager close={() => setManaging(false)} envs={envs} refresh={load} />
+        )}
+        {browser ? (
+          <div className={'workspace' + (collapsed ? ' wide' : '')}>
+            <Browser
+              page={page}
+              collapsed={collapsed}
+              toggle={() => setCollapsed(!collapsed)}
+              blocked={!!marking || activeDialog || switching || (selecting && collapsed)}
+            />
+            <aside className="panel" hidden={collapsed}>
+              <div className="panel-body" key={env.id + workspace}>
+                {repair ? (
+                  <Repair target={repair} page={page} />
                 ) : (
-                  workspace === 'replay' && <Replay progress={progress} onStart={onStart} />
+                  <Capture page={page} onDestination={choose} />
                 )}
-              </aside>
-            </div>
-          )}
-        </main>
-      </ConfigProvider>
+              </div>
+            </aside>
+          </div>
+        ) : workspace === 'policies' ? (
+          <Policies />
+        ) : workspace === 'healing' ? (
+          <TodoList />
+        ) : (
+          <CaseLab />
+        )}
+      </main>
+      {marking && <CaseMarker request={marking} close={() => mark(undefined)} />}
     </StudioContext.Provider>
   )
 }

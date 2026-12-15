@@ -15,7 +15,6 @@ declare global {
 export const standalone = !globalThis.window?.reAnchor
 let bridge = globalThis.window?.reAnchor
 export async function connect() {
-  if (!bridge && import.meta.env.DEV) bridge = (await import('./demo/bridge')).demoBridge
   if (!bridge) throw Error('未连接桌面工作台，请从 Re:Anchor 客户端启动。')
 }
 

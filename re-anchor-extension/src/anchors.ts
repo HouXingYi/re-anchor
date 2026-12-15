@@ -19,7 +19,7 @@ export const stableId = (str: string) =>
 export const dataKey = (key: string) =>
   /^data-[a-z][a-z0-9_-]{0,50}$/.test(key) &&
   !actionKeys.includes(key) &&
-  !/secret|password|token|phone|mail|customer|address|user|auth|session|nonce|track|react|vue|style|state|index|position|ordinal|offset|status|count|rank/.test(
+  !/secret|password|token|signature|sign|access[-_]?key|credential|cookie|spm|^data-v-|phone|mail|customer|address|user|auth|session|nonce|track|react|vue|style|state|index|position|ordinal|offset|status|count|rank|stock|price|quantity/.test(
     key,
   )
 export const safeAttr = (value: string) => /^[\p{Letter}\d_-]{1,80}$/u.test(value)
@@ -34,6 +34,21 @@ function unique(el: Element, css: string) {
 export function anchor(el: Element): string {
   const tag = CSS.escape(el.localName)
   const choices = [tag]
+  if (el.matches('iframe')) {
+    const path = (el.getAttribute('src') ?? '').split(/[?#]/, 1)[0]
+    if (
+      path &&
+      path.length <= 180 &&
+      /^(?:(?:https?:)?\/\/[a-z0-9.-]+(?::\d+)?)?[a-z0-9_~./-]+$/i.test(path)
+    ) {
+      const escaped = CSS.escape(path)
+      choices.unshift(
+        'iframe:is([src="' + escaped + '"],[src^="' + escaped + '?"],[src^="' + escaped + '#"])',
+      )
+    }
+    const title = el.getAttribute('title')
+    if (title && safeAttr(title)) choices.unshift('iframe' + attr('title', title))
+  }
   const cls = simpleClass(el)
   if (cls) choices.unshift(tag + '.' + CSS.escape(cls))
   if (stableId(el.id)) choices.unshift('#' + CSS.escape(el.id))

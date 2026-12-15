@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Re:Anchor · Agent",
-    "version": "1.0.0"
+    "version": "2.0.0"
   },
   "paths": {
     "/health": {
@@ -23,15 +23,23 @@
         }
       }
     },
-    "/internal/v1/turns": {
+    "/analyze": {
       "post": {
-        "summary": "Turns",
-        "operationId": "turns_internal_v1_turns_post",
+        "summary": "Analyze Snapshot",
+        "operationId": "analyze_snapshot_analyze_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Turn"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RequestEvidence"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ConfigureInput"
+                  }
+                ],
+                "title": "Turn"
               }
             }
           },
@@ -45,16 +53,22 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/IntentReply"
+                      "$ref": "#/components/schemas/Analysis"
                     },
                     {
-                      "$ref": "#/components/schemas/ChoicesReply"
-                    },
-                    {
-                      "$ref": "#/components/schemas/RiskReply"
+                      "$ref": "#/components/schemas/ConfigureResult"
                     }
                   ],
-                  "title": "Response Turns Internal V1 Turns Post"
+                  "title": "Response Analyze Snapshot Analyze Post"
+                }
+              }
+            },
+            "headers": {
+              "X-RA-Trace": {
+                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "schema": {
+                  "type": "string",
+                  "maxLength": 5120
                 }
               }
             }
@@ -67,6 +81,15 @@
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
+            },
+            "headers": {
+              "X-RA-Trace": {
+                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "schema": {
+                  "type": "string",
+                  "maxLength": 5120
+                }
+              }
             }
           }
         }
@@ -75,267 +98,610 @@
   },
   "components": {
     "schemas": {
-      "Candidate": {
+      "Analysis": {
         "properties": {
-          "ref": {
+          "intent": {
             "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Ref"
+            "title": "Intent"
           },
-          "name": {
+          "pattern": {
             "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Name"
+            "title": "Pattern"
           },
-          "cardinality": {
-            "type": "string",
-            "enum": [
-              "one",
-              "onePerUnit",
-              "many"
-            ],
-            "title": "Cardinality"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "ref",
-          "name",
-          "cardinality"
-        ],
-        "title": "Candidate"
-      },
-      "ChoicesReply": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "candidates",
-              "repairProposal",
-              "noProposal",
-              "clarify",
-              "requestContext"
-            ],
-            "title": "Kind"
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
           },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/Suggestion"
-            },
-            "type": "array",
-            "maxItems": 12,
-            "title": "Candidates"
-          },
-          "question": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Question"
-          },
-          "jobId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Jobid"
-          },
-          "turn": {
+          "candidateIndex": {
             "type": "integer",
-            "title": "Turn"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ],
-            "title": "Operation"
-          },
-          "contractVersion": {
-            "type": "integer",
-            "const": 1,
-            "title": "Contractversion"
-          },
-          "inputHash": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Inputhash"
+            "title": "Candidateindex"
           },
           "mode": {
+            "type": "string",
+            "enum": [
+              "specific",
+              "position",
+              "many",
+              "condition"
+            ],
+            "title": "Mode"
+          },
+          "css": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Css"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Condition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "risks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Risks"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "source": {
             "type": "string",
             "enum": [
               "fixture",
               "external"
             ],
-            "title": "Mode"
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "intent",
+          "pattern",
+          "appearance",
+          "candidateIndex",
+          "mode",
+          "css",
+          "position",
+          "condition",
+          "confidence",
+          "reason",
+          "risks",
+          "question",
+          "source"
+        ],
+        "title": "Analysis"
+      },
+      "Appearance": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "page",
+              "region",
+              "none"
+            ],
+            "title": "Kind"
+          },
+          "css": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Css"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "Appearance"
+      },
+      "Before": {
+        "properties": {
+          "fingerprint": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Fingerprint"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fingerprint",
+          "snapshot"
+        ],
+        "title": "Before"
+      },
+      "Candidate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fingerprint": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Fingerprint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "fingerprint"
+        ],
+        "title": "Candidate"
+      },
+      "Comparison": {
+        "properties": {
+          "css": {
+            "type": "string",
+            "title": "Css"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "equals",
+              "contains",
+              "lt",
+              "gt",
+              "lte",
+              "gte"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "kind",
-          "candidates",
-          "question",
-          "jobId",
-          "turn",
-          "operation",
-          "contractVersion",
-          "inputHash",
-          "mode"
+          "css",
+          "op",
+          "value"
         ],
-        "title": "ChoicesReply"
+        "title": "Comparison"
       },
-      "Context": {
+      "Condition": {
         "properties": {
-          "role": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Role"
+          "css": {
+            "type": "string",
+            "title": "Css"
           },
-          "name": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "equals",
+              "contains",
+              "lt",
+              "gt",
+              "lte",
+              "gte"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "attribute": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Name"
+            "title": "Attribute"
+          },
+          "and": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Comparison"
+                },
+                "type": "array",
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "And"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "css",
+          "op",
+          "value"
+        ],
+        "title": "Condition"
+      },
+      "ConfigureInput": {
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "configure",
+            "title": "Operation"
           },
           "intent": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Intent"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 8192,
+            "pattern": "^https?://",
+            "title": "Url"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/Element"
+            },
+            "type": "array",
+            "maxItems": 300,
+            "title": "Elements"
+          },
+          "candidates": {
+            "items": {},
+            "type": "array",
+            "maxItems": 0,
+            "title": "Candidates"
+          },
+          "draft": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
+                "$ref": "#/components/schemas/Draft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "History"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation",
+          "intent",
+          "url",
+          "snapshot",
+          "elements"
+        ],
+        "title": "ConfigureInput"
+      },
+      "ConfigureResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "found",
+              "absent",
+              "clarify",
+              "update"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Intent"
+            "title": "Question"
           },
-          "scope": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Groups"
+          },
+          "action": {
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
-                  "one",
-                  "onePerUnit",
-                  "many"
+                  "append",
+                  "replace",
+                  "update",
+                  "remove"
                 ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Scope"
+            "title": "Action"
           },
-          "count": {
+          "indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Indices"
+          },
+          "pattern": {
             "anyOf": [
               {
-                "type": "integer",
-                "maximum": 100000.0,
-                "minimum": 0.0
+                "type": "string",
+                "maxLength": 4096
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Count"
+            "title": "Pattern"
           },
-          "hasPeers": {
+          "mask": {
             "anyOf": [
               {
-                "type": "boolean"
+                "type": "string",
+                "enum": [
+                  "overlay",
+                  "blur",
+                  "transparent"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Haspeers"
+            "title": "Mask"
           },
-          "features": {
+          "appearance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Appearance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "external"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason",
+          "source"
+        ],
+        "title": "ConfigureResult"
+      },
+      "Draft": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "maxLength": 4096,
+            "title": "Pattern"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DraftTarget"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Targets"
+          },
+          "activeIndex": {
+            "type": "integer",
+            "title": "Activeindex"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pattern",
+          "targets",
+          "activeIndex"
+        ],
+        "title": "Draft"
+      },
+      "DraftTarget": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "title": "Name"
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "overlay",
+              "blur",
+              "transparent"
+            ],
+            "title": "Mask"
+          },
+          "fingerprint": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Fingerprint"
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "mask",
+          "fingerprint",
+          "appearance"
+        ],
+        "title": "DraftTarget"
+      },
+      "Element": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Role"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Name"
+          },
+          "region": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Region"
+          },
+          "context": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Context"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/Rect"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "name",
+          "region",
+          "context",
+          "rect"
+        ],
+        "title": "Element"
+      },
+      "Group": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "ids": {
             "items": {
               "type": "string",
-              "maxLength": 512,
+              "maxLength": 48,
               "minLength": 1
             },
             "type": "array",
-            "maxItems": 24,
-            "title": "Features"
-          },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/Candidate"
-            },
-            "type": "array",
-            "maxItems": 12,
-            "title": "Candidates"
-          },
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "type": "array",
-            "maxItems": 80,
-            "title": "Steps"
-          },
-          "reasonCode": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-zA-Z0-9_-]{1,72}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoncode"
-          },
-          "evidenceSetId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-zA-Z0-9_-]{1,72}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Evidencesetid"
-          },
-          "feedback": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Feedback"
+            "maxItems": 300,
+            "minItems": 1,
+            "title": "Ids"
           }
         },
-        "additionalProperties": false,
         "type": "object",
-        "title": "Context"
+        "required": [
+          "name",
+          "ids"
+        ],
+        "title": "Group"
       },
       "HTTPValidationError": {
         "properties": {
@@ -383,319 +749,177 @@
         ],
         "title": "Health"
       },
-      "IntentReply": {
+      "Message": {
         "properties": {
-          "kind": {
+          "role": {
             "type": "string",
             "enum": [
-              "intent",
-              "clarify"
+              "user",
+              "assistant"
             ],
-            "title": "Kind"
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4096,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "Message"
+      },
+      "Rect": {
+        "properties": {
+          "x": {
+            "type": "integer",
+            "title": "X"
+          },
+          "y": {
+            "type": "integer",
+            "title": "Y"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "Rect"
+      },
+      "RequestEvidence": {
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "capture",
+              "repair",
+              "test"
+            ],
+            "title": "Operation"
           },
           "intent": {
             "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
+            "maxLength": 4096,
             "title": "Intent"
           },
-          "suggestions": {
-            "items": {
-              "type": "string",
-              "maxLength": 512,
-              "minLength": 1
-            },
-            "type": "array",
-            "maxItems": 5,
-            "title": "Suggestions"
+          "url": {
+            "type": "string",
+            "maxLength": 8192,
+            "pattern": "^https?://",
+            "title": "Url"
           },
-          "question": {
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
             "anyOf": [
               {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 1
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Question"
+            "title": "Fingerprint"
           },
-          "jobId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Jobid"
-          },
-          "turn": {
-            "type": "integer",
-            "title": "Turn"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ],
-            "title": "Operation"
-          },
-          "contractVersion": {
-            "type": "integer",
-            "const": 1,
-            "title": "Contractversion"
-          },
-          "inputHash": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Inputhash"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "external"
-            ],
-            "title": "Mode"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "kind",
-          "intent",
-          "suggestions",
-          "jobId",
-          "turn",
-          "operation",
-          "contractVersion",
-          "inputHash",
-          "mode"
-        ],
-        "title": "IntentReply"
-      },
-      "Risk": {
-        "properties": {
-          "stepNo": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Stepno"
-          },
-          "risk": {
-            "type": "string",
-            "enum": [
-              "read",
-              "unknown",
-              "possibleWrite"
-            ],
-            "title": "Risk"
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Reason"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "stepNo",
-          "risk",
-          "reason"
-        ],
-        "title": "Risk"
-      },
-      "RiskReply": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "const": "riskReport",
-            "title": "Kind"
-          },
-          "risks": {
+          "candidates": {
             "items": {
-              "$ref": "#/components/schemas/Risk"
+              "$ref": "#/components/schemas/Candidate"
             },
             "type": "array",
-            "maxItems": 80,
-            "title": "Risks"
+            "maxItems": 128,
+            "title": "Candidates"
           },
-          "jobId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Jobid"
-          },
-          "turn": {
-            "type": "integer",
-            "title": "Turn"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ],
-            "title": "Operation"
-          },
-          "contractVersion": {
-            "type": "integer",
-            "const": 1,
-            "title": "Contractversion"
-          },
-          "inputHash": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Inputhash"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "external"
-            ],
-            "title": "Mode"
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Before"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
-          "kind",
-          "risks",
-          "jobId",
-          "turn",
           "operation",
-          "contractVersion",
-          "inputHash",
-          "mode"
+          "intent",
+          "url",
+          "snapshot"
         ],
-        "title": "RiskReply"
+        "title": "RequestEvidence"
       },
-      "Step": {
+      "Snapshot": {
         "properties": {
-          "action": {
+          "html": {
             "type": "string",
-            "enum": [
-              "click",
-              "select",
-              "fill",
-              "hover",
-              "scroll",
-              "key",
-              "wait",
-              "input",
-              "change"
-            ],
-            "title": "Action"
+            "maxLength": 8000000,
+            "title": "Html"
           },
-          "intent": {
+          "url": {
             "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Intent"
+            "maxLength": 8192,
+            "title": "Url"
+          },
+          "expected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Expected"
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewport"
+          },
+          "crop": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crop"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
           }
         },
-        "additionalProperties": false,
         "type": "object",
         "required": [
-          "action",
-          "intent"
+          "html",
+          "url"
         ],
-        "title": "Step"
-      },
-      "Suggestion": {
-        "properties": {
-          "ref": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Ref"
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Name"
-          },
-          "cardinality": {
-            "type": "string",
-            "enum": [
-              "one",
-              "onePerUnit",
-              "many"
-            ],
-            "title": "Cardinality"
-          },
-          "explanation": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Explanation"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "ref",
-          "name",
-          "cardinality",
-          "explanation"
-        ],
-        "title": "Suggestion"
-      },
-      "Turn": {
-        "properties": {
-          "jobId": {
-            "type": "string",
-            "pattern": "^[a-zA-Z0-9_-]{1,72}$",
-            "title": "Jobid"
-          },
-          "turn": {
-            "type": "integer",
-            "maximum": 200.0,
-            "minimum": 0.0,
-            "title": "Turn"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ],
-            "title": "Operation"
-          },
-          "contractVersion": {
-            "type": "integer",
-            "const": 1,
-            "title": "Contractversion"
-          },
-          "inputHash": {
-            "type": "string",
-            "maxLength": 512,
-            "minLength": 1,
-            "title": "Inputhash"
-          },
-          "context": {
-            "$ref": "#/components/schemas/Context"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "jobId",
-          "turn",
-          "operation",
-          "contractVersion",
-          "inputHash",
-          "context"
-        ],
-        "title": "Turn"
+        "title": "Snapshot"
       },
       "ValidationError": {
         "properties": {

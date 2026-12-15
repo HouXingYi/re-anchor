@@ -8,8 +8,10 @@ import {
   realpathSync,
   readdirSync,
   unlinkSync,
+  rmSync,
 } from 'node:fs'
 import { root } from './lib/paths.mjs'
+import { buildWindowsExecutable } from './lib/windows-executable.mjs'
 import { dirname, join, basename } from 'node:path'
 if (process.platform !== 'win32') throw Error('请在目标 Windows 机器上构建便携版')
 const desktop = join(root, 're-anchor-desktop')
@@ -50,27 +52,42 @@ function copyRuntime() {
     recursive: true,
     filter: (f) => !['default_app.asar', 'electron.exe'].includes(basename(f)),
   })
-  copyFileSync(join(source, 'electron.exe'), join(out, 'ReAnchor.exe'))
+  buildWindowsExecutable(
+    join(source, 'electron.exe'),
+    join(out, 'ReAnchor.exe'),
+    join(root, 're-anchor-web', 'dist', 're-anchor.ico'),
+    require('./package.json').version,
+  )
 }
 
 function copyDesktop() {
-  for (const module of [
-    'browser',
-    'profile',
-    'common',
-    'lab',
-    'main',
-    'preload',
-    'relay-preload',
-    'replay',
-    'execute-path',
-    'studio',
-    'window-pages',
-  ]) {
-    copyFileSync(join(desktop, 'dist', module + '.js'), join(host, module + '.js'))
+  const legacyLibrary = join(app, 'node_modules', 'playwright-core')
+  if (existsSync(legacyLibrary)) {
+    const expected = join(
+      realpathSync(root),
+      'out',
+      'ReAnchor-win-' + process.arch,
+      'resources',
+      'app',
+      'node_modules',
+      'playwright-core',
+    )
+    if (realpathSync(legacyLibrary) !== expected) throw Error('便携版旧依赖目录不在预期位置')
+    rmSync(legacyLibrary, { recursive: true })
   }
-  for (const file of ['smoke.js', 'integration.js', 'workbench-test.js'])
-    if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')
+  for (const removed of ['playwright-driver', 'replay-transport', 'replay', 'execute-path']) {
+    const legacy = join(host, removed + '.js')
+    if (existsSync(legacy) && realpathSync(legacy) === legacy) unlinkSync(legacy)
+  }
+  // Derive production modules from source, never copy obsolete files left behind in dist.
+  const tests = new Set(['smoke.js', 'integration.js', 'workbench-test.js'])
+  for (const entry of readdirSync(join(desktop, 'src'), { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts') || entry.name.endsWith('.d.ts')) continue
+    const file = entry.name.slice(0, -3) + '.js'
+    if (tests.has(file) || file.endsWith('.test.js')) continue
+    copyFileSync(join(desktop, 'dist', file), join(host, file))
+  }
+  for (const file of tests) if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')
 }
 
 function copyWorkbench() {

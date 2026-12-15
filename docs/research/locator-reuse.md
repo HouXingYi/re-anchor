@@ -1,5 +1,7 @@
 # 网页元素定位、修复与 AI 候选生成的复用评估
 
+> 这是保留的前期定位方案调研记录。运行时决策以 [V5 开源取舍](../open-source-review.md) 和 [技术设计](../technical-design.md) 为准。当前版本在人工采集及自愈时使用图文证据，在本地执行日常屏蔽。
+
 2026-12-13 · [技术设计](../technical-design.md#reuse) · [产品验收](../prd.md) · [此前的浏览器对照](../experiments/reuse-probe/README.md)
 
 **首版结论**　实时匹配只在业务文档内运行。三个项目都不作为生产必需依赖。可以原样调用的部分集中在隔离对照环境，业务产品保留独立的 TypeScript SDK、内置扩展、Java 状态管理与 Python 结构化推理。这里的“可直接用”指可以调用公开接口或查阅既有结果，不能据此认为它已经适配 Electron 或通过业务验收。
@@ -7,7 +9,7 @@
 | 问题 | 可直接使用 | 可迁移的方法 | 必须由 Re:Anchor 实现 |
 | --- | --- | --- | --- |
 | Similo2 如何跨版本寻找原元素 | 公开结果表用于核对研究方法和失败类型。未选用代码或样本作为依赖。 | 多特征相似度、按可得分上限减少计算 | 身份和区域约束、同名消歧、逐行覆盖、中文短文案、实时观察 |
-| Healenium 如何从旧记录中修复 | `tree-comparing:0.4.14` 可独立作为 Java 离线排序对照，已用合成数据运行 | 参考路径、候选再查询、失败反馈 | 发现“找到了但找错”、区分对象消失和结构失效、用户确认、授权与版本隔离 |
+| Healenium 如何从旧记录中修复 | `tree-comparing:0.4.14` 可独立作为 Java 离线排序对照，已用合成数据运行 | 参考路径、候选再查询、失败反馈 | 发现“找到了但找错”、区分对象消失和结构失效、用户确认和独立样本对照 |
 | Stagehand 如何把自然语言转成目标 | 可在独立受支持的浏览器夹具试用 `page.snapshot()`、`observe(明确指令)`，本次核查接口与源码 | 局部语义树、临时编号、模型选择、本地解析 | 最小化数据、跨根身份、结构化选择条件、预览与原意校验、文档失效控制 |
 
 同一反例贯穿三项评估。V1 有 A、B 两件商品和一个同名的地址编辑按钮。先指定“只选 A”，再分别换序、删除 A、重建容器。再改为“每件商品一个”，增加 D、混入地址项。前者验证**对象身份不能迁移**，后者验证**目标集合应随当前业务数据变化**。第三方评分、模型返回的第一项和历史数量都不能充当独立标准答案。
@@ -96,7 +98,7 @@
 
 | 步骤 | 核实到的行为 | Re:Anchor 的实现 |
 | --- | --- | --- |
-| 调用 | [TypeScript](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/sdk-ts/src/stagehand.ts#L264-L283) 和 [Python](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/sdk-python/src/stagehand/stagehand.py#L347-L386) 都将指令关联到浏览器页面。v4 的 `observe` 返回含 `data` 与 `metadata` 的结果。 | Python 仅接受脱敏数据包，不直接绑定运营页。`matcher.observe` 是本地 DOM 订阅，和 Stagehand 同名方法用途不同。 |
+| 调用 | [TypeScript](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/sdk-ts/src/stagehand.ts#L264-L283) 和 [Python](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/sdk-python/src/stagehand/stagehand.py#L347-L386) 都将指令关联到浏览器页面。v4 的 `observe` 返回含 `data` 与 `metadata` 的结果。 | Python 接受结构化证据与截图，不直接操作业务网页。`matcher.observe` 是本地 DOM 订阅，和 Stagehand 同名方法用途不同。 |
 | 抽取 | [快照流程](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/understudy/a11y/snapshot/capture.ts#L45-L128)按 Frame 获取语义与 DOM 关系，[编号映射](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/understudy/a11y/snapshot/capture.ts#L396-L438)将节点编号关联到本地路径。 | 内容脚本按已获权限的根提取有限区域，用随机短期编号关联候选。本地保留真实节点及敏感值映射。 |
 | 选择 | [推理结构](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/inference.ts#L34-L58)让模型返回元素编号、描述及动作信息。[映射逻辑](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/services/observeService.ts#L85-L155)将有效编号解析成 XPath 候选，无法解析的编号会被跳过。 | 模型只能引用已提供的证据并建议约束，不接收动作。编号过期或缺失时使整组候选失效，禁止静默丢弃部分行后声称完整。 |
 | 结果 | [输出封装](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/services/observeService.ts#L158-L191)返回可供后续操作的候选及用量。本次 `observe` 本身不执行建议点击。 | 由本地转换器生成可读规则、候选 CSS 和排除条件，再用统一 SDK 实测。空候选要区分无可信建议、引用失效和已证实的业务空态。 |
@@ -106,7 +108,7 @@
 
 [局部截取](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/understudy/a11y/snapshot/capture.ts#L153-L165)和[错误回退](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/understudy/a11y/snapshot/capture.ts#L292-L304)区分定位链与普通定位器。普通定位器缩小范围失败时存在退回完整文档快照流程的分支，链式定位错误会抛出。[排除项处理](https://github.com/browserbase/stagehand/blob/a64ed2a87f4128a918f8ab2dca6f59f0c5aed1a7/packages/extension/understudy/a11y/snapshot/capture.ts#L451-L477)中普通定位失败也存在跳过路径。这不等于实测发送了整页原始 HTML，但不能把该接口作为数据外发边界。
 
-本项目在扩展内先做白名单提取。范围失效、必要排除项无法核实或内容截断影响判断时，返回明确原因，停止构造模型请求。仅在用户确认补充范围后重新采集。不能将网页整树、截图或敏感原文送给模型再要求模型自行删减。
+当前扩展在内容脚本中提取受限 DOM，再由宿主提供原始视口与局部截图。截图可能包含画面上的敏感信息，DOM 的字段过滤不覆盖图片。这条通路只用于使用者发起的分析。模型不参与本地日常匹配。
 
 ### 3.3 直接使用的前提
 

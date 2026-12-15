@@ -1,105 +1,85 @@
-"""Allowlist for model-facing data. Only these fields may leave the service."""
+"""Inputs represent captured evidence. No provider, endpoint or credential is client-selectable."""
 
-from typing import Annotated, Literal
+from base64 import b64decode
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-Operation = Literal["suggestIntent", "compileIntent", "assessPath", "repair"]
-Scope = Literal["one", "onePerUnit", "many"]
-Text = Annotated[str, Field(min_length=1, max_length=512)]
-Ref = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,72}$")]
 
+class Snapshot(BaseModel):
+    html: str = Field(max_length=8_000_000)
+    url: str = Field(max_length=8192)
+    expected: list[str] = Field(default_factory=list)
+    viewport: str | None = None
+    crop: str | None = None
+    truncated: bool = False
 
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
-
-
-class Candidate(Strict):
-    ref: Ref
-    name: Text
-    cardinality: Scope
-
-
-class Step(Strict):
-    action: Literal["click", "select", "fill", "hover", "scroll", "key", "wait", "input", "change"]
-    intent: Text
-
-
-class Context(Strict):
-    role: Text | None = None
-    name: Text | None = None
-    intent: Text | None = None
-    scope: Scope | None = None
-    count: int | None = Field(None, ge=0, le=100000)
-    hasPeers: bool | None = None
-    features: list[Text] = Field(default_factory=list, max_length=24)
-    candidates: list[Candidate] = Field(default_factory=list, max_length=12)
-    steps: list[Step] = Field(default_factory=list, max_length=80)
-    reasonCode: Ref | None = None
-    evidenceSetId: Ref | None = None
-    feedback: Text | None = None
-
-    @field_validator("candidates")
+    @field_validator("viewport", "crop")
     @classmethod
-    def unique_refs(cls, rows):
-        if len({c.ref for c in rows}) != len(rows):
-            raise ValueError("duplicate reference")
-        return rows
+    def local_image(cls, value):
+        if value is not None:
+            header, _, data = value.partition(",")
+            if header not in ("data:image/jpeg;base64", "data:image/png;base64"):
+                raise ValueError("only local images")
+            raw = b64decode(data, validate=True)
+            if not raw.startswith(b"\xff\xd8\xff" if "jpeg" in header else b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("invalid image")
+        return value
 
 
-class Turn(Strict):
-    jobId: Ref
-    turn: int = Field(ge=0, le=200)
-    operation: Operation
-    contractVersion: Literal[1]
-    inputHash: Text
-    context: Context
+class Before(BaseModel):
+    fingerprint: dict
+    snapshot: Snapshot
 
 
-class Suggestion(Candidate):
-    explanation: Text
+class Candidate(BaseModel):
+    name: str
+    fingerprint: dict
 
 
-class Risk(Strict):
-    stepNo: int = Field(ge=1)
-    risk: Literal["read", "unknown", "possibleWrite"]
-    reason: Text
+class RequestEvidence(BaseModel):
+    operation: Literal["capture", "repair", "test"]
+    intent: str = Field(max_length=4096)
+    url: str = Field(max_length=8192, pattern="^https?://")
+    snapshot: Snapshot
+    fingerprint: dict | None = None
+    candidates: list[Candidate] = Field(default_factory=list, max_length=128)
+    before: Before | None = None
 
 
-class Intent(Strict):
-    kind: Literal["intent", "clarify"]
-    intent: Text
-    suggestions: list[Text] = Field(max_length=5)
-    question: Text | None = None
+class Appearance(BaseModel):
+    kind: Literal["page", "region", "none"]
+    css: str | None = None
+    reason: str = ""
 
 
-class Choices(Strict):
-    kind: Literal["candidates", "repairProposal", "noProposal", "clarify", "requestContext"]
-    candidates: list[Suggestion] = Field(max_length=12)
-    question: Text
+class Comparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    css: str
+    op: Literal["equals", "contains", "lt", "gt", "lte", "gte"]
+    value: str
+    attribute: str | None = None
 
 
-class RiskReport(Strict):
-    kind: Literal["riskReport"]
-    risks: list[Risk] = Field(max_length=80)
+class Condition(Comparison):
+    and_: list[Comparison] | None = Field(default=None, alias="and", max_length=3)
 
 
-class Envelope(Strict):
-    jobId: Ref
-    turn: int
-    operation: Operation
-    contractVersion: Literal[1]
-    inputHash: Text
-    mode: Literal["fixture", "external"]
+class Suggestion(BaseModel):
+    intent: str
+    pattern: str
+    appearance: Appearance
+    candidateIndex: int
+    mode: Literal["specific", "position", "many", "condition"]
+    css: str | None
+    position: int | None
+    condition: Condition | None
+    confidence: int = Field(ge=0, le=100)
+    reason: str
+    risks: list[str]
+    question: str | None
 
 
-class IntentReply(Envelope, Intent):
-    pass
-
-
-class ChoicesReply(Envelope, Choices):
-    pass
-
-
-class RiskReply(Envelope, RiskReport):
-    pass
+class Analysis(Suggestion):
+    source: Literal["fixture", "external"]

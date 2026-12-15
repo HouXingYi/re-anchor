@@ -1,0 +1,116 @@
+import { describe, it, expect } from 'vitest'
+import { emptyListing, type ConfigResult, type PickedTarget } from '../contracts'
+import { commit, initialBoard, pickedEntry, step, type Board, type History } from './board'
+import { inspectAdvice, reviewTargets } from './advice'
+
+const url = 'https://www.example.com/video/BV1FtUpznEQM/?track=web&p=2'
+const intent = '所有的视频都屏蔽这个'
+const video = '^https://www[.]example[.]com/video/(?:BV[A-Za-z0-9]+|av[0-9]+)/?(?:[?#].*)?$'
+const entry = (name: string): PickedTarget => ({
+  name,
+  intent: name,
+  fingerprint: { intent: name, target: { css: ['.' + name], cardinality: 'one' } },
+  candidates: [],
+})
+const empty = initialBoard(emptyListing(), url, {})
+const draft = { ...empty, targets: [pickedEntry(entry('点赞'))] }
+const original: History = { past: [empty], present: draft, future: [{ ...draft, active: 1 }] }
+const advice: ConfigResult = {
+  status: 'update',
+  action: 'update',
+  source: 'external',
+  reason: '已扩展到所有视频，修改成功。',
+  picks: [],
+  unresolved: [],
+  pattern: video,
+}
+function prepare(result = advice, board: Board = draft, instruction = intent) {
+  const review = inspectAdvice(board, result, url, instruction)
+  if (!('next' in review)) throw Error(review.content)
+  return review
+}
+
+describe('应用 AI 建议前检查网址与目标', () => {
+  it.each([
+    ['^https://www(?!xxx)question我误入了无意义字符串，需重写', '没有匹配当前页面'],
+    ['[', '正则语法错误'],
+    [' ', '填写网址正则'],
+    ['^https://www[.]example[.]com/articles/', '没有匹配当前页面'],
+    ['.*', '其他网站'],
+    ['^https?://[^/]+/video/', '其他网站'],
+    ['^https://www.example.com/video/', '其他网站'],
+    ['x'.repeat(4097), '4096'],
+  ])('拒绝错误范围 #%#，整轮不写入', (pattern, reason) => {
+    const review = inspectAdvice(draft, { ...advice, pattern, mask: 'blur' }, url, intent)
+    if ('next' in review) throw Error('不应进入预览')
+    expect(review.verdict).toBe('rejected')
+    expect(review.content).toContain(reason)
+    expect(review.content).toContain('未修改草稿')
+    expect(review.content).not.toContain('修改成功')
+    expect(review.reason).not.toContain('track=')
+    expect(review.accepted).toBeUndefined()
+    expect(draft.route.pattern).toBe(empty.route.pattern)
+    expect(draft.targets[0].mask).toBe('transparent')
+    expect(step(original, false).present).toBe(original.future[0])
+  })
+  it('明确要求所有网站时，允许跨站范围，不能误读否定句', () => {
+    const all = { ...advice, pattern: '^https?://.+/video/' }
+    expect(prepare(all, draft, '所有网站的视频页都要').next.route.pattern).toBe(all.pattern)
+    expect(inspectAdvice(draft, all, url, '不要影响所有网站')).toMatchObject({
+      verdict: 'rejected',
+    })
+  })
+  it('正确的视频范围持有临时建议直到预检通过，核验后单次应用，保留指纹和历史', () => {
+    const proposal = prepare()
+    expect(reviewTargets(proposal, {})).toBeUndefined()
+    const outcome = reviewTargets(proposal, { valid: {} })
+    expect(outcome?.verdict).toBe('accepted')
+    const updated = commit(original, outcome!.accepted!)
+    expect(updated.present.route.pattern).toBe(video)
+    expect(updated.present.targets[0]).toBe(draft.targets[0])
+    expect(step(updated, true).present).toBe(draft)
+    expect(updated.future).toEqual([])
+  })
+  it('多目标预检失败时不应用，禁止显示模型成功文案或将底层错误写入日志', () => {
+    const proposal = prepare({
+      ...advice,
+      status: 'found',
+      action: 'append',
+      picks: [entry('投币')],
+    })
+    const failed = reviewTargets(proposal, {
+      problem: '第 2 个目标未匹配，页面原文',
+      diagnosis: '无法完成匹配验证。',
+    })
+    expect(failed?.verdict).toBe('rejected')
+    expect(failed?.accepted).toBeUndefined()
+    expect(failed?.content).toContain('第 2 个目标')
+    expect(failed?.content).not.toContain('修改成功')
+    expect(failed?.reason).not.toContain('页面原文')
+    expect(draft.targets).toHaveLength(1)
+  })
+  it('没有可验证的目标时不展示模型的成功声明', () => {
+    const review = inspectAdvice(
+      empty,
+      { ...advice, status: 'found', action: 'append', unresolved: ['点赞'] },
+      url,
+      intent,
+    )
+    if ('next' in review) throw Error('没有可供预检的目标')
+    expect(review.verdict).toBe('rejected')
+    expect(review.content).toContain('点赞')
+    expect(review.content).not.toContain('修改成功')
+  })
+  it('澄清不触发修改；重复当前网址时不宣称已修改', () => {
+    expect(
+      inspectAdvice(
+        empty,
+        { ...advice, status: 'clarify', pattern: '[', question: '你指哪个按钮？' },
+        url,
+        intent,
+      ),
+    ).toMatchObject({ verdict: 'skipped' })
+    const same = inspectAdvice(draft, { ...advice, pattern: draft.route.pattern }, url, intent)
+    expect(same).toMatchObject({ verdict: 'skipped', content: '当前草稿没有变化。' })
+  })
+})

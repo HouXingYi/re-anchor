@@ -7,6 +7,13 @@ export type Feature =
   | { kind: 'not'; condition: Feature }
 
 export type Signal = Feature & { weight: number }
+export type RowField = {
+  css: string
+  op: 'contains' | 'equals' | 'lt' | 'gt' | 'lte' | 'gte'
+  value: string
+  attribute?: string
+}
+export type RowCondition = RowField & { and?: RowField[] }
 export type RootHop =
   | { kind: 'openShadow'; host: { css: string } }
   | { kind: 'frame'; host: { css: string }; origin: string; pathHint?: string }
@@ -15,8 +22,11 @@ export type FingerprintV1 = {
   schemaVersion: 1
   enginePolicy: 'dom-v1'
   intent: string
+  mode?: 'specific' | 'position' | 'many' | 'condition'
+  position?: number
+  condition?: RowCondition
   scope: { origin: string; pathPrefix: string; roots: RootHop[] }
-  region?: { css: string; cardinality: 'one' }
+  region?: { css: string; cardinality: 'one'; heading?: { css: string; equals: string } }
   units?: { css: string; unitKey?: string; must?: Feature[] }
   identity?: { kind: 'unitKeyEquals'; key: string; expected: string }
   target: {
@@ -41,7 +51,7 @@ export type Plan = {
   readonly attributes: readonly string[]
   readonly sdkVersion: string
 }
-export type Mode = 'live' | 'verify' | 'step' | 'css'
+export type Mode = 'live' | 'verify' | 'css'
 export type Decision = 'matched' | 'waiting' | 'empty' | 'uncertain' | 'mismatch' | 'unavailable'
 export type NodeRef = { rootId: string; epoch: string; token: string }
 export type Evidence = {
@@ -57,6 +67,13 @@ export type VerificationEvidence = {
   unitCount: number | null
   coveredUnits: string[]
   excluded: { reason: string; count: number }[]
+  candidates?: {
+    ref: NodeRef
+    score: number
+    direct: boolean
+    featureScores: number[]
+    winner: boolean
+  }[]
 }
 export type MatchResult = {
   decision: Decision

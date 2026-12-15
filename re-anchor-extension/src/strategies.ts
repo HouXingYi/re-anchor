@@ -8,7 +8,12 @@ import {
 import { actionKeys, attr, safeAttr, simpleClass } from './anchors'
 import { safeText } from './controls'
 
-export type Candidate = { name: string; explanation: string; fingerprint: FingerprintV1 }
+export type Candidate = {
+  name: string
+  explanation: string
+  fingerprint: FingerprintV1
+  count?: number
+}
 export type Sample = { control: Element; unit?: Element }
 type Strategy = 'capture' | 'repair'
 const MAX_CANDIDATES = 6
@@ -86,7 +91,7 @@ function variants(base: FingerprintV1, sample: Sample[], strategy: Strategy) {
   return candidates
 }
 
-function agrees(candidate: Candidate, adapter: LocalRootAdapter, expected: Set<Element>) {
+export function agrees(candidate: Candidate, adapter: LocalRootAdapter, expected: Set<Element>) {
   const match = adapter.query(compile(candidate.fingerprint), 'verify')
   return (
     match.decision === 'matched' &&
@@ -120,12 +125,19 @@ export function enrich(candidates: Candidate[], clicked: Element, adapter: Local
       .map((ref) => adapter.resolve(ref))
       .filter((node): node is Element => !!node)
     if (!controls.includes(clicked)) continue
-    bases.push(base)
+    if (fp.target.cardinality === 'many' && controls.length < 2) continue
+    bases.push({ ...base, count: controls.length })
+    if (clicked.matches('a[href],[role=link]')) continue
     const samples = controls.slice(0, SAMPLE_LIMIT).map((control) => ({
       control,
       unit: fp.units ? (control.closest(fp.units.css) ?? undefined) : undefined,
     }))
-    extra.push(...verifiedVariants(fp, samples, new Set(controls), adapter, 'capture'))
+    extra.push(
+      ...verifiedVariants(fp, samples, new Set(controls), adapter, 'capture').map((candidate) => ({
+        ...candidate,
+        count: controls.length,
+      })),
+    )
   }
   // 原始单项与逐行方案保持在派生候选之前。
   return [...bases, ...extra].slice(0, MAX_CANDIDATES)

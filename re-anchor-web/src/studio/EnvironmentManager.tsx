@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Button, Input } from 'antd'
 import { Pencil, Trash2 } from 'lucide-react'
 
-import type { Environment, Task } from '../contracts'
+import type { Environment } from '../contracts'
 import { useAction, useStudio } from '../shared/hooks'
 import { Sheet } from '../shared/components'
 import { api, invoke } from '../bridge'
+import { loadListing } from './useEnvironments'
 
 export function EnvironmentManager({
   close,
@@ -35,7 +36,7 @@ export function EnvironmentManager({
   }
   return (
     <Sheet title="管理浏览器环境" close={close} locked={pending}>
-      <p className="muted">每个环境独立保存登录状态和任务。改名不会影响会话。</p>
+      <p className="muted">每个环境独立保存登录状态和访问策略。改名不会影响会话。</p>
       <div className="env-list">
         {envs.map((item) => (
           <div className="line" key={item.id}>
@@ -61,9 +62,9 @@ export function EnvironmentManager({
                 icon={<Trash2 size={15} />}
                 onClick={() => {
                   void perform(async () => {
-                    const tasks = await api<Task[]>('/tasks?envId=' + item.id)
-                    if (tasks.length)
-                      throw Error('该环境仍关联 ' + tasks.length + ' 个任务，请先处理关联任务。')
+                    const listing = await loadListing(item.id)
+                    if (listing.policies.length)
+                      throw Error('这个环境中还有访问策略，请先删除相关策略。')
                     setRemove(item.id)
                   })
                 }}
@@ -74,7 +75,9 @@ export function EnvironmentManager({
       </div>
       {remove ? (
         <>
-          <div className="note caution">将永久清除此环境的登录记录与站点数据，无法恢复。</div>
+          <div className="note caution">
+            将永久清除此环境的登录记录、站点数据，以及测试实验室中的独立用例与报告，无法恢复。
+          </div>
           <div className="actions end">
             <Button onClick={() => setRemove('')}>取消</Button>
             <Button
@@ -120,7 +123,7 @@ export function EnvironmentManager({
           </Button>
         </div>
       )}
-      <p className="muted">删除前请切换到其他环境，且确保待删除环境没有关联任务。</p>
+      <p className="muted">删除前请切换到其他环境，且确保待删除环境没有关联策略。</p>
     </Sheet>
   )
 }

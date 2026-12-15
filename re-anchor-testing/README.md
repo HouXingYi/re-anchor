@@ -1,16 +1,18 @@
-# 履约站点与浏览器回归
+# 履约示例与实验室
 
-根目录执行 `pnpm build`，再执行 `pnpm fixtures` 即可独立打开站点。桌面自带站点，在桌面上使用时无需另起进程。这里所有订单和商品均为虚构。
+`pnpm build` 后由桌面自动启动示例站点。独立使用可在[无点选专项](src/blind)保存 12 个合成场景和原 Kimi 实验的结构化回答。测试时重新构建索引、拆分操作、生成指纹，再用 SDK 逐个核对元素。视频网址另测 10 个字符串。重新询问模型只使用当前指令、模拟网址、索引和未标记视口。静态现场点击标记仅更改独立样本的预期，不写入业务规则。
 
-| 路径 | 用途 |
+根目录执行 `pnpm fixtures`。全部订单与商品均为虚构。
+
+| 地址 | 用途 |
 | --- | --- |
-| `/` | 从七步起点进入。版本选择保存在当前分区，仅用于模拟改版。 |
-| `/?case=reorder&ready=1` | 直接查看换序后的详情。另有 baseline、growth、drift、collision、redesign、duplicate、deleted、empty、async、shadow、load。 |
-| `/frame` | 使用两个不同端口的嵌套 iframe，在最内层再穿过两层 Open Shadow DOM。 |
-| `/empty` | 静态结构复验容器。只允许受限标签和属性，不运行原网页脚本。 |
+| / | 手动进入订单页，切换模拟版本。操作只影响合成站点 |
+| /?case=baseline&ready=1 | 直接打开商品列表，可替换 case 参数查看换序、条件、重复或结构改版 |
+| /frame、/site-frame | 双层不同端口、不同主机与 Open Shadow 根 |
+| /navigation | 具名链接、普通新标签页和弹窗处理 |
+| /blind?id=v3 | 无点选专项的普通视频页。模拟页面不含标准答案 |
+| /empty | 冻结文档容器，仅加载测试执行器 |
 
-`src/index.ts` 提供 HTTP 服务，`src/scenarios.ts` 在宿主一侧保存预期和基准指纹。`src/fixture.ts` 分发动作，`src/state.ts` 管理订单和模拟版本，`src/view.ts` 渲染页面。实际页面不持有测试判定器。
+`scenarios.ts` 维护独立的对象预期与基准指纹。真实快照保留预期的 data-ra-id，实际结果由 SDK 解析的 DOM 节点提取。比较时同一对象的重复命中也会计入误选。快照不执行原站脚本，不能模拟外部服务及跨根导航。
 
-`src/snapshot.ts` 按白名单重建静态结构，`src/runner.ts` 运行 SDK 并按命中节点提取真实业务编号。多选、漏选与重复项都会参与比较。截断样本和缺少跨根上下文的快照标记为不能复验。
-
-首次运行 `pnpm --filter @re-anchor/testing exec playwright install chromium`。随后用 `pnpm --filter @re-anchor/testing test` 验证。跨工程命令见[根目录说明](../README.md)。
+根目录执行 `pnpm --filter @re-anchor/testing exec playwright install chromium` 和 `pnpm --filter @re-anchor/testing test`。便携版和完整集成验证见[主说明](../README.md)。

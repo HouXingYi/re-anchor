@@ -3,33 +3,85 @@ import { MatcherError } from './compiler.js'
 import type { DomRoot, Feature, Plan } from './types.js'
 
 export const normalized = (s: string) => s.normalize('NFKC').trim().replace(/\s+/gu, ' ')
-export function accessibleName(element: Element) {
-  // Avoid pseudo-element/style walks for simple, text-only controls.
+
+type LabelLookup = (control: Element) => boolean
+
+function simpleTextControl(element: Element, hasLabel?: LabelLookup) {
+  if (element.children.length || element.hasAttribute('aria-owns')) return false
+  // 原生标签既能通过 for 关联，也能包裹控件。只有能排除这两种情况时才可
+  // 快速读取字面文本，避免在长列表中逐个按钮遍历文档计算关联标签。
+  if ('labels' in element) {
+    if (element.closest('label')) return false
+    if (element.id && (!hasLabel || hasLabel(element))) return false
+  }
+  return element.matches('button, a, [role="button"], [role="option"]')
+}
+
+function nameOf(element: Element, hasLabel?: LabelLookup) {
   const aria = element.getAttribute('aria-label')
   if (!element.hasAttribute('aria-labelledby')) {
     if (aria?.trim()) return normalized(aria)
-    if (
-      !element.children.length &&
-      element.matches('button, a, [role="button"], [role="option"]') &&
-      element.textContent?.trim()
-    ) {
+    if (simpleTextControl(element, hasLabel) && element.textContent?.trim())
       return normalized(element.textContent)
-    }
   }
   return normalized(computeAccessibleName(element) || element.textContent || '')
 }
+export function accessibleName(element: Element) {
+  return nameOf(element)
+}
 export const roleOf = (el: Element) => getRole(el) ?? el.localName
 
-export function visible(el: Element) {
+// 空列表的容器可以已参与布局但高度为零。是否就绪要结合加载标记和空状态判断，
+// 用户可操作的具体目标则必须具有可见尺寸。
+export function rendered(el: Element, requireSize = false) {
   if (!el.isConnected || el.closest('[hidden],[aria-hidden="true"]')) return false
   const view = el.ownerDocument.defaultView
   if (!view) return true // detached document used by a static case
   const style = view.getComputedStyle(el)
-  if (style.visibility === 'hidden' || style.display === 'none') return false
-  return !!el.getClientRects().length || style.display === 'contents'
+  if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')
+    return false
+  if (style.display === 'contents') return true
+  if (
+    typeof el.checkVisibility === 'function' &&
+    !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+  )
+    return false
+  const rects = el.getClientRects()
+  return requireSize
+    ? Array.from(rects).some((rect) => rect.width > 0 && rect.height > 0)
+    : !!rects.length
 }
 
-export function satisfies(el: Element, rule: Feature, boundary: Element | DomRoot): boolean {
+export function visible(el: Element) {
+  return rendered(el, true)
+}
+
+// 候选来自同一文档或 Shadow Root，标签可能位于业务区域之外。只在本轮
+// 查询遇到带 id 的简单控件时建立索引，绝不跨 DOM 变更或同步事件复用。
+export function createCandidateMatcher() {
+  let labelTargets: Set<string> | undefined
+  function hasLabel(control: Element) {
+    if (!labelTargets) {
+      const root = control.getRootNode() as DomRoot
+      const labels = root.querySelectorAll<HTMLLabelElement>('label[for]')
+      labelTargets = new Set(Array.from(labels, (label) => label.htmlFor))
+    }
+    return labelTargets.has(control.id)
+  }
+  return (el: Element, rule: Feature, boundary: Element | DomRoot) =>
+    testFeature(el, rule, boundary, hasLabel)
+}
+
+export function satisfies(el: Element, rule: Feature, boundary: Element | DomRoot) {
+  return testFeature(el, rule, boundary)
+}
+
+function testFeature(
+  el: Element,
+  rule: Feature,
+  boundary: Element | DomRoot,
+  hasLabel?: LabelLookup,
+): boolean {
   switch (rule.kind) {
     case 'role':
       return roleOf(el) === rule.equals
@@ -38,7 +90,7 @@ export function satisfies(el: Element, rule: Feature, boundary: Element | DomRoo
     case 'text':
       return normalized(el.textContent || '') === normalized(rule.equals)
     case 'name':
-      return accessibleName(el) === normalized(rule.equals)
+      return nameOf(el, hasLabel) === normalized(rule.equals)
     case 'attribute':
       return el.getAttribute(rule.name) === rule.equals
     case 'ancestor': {
@@ -56,11 +108,11 @@ export function satisfies(el: Element, rule: Feature, boundary: Element | DomRoo
     case 'self':
       return el.matches(rule.css)
     case 'not':
-      return !satisfies(el, rule.condition, boundary)
+      return !testFeature(el, rule.condition, boundary, hasLabel)
     case 'all':
-      return rule.conditions.every((c) => satisfies(el, c, boundary))
+      return rule.conditions.every((c) => testFeature(el, c, boundary, hasLabel))
     case 'any':
-      return rule.conditions.some((c) => satisfies(el, c, boundary))
+      return rule.conditions.some((c) => testFeature(el, c, boundary, hasLabel))
   }
 }
 

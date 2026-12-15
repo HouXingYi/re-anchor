@@ -86,6 +86,56 @@ test('静态样本只重建允许的节点与属性，拒绝截断树和跨根�
   await assert.rejects(run('shadow'), /跨根/)
 })
 
+test('同构模块现场只命中一个标题，原始 CSS 对照保留不同标题', async (t) => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(server.origin + '/empty')
+  const fingerprint = require('../../contracts/fingerprint/heading.json')
+  const panel = (text) => ({
+    tag: 'section',
+    attrs: { class: 'panel' },
+    children: [
+      { tag: 'h2', text },
+      { tag: 'a', text: '查看全部', attrs: { role: 'link' } },
+    ],
+  })
+  const snapshot = { tree: { tag: 'main', children: [panel('新品推荐'), panel('热门榜单')] } }
+  const run = (mode) =>
+    page.evaluate((spec) => window.runFixture(spec), { fingerprint, snapshot, mode })
+  assert.deepEqual((await run('verify')).actual, ['热门榜单'])
+  assert.deepEqual((await run('css')).actual, ['新品推荐', '热门榜单'])
+  snapshot.tree.children.push(panel('热门榜单'))
+  assert.equal((await run('verify')).decision, 'uncertain')
+})
+
+test('静态现场中同名按钮按原生包裹标签区分，原始对照保留各自的实际名称', async (t) => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(server.origin + '/empty')
+  const action = (text) => ({ tag: 'label', text, children: [{ tag: 'button', text: '提交' }] })
+  const snapshot = {
+    tree: { tag: 'section', children: [action('提交草稿'), action('提交订单')] },
+  }
+  const fingerprint = {
+    schemaVersion: 1,
+    enginePolicy: 'dom-v1',
+    intent: '只选提交订单',
+    scope: { origin: 'https://local.invalid', pathPrefix: '/', roots: [] },
+    target: {
+      cardinality: 'one',
+      css: ['button'],
+      must: [{ kind: 'name', equals: '提交订单' }],
+      exclude: [],
+      signals: [],
+    },
+    verify: { ready: 'documentReady', coverage: 'target', empty: 'reject' },
+  }
+  const run = (mode) =>
+    page.evaluate((spec) => window.runFixture(spec), { fingerprint, snapshot, mode })
+  assert.deepEqual((await run('verify')).actual, ['提交订单'])
+  assert.deepEqual((await run('css')).actual, ['提交草稿', '提交订单'])
+})
+
 for (const c of scenarios)
   test('SDK / ' + c.name, async (t) => {
     const page = await browser.newPage()
@@ -109,3 +159,20 @@ for (const c of scenarios)
     assert.deepEqual(actual.sort(), [...c.expected].sort())
     if (c.id === 'drift') assert.equal(source, 'local')
   })
+test('冻结 HTML 保留节点身份、丢弃脚本与交互，遮蔽数量相等的误选', async (t) => {
+  const page = await browser.newPage()
+  t.after(() => page.close())
+  await page.goto(server.origin + '/empty')
+  const html =
+    '<body><section data-package="package-1"><article class="product-row" data-item="A"><button data-ra-id="7" class="item-edit" data-op="edit-item" onclick="window.clicked=1">编辑</button><iframe src="/frame"></iframe><script>window.clicked=2</script></article></section></body>'
+  const snapshot = { html, expected: ['99'] }
+  const result = await page.evaluate((input) => window.runFixture(input), {
+    fingerprint: baseline(server.origin, 'baseline'),
+    snapshot,
+  })
+  assert.deepEqual(result.actual, ['7'])
+  assert.equal(await page.locator('script,iframe,[onclick]').count(), 0)
+  await page.locator('button').click()
+  assert.equal(await page.evaluate(() => window.clicked), undefined)
+  assert.equal(result.sdkVersion, '0.3.0')
+})

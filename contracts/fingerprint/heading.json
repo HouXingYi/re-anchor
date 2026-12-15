@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "enginePolicy": "dom-v1",
+  "intent": "定位整个热门榜单",
+  "scope": {
+    "origin": "https://fixture.example",
+    "pathPrefix": "/",
+    "roots": []
+  },
+  "region": {
+    "css": "section.panel",
+    "cardinality": "one",
+    "heading": {
+      "css": ":scope > h2",
+      "equals": "热门榜单"
+    }
+  },
+  "target": {
+    "cardinality": "one",
+    "css": [
+      "section.panel"
+    ],
+    "must": [
+      {
+        "kind": "self",
+        "css": "section.panel"
+      },
+      {
+        "kind": "visible",
+        "equals": true
+      }
+    ],
+    "exclude": [],
+    "signals": [
+      {
+        "kind": "self",
+        "css": "section.panel",
+        "weight": 3
+      },
+      {
+        "kind": "descendant",
+        "css": "a",
+        "weight": 2
+      }
+    ]
+  },
+  "verify": {
+    "ready": "regionVisible",
+    "coverage": "target",
+    "empty": "reject"
+  }
+}

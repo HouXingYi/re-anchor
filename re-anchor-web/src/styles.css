@@ -2,5 +2,9 @@
 @import './styles/base.css';
 @import './styles/studio.css';
 @import './styles/panel.css';
+@import './styles/capture.css';
 @import './styles/cases.css';
 @import './styles/responsive.css';
+@import './styles/policies.css';
+
+@import './styles/calls.css';

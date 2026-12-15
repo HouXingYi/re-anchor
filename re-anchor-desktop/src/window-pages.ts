@@ -1,10 +1,14 @@
 import { BrowserWindow, WebContentsView } from 'electron'
 import { Page } from './browser'
 import { BrowserProfile, partition } from './profile'
-import { caseUrl, runCases } from './lab'
-import { Emit, Input, Space } from './common'
+import { showSample, labView } from './lab'
+import { compilePolicies } from './policies'
+import { api, Emit, Input, Space } from './common'
 
-type BusinessSpace = Exclude<Space, 'testing'>
+type BusinessSpace = 'browse' | 'healing'
+function browserSpace(space: Space): space is BusinessSpace {
+  return space === 'browse' || space === 'healing'
+}
 
 // Only the active view is attached to the native window. The hidden operator page keeps its state.
 export class WindowPages {
@@ -12,6 +16,10 @@ export class WindowPages {
   private readonly profiles = new Map<string, Promise<BrowserProfile>>()
   private readonly pages: Partial<Record<BusinessSpace, Page>> = {}
   private lab?: WebContentsView
+  private refreshId = 0
+  private pageRequest = 0
+  private observationQueue = Promise.resolve()
+  private lastCheck?: NodeJS.Timeout
   private bounds = { x: 0, y: 0, width: 0, height: 0, visible: false }
   private visible?: WebContentsView
 
@@ -23,14 +31,26 @@ export class WindowPages {
 
   select(next: Space) {
     if (this.space !== next) this.bounds.visible = false
-    this.space = next
-    if (next !== 'replay') this.remove('replay')
+    if (this.space !== next) {
+      this.pageRequest++
+      if (browserSpace(this.space)) {
+        const page = this.pages[this.space]
+        if (page)
+          for (const method of ['capture.cancel', 'matcher.clear'])
+            void page.command(method).catch(() => {})
+      }
+      this.space = next
+      this.hideSample()
+      if (next !== 'healing') this.remove('healing')
+    }
     this.render()
-    if (next !== 'testing') this.pages[next]?.changed()
+    if (browserSpace(next)) this.pages[next]?.changed()
   }
-
+  async resetPreview(method: string, payload: Input) {
+    if (browserSpace(this.space)) await this.pages[this.space]?.command(method, payload)
+  }
   current(): Page {
-    const page = this.space === 'testing' ? undefined : this.pages[this.space]
+    const page = browserSpace(this.space) ? this.pages[this.space] : undefined
     if (!page) throw Error('请先打开页面')
     return page
   }
@@ -43,7 +63,7 @@ export class WindowPages {
   }
   private render() {
     const space = this.space
-    const view = space === 'testing' ? this.lab : this.pages[space]?.view
+    const view = this.lab ?? (browserSpace(space) ? this.pages[space]?.view : undefined)
     if (this.visible && this.visible !== view) {
       this.win.contentView.removeChildView(this.visible)
       this.visible = undefined
@@ -82,19 +102,31 @@ export class WindowPages {
   }
 
   async open(env: string, space: BusinessSpace) {
+    const request = ++this.pageRequest
     const old = this.pages[space]
-    if (space === 'browse' && old?.profile.env === env) return old
+    if (old?.profile.env === env) return old
     this.remove(space)
-    const page = new Page(await this.profile(env), space === 'replay', (type, payload) => {
-      if (this.space === space && this.pages[space] === page) this.emit(type, payload)
+    const profile = await this.profile(env)
+    if (request !== this.pageRequest || this.space !== space) throw Error('工作区已切换')
+    const page = new Page(profile, (type, payload) => {
+      if (this.pages[space] !== page) return
+      if (type === 'policy.observation') {
+        this.record(payload)
+        return
+      }
+      if (type === 'policy.status' ? space === 'browse' : this.space === space)
+        this.emit(type, payload)
     })
     try {
       await page.bind(this.origin)
-      if (this.win.isDestroyed() || this.space !== space) throw Error('工作区已切换')
+      if (this.win.isDestroyed() || this.space !== space || request !== this.pageRequest)
+        throw Error('工作区已切换')
       this.pages[space] = page
+      if (space === 'browse') await this.syncPolicies()
       this.render()
       return page
     } catch (error) {
+      if (this.pages[space] === page) delete this.pages[space]
       page.close()
       throw error
     }
@@ -102,7 +134,7 @@ export class WindowPages {
 
   async clearEnvironment(env: string) {
     if (this.pages.browse?.profile.env === env) throw Error('请先切换环境')
-    if (this.pages.replay?.profile.env === env) this.remove('replay')
+    if (this.pages.healing?.profile.env === env) this.remove('healing')
     const profile = await this.profiles.get(env)
     this.profiles.delete(env)
     profile?.close()
@@ -113,33 +145,52 @@ export class WindowPages {
     await storage.closeAllConnections()
   }
 
-  async labCommand(method: string, payload: Input) {
-    if (method === 'testing.run') return runCases(this.origin, payload)
-    if (method === 'testing.close') {
-      const old = this.lab
-      this.lab = undefined
-      this.render()
-      old?.webContents.close()
-      return
-    }
-    if (method !== 'testing.open') throw Error('测试区禁止操作业务页面')
-    if (!this.lab) {
-      this.lab = new WebContentsView({
-        webPreferences: {
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          partition: 'lab',
-        },
+  async syncPolicies() {
+    const page = this.pages.browse
+    if (!page) return
+    const seq = ++this.refreshId
+    const state = await api('/studio?envId=' + page.profile.env)
+    if (seq === this.refreshId && this.pages.browse === page) page.policies(compilePolicies(state))
+  }
+
+  private record(observation: unknown) {
+    // Preserve display order across fast modal opens. Navigation and element matching never wait on HTTP.
+    this.observationQueue = this.observationQueue
+      .then(async () => {
+        await api('/observations', 'POST', observation)
+        clearTimeout(this.lastCheck)
+        this.lastCheck = setTimeout(() => this.emit('health.changed', {}), 220)
       })
-      this.lab.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      this.lab.webContents.on('will-navigate', (event) => event.preventDefault())
-    }
+      .catch((error) => this.emit('service.error', { message: error.message }))
+  }
+
+  async showSample(input: Input) {
+    this.hideSample()
+    const view = labView(this.origin)
+    this.lab = view
     this.render()
-    await this.lab.webContents.loadURL(caseUrl(this.origin, payload.fixture))
+    try {
+      await showSample(view.webContents, this.origin, input)
+    } catch (e) {
+      if (this.lab === view) this.hideSample()
+      throw e
+    }
+  }
+  marked(): Promise<string[]> {
+    const wc = this.lab?.webContents
+    if (!wc || wc.isDestroyed() || wc.getURL() !== this.origin + '/empty')
+      throw Error('请先打开静态样本')
+    return wc.executeJavaScript('window.readMarked()')
+  }
+  hideSample() {
+    const view = this.lab
+    this.lab = undefined
+    this.render()
+    if (view && !view.webContents.isDestroyed()) view.webContents.close()
   }
 
   close() {
+    clearTimeout(this.lastCheck)
     this.lab?.webContents.close()
     for (const profile of this.profiles.values())
       void profile.then((p) => p.close()).catch(() => {})

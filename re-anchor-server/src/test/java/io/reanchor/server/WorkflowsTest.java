@@ -1,25 +1,19 @@
 package io.reanchor.server;
 
-import static io.reanchor.server.infra.Json.id;
-import static io.reanchor.server.infra.Json.key;
-import static io.reanchor.server.infra.Json.obj;
-import static io.reanchor.server.infra.Json.parse;
-import static io.reanchor.server.infra.Json.yes;
+import static io.reanchor.server.infra.Json.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.reanchor.server.replay.BrowserControl;
-import io.reanchor.server.scheduler.CalendarPlan;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.List;
-import java.util.Set;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -35,28 +29,38 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class WorkflowsTest {
-    private static AgentStub agent;
+    private static HttpServer agent;
+    private static volatile JsonNode analyzed;
 
     @DynamicPropertySource
-    static void isolateServices(DynamicPropertyRegistry registry) throws Exception {
+    static void settings(DynamicPropertyRegistry registry) throws IOException {
         TestDatabase.configure(registry);
-        agent = new AgentStub();
-        registry.add("reanchor.agent-url", agent::url);
+        agent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        agent.createContext("/analyze", exchange -> {
+            analyzed = parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] response = bytes("{\"confidence\":83,\"source\":\"fixture\"}");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        agent.start();
+        registry.add(
+                "reanchor.agent-url",
+                () -> "http://127.0.0.1:" + agent.getAddress().getPort());
     }
 
     @AfterAll
-    static void closeStub() {
-        if (agent != null) agent.close();
+    static void stop() {
+        if (agent != null) agent.stop(0);
     }
 
     @Autowired
     MockMvc mvc;
 
-    @Autowired
-    BrowserControl browserControl;
-
-    private final String instance = id();
     private String env;
+    private String policy;
+    private String rule;
+    private String target;
 
     private JsonNode send(String method, String path, JsonNode data, String token, int status) throws Exception {
         var req = MockMvcRequestBuilders.request(HttpMethod.valueOf(method), "/api/v1" + path)
@@ -73,388 +77,444 @@ class WorkflowsTest {
         return parse(json);
     }
 
-    private JsonNode post(String path, JsonNode data) throws Exception {
-        return send("POST", path, data, id(), 200);
-    }
-
     private JsonNode get(String path) throws Exception {
         return send("GET", path, null, id(), 200);
     }
 
-    private ObjectNode client() {
-        return obj().put("clientInstanceId", instance).put("workspaceEpoch", 2);
+    private JsonNode post(String path, JsonNode data) throws Exception {
+        return send("POST", path, data, id(), 200);
     }
 
-    private void session() throws Exception {
-        send("PUT", "/control/session", client().put("workspace", "replay"), id(), 200);
+    private JsonNode patch(String path, JsonNode data) throws Exception {
+        return send("PATCH", path, data, id(), 200);
+    }
+
+    private JsonNode remove(String path) throws Exception {
+        return send("DELETE", path, null, id(), 200);
+    }
+
+    private JsonNode listing() throws Exception {
+        return get("/studio?envId=" + env);
+    }
+
+    private JsonNode todos() throws Exception {
+        return listing().path("todos");
+    }
+
+    private JsonNode details() throws Exception {
+        return get("/targets/" + target);
+    }
+
+    private ObjectNode capture(String selector) {
+        var data = (ObjectNode)
+                parse(
+                        """
+            {"name":"删除商品","url":"https://shop.test/products?id=9#/list","enabled":true,"mask":"overlay",
+             "fingerprint":{"schemaVersion":1,"enginePolicy":"dom-v1","intent":"商品删除","scope":{"origin":"https://shop.test","pathPrefix":"/","roots":[]},
+             "target":{"css":[".remove"],"cardinality":"one","must":[],"exclude":[],"signals":[{"kind":"name","equals":"删除","weight":4}]},
+             "verify":{"ready":"documentReady","empty":"reject","coverage":"target"}},
+             "appearance":{"kind":"region","css":"#dialog","reason":"打开确认弹窗"},
+             "snapshot":{"html":"<button data-ra-id='n1'>删除</button>","expected":["n1"],"url":"https://shop.test/products?id=9#/list","viewport":"data:image/jpeg;base64,YWJj","crop":"data:image/jpeg;base64,Zm9v"}}
+            """);
+        data.withArray("/fingerprint/target/css").removeAll().add(selector);
+        return data.put("ruleId", rule);
     }
 
     @BeforeEach
     void setup() throws Exception {
-        env = key(post("/environments", obj().put("name", "单机测试")), "id");
+        env = key(post("/environments", obj().put("name", "开发环境")), "id");
+        var saved =
+                post("/policies", obj().put("name", "商品管理").put("envId", env).put("enabled", true));
+        policy = key(saved, "id");
+        assertThat(yes(saved, "enabled")).isFalse();
+        rule = key(
+                post(
+                        "/rules",
+                        obj().put("name", "商品列表")
+                                .put("pattern", "^https://shop[.]test/products[?]id=[0-9]+#/list$")
+                                .put("policyId", policy)),
+                "id");
+        target = key(post("/targets", capture(".original")), "id");
     }
 
-    private ObjectNode input(boolean withSteps) {
-        var body = (ObjectNode)
-                parse(
-                        """
-            {"name":"主包裹编辑","confirmed":true,"parentRevision":null,"steps":[],"startUrl":"https://qa.example/orders",
-            "fingerprint":{"schemaVersion":1,"enginePolicy":"dom-v1","intent":"商品编辑","scope":{"origin":"https://qa.example","pathPrefix":"/","roots":[]},
-            "target":{"css":[".edit"],"cardinality":"one","must":[],"exclude":[],"signals":[{"kind":"name","equals":"编辑","weight":4}]},
-            "verify":{"ready":"documentReady","empty":"reject","coverage":"target"}},
-            "evidence":{"decision":"matched","hitCount":1,"sdkVersion":"0.1.0","documentId":"doc-1"}}
-            """);
-        if (withSteps) {
-            var step = obj().put("id", "open").put("action", "click").put("intent", "查看订单");
-            step.set("locator", body.get("fingerprint").deepCopy());
-            body.withArray("steps").add(step);
-        }
-        return body.put("envId", env);
-    }
-
-    private JsonNode publish(boolean steps) throws Exception {
-        return post("/tasks/new/revisions", input(steps));
-    }
-
-    private ObjectNode consent(JsonNode task, String mode) {
-        return obj().put("taskId", key(task, "id"))
-                .put("pathDigest", task.get("pathDigest").asText())
-                .put("mode", mode)
-                .put("confirmed", true);
-    }
-
-    private ObjectNode claim(JsonNode task) throws Exception {
-        var grant = post("/grants", consent(task, "once"));
-        return client().put("taskId", key(task, "id"))
-                .put("grantId", key(grant, "id"))
-                .put("trigger", "manual");
+    private ObjectNode batch() {
+        return obj().put("envId", env)
+                .put("policyId", policy)
+                .put("ruleId", rule)
+                .put("pattern", "^https://shop[.]test/.*$");
     }
 
     @Test
-    void historyKeepsRunIdentityAndOmitsDetailedEvidence() throws Exception {
-        var task = publish(false);
-        session();
-        var run = post("/runs", claim(task));
-        String path = "/runs/" + key(run, "id");
-        post(
-                path + "/transitions",
-                client().put("status", "SUCCEEDED")
-                        .put("targetChecked", true)
-                        .put("hitCount", 1)
-                        .put("decision", "matched"));
-
-        var details = get(path);
-        var history = get("/runs?taskId=" + key(task, "id"));
-        assertThat(history).hasSize(1);
-        var summary = history.get(0);
-        for (String field :
-                List.of("taskId", "runId", "revision", "status", "trigger", "finishedAt", "total", "decision")) {
-            assertThat(summary.hasNonNull(field)).as(field).isTrue();
-            assertThat(summary.get(field)).as(field).isEqualTo(details.get(field));
-        }
-        for (String field : List.of("stepEvents", "steps", "fingerprint", "result")) {
-            assertThat(summary.has(field)).as(field).isFalse();
-            assertThat(details.has(field)).as(field).isTrue();
-        }
-    }
-
-    @Test
-    void threeToFourAllowedButSameCountAndDuplicatedIdentityRejected() throws Exception {
-        var body = input(false);
-        var fp = body.withObject("/fingerprint");
-        fp.putObject("units").put("css", "[data-row]").put("unitKey", "data-row");
-        fp.withObject("/target").put("cardinality", "onePerUnit");
-        fp.withObject("/verify").put("coverage", "eachUnit");
-        var evidence = body.withObject("/evidence").put("hitCount", 3);
-        var verification = evidence.putObject("verification").put("unitCount", 3);
-        verification.putArray("coveredUnits").add("a").add("b").add("b");
-        send("POST", "/tasks/new/revisions", body, id(), 409);
-        verification.putArray("coveredUnits").add("a").add("b").add("c");
-        var task = post("/tasks/new/revisions", body);
-        session();
-        var auth = consent(task, "once");
-        auth.putArray("riskReview");
-        var grant = post("/grants", auth);
-        var run = post("/runs", client().put("taskId", key(task, "id")).put("grantId", key(grant, "id")));
-        var outcome =
-                client().put("status", "SUCCEEDED").put("targetChecked", true).put("hitCount", 4);
-        var detail = outcome.putObject("observation").put("decision", "matched").put("source", "local");
-        var proof = detail.putObject("verification").put("unitCount", 4);
-        proof.putArray("coveredUnits").add("a").add("b").add("c").add("c");
-        String path = "/runs/" + key(run, "id") + "/transitions";
-        send("POST", path, outcome, id(), 409);
-        proof.putArray("coveredUnits").add("a").add("b").add("c").add("d");
-        var result = post(path, outcome);
-        assertThat(result.get("hitCount").asInt()).isEqualTo(4);
-        assertThat(result.get("riskReview").isArray()).isTrue();
-        assertThat(get("/tasks/" + key(task, "id") + "/revisions")).hasSize(1);
-    }
-
-    @Test
-    void revisionEvidenceRollbackAndDuplicate() throws Exception {
-        var body = input(false);
-        body.withObject("/evidence").put("decision", "mismatch");
-        send("POST", "/tasks/new/revisions", body, id(), 409);
-        assertThat(get("/tasks?envId=" + env)).isEmpty();
-        var token = id();
-        var task = send("POST", "/tasks/new/revisions", input(false), token, 200);
-        assertThat(send("POST", "/tasks/new/revisions", input(false), token, 200)
-                        .get("id"))
-                .isEqualTo(task.get("id"));
-        send("POST", "/tasks/new/revisions", input(false).put("name", "other"), token, 409);
-        String path = "/tasks/" + key(task, "id");
-        var grant = post("/grants", consent(task, "schedule"));
-        var next = input(true).put("parentRevision", 1);
-        post(path + "/revisions", next);
-        assertThat(get(path).get("grants")).isEmpty();
-        assertThat(send("POST", path + "/revisions", next, id(), 409)
-                        .get("currentRev")
-                        .asInt())
-                .isEqualTo(2);
-        var copy = post(
-                path + "/rollback",
-                obj().put("expectedRev", 2).put("revision", 1).put("confirmed", true));
-        assertThat(copy.get("activeRev").asInt()).isEqualTo(3);
-        assertThat(copy.get("steps")).isEmpty();
-        assertThat(get(path + "/bundle")).isEqualTo(task.get("fingerprint"));
-        assertThat(get(path + "/revisions")).hasSize(3);
-        assertThat(grant.get("mode").asText()).isEqualTo("schedule");
-    }
-
-    @Test
-    void pauseDispatchAndReview() throws Exception {
-        session();
-        var task = publish(true);
-        var auth = claim(task);
+    void oneCommandSavesEntireDraftOrNothing() throws Exception {
+        var data = obj().put("envId", env)
+                .put("policyName", "新策略")
+                .put("ruleName", "商品")
+                .put("pattern", "^https://shop[.]test/.*$");
+        var bad = capture(".second").put("mask", "unsupported");
+        data.putArray("targets").add(capture(".first")).add(bad);
+        send("POST", "/captures", data, id(), 422);
+        assertThat(listing().path("policies")).hasSize(1);
+        assertThat(listing().path("rules")).hasSize(1);
+        assertThat(listing().path("targets")).hasSize(1);
+        bad.put("mask", "blur");
         String token = id();
-        var run = send("POST", "/runs", auth, token, 200);
-        String path = "/runs/" + key(run, "id");
-        assertThat(send("POST", "/runs", auth, token, 200).get("runId")).isEqualTo(run.get("id"));
-        send("POST", "/runs", auth, id(), 409);
-        post(path + "/transitions", client().put("status", "PAUSED"));
-        send("PUT", "/control/session", client().put("workspace", "browse").put("workspaceEpoch", 3), id(), 409);
-        post(path + "/transitions", client().put("status", "RUNNING"));
-        String step = path + "/steps/1/events";
-        var b = client().put("event", "DISPATCH_INTENT");
-        var ticket = id();
-        assertThat(yes(send("POST", step, b, ticket, 200), "dispatchAllowed")).isTrue();
-        assertThat(yes(send("POST", step, b, ticket, 200), "dispatchAllowed")).isFalse();
-        send("POST", step, b, id(), 409);
-        post(step, client().put("event", "SENT"));
-        var lost = post(path + "/transitions", client().put("status", "CANCELLED"));
-        assertThat(lost.get("status").asText()).isEqualTo("OUTCOME_UNKNOWN");
-        assertThat(lost.get("hitCount").isNull()).isTrue();
-        post(path + "/transitions", client().put("status", "REVIEWED").put("confirmed", true));
-        send("POST", "/runs", auth, id(), 409);
+        var saved = send("POST", "/captures", data, token, 200);
+        assertThat(saved.at("/policy/enabled").asBoolean()).isFalse();
+        assertThat(saved.at("/rule/policyId")).isEqualTo(saved.at("/policy/id"));
+        assertThat(saved.path("targets")).hasSize(2);
+        assertThat(saved.at("/targets/1/ruleId")).isEqualTo(saved.at("/rule/id"));
+        assertThat(saved.toString()).doesNotContain("base64");
+        assertThat(yes(send("POST", "/captures", data, token, 200), "duplicate"))
+                .isTrue();
+        assertThat(listing().path("targets")).hasSize(3);
     }
 
     @Test
-    void structuredDraftAndInvalidation() throws Exception {
-        var draft = post("/drafts", input(false));
-        var evidence = input(false).withObject("/evidence");
-        evidence.put("draftRevision", 1).put("candidateHash", key(draft, "candidateHash"));
-        var proof = post("/drafts/" + key(draft, "id") + "/evidence", evidence);
-        send("PUT", "/drafts/" + key(draft, "id"), obj().put("draftRevision", 1).put("name", "更新后的意图"), id(), 200);
-        var publish = obj().put("draftId", key(draft, "id"))
-                .put("evidenceId", key(proof, "id"))
-                .put("confirmed", true);
-        send("POST", "/tasks/" + key(draft, "taskId") + "/revisions", publish, id(), 409);
-        var bad = input(false);
-        bad.withObject("/fingerprint/target").putArray("must").addObject().put("kind", "unknown");
-        send("POST", "/tasks/new/revisions", bad, id(), 422);
-        assertThat(get("/tasks?envId=" + env)).isEmpty();
-    }
-
-    @Test
-    void repairRequiresEvidenceAndUserDecision() throws Exception {
-        session();
-        var task = publish(false);
-        String taskId = key(task, "id");
-        var run = post("/runs", claim(task));
-        ObjectNode failure = client().put("status", "FAILED")
-                .put("targetChecked", true)
-                .put("hitCount", 0)
-                .put("reasonCode", "TARGET_MISMATCH");
-        failure.putObject("observation").put("decision", "mismatch").put("source", "none");
-        var finalRun = post("/runs/" + key(run, "id") + "/transitions", failure);
-        assertThat(finalRun.get("hitCount").asInt()).isZero();
-        ObjectNode proposal = obj().put("runId", key(run, "id"))
-                .put("contextComplete", true)
-                .put("localRecoveryFailed", true)
-                .put("objectExists", true)
-                .put("positionKey", "target");
-        proposal.set("fingerprint", task.get("fingerprint").deepCopy());
-        proposal.withObject("/fingerprint/target").putArray("css").add(".new-button");
-        var invalid = proposal.deepCopy();
-        invalid.withObject("/fingerprint").put("intent", "另一个目标");
-        send("POST", "/repairs", invalid, id(), 409);
-        var repair = post("/repairs", proposal);
-        assertThat(post("/repairs", proposal).get("id")).isEqualTo(repair.get("id"));
-        String path = "/repairs/" + key(repair, "id");
-        var decision = obj().put("decision", "accept").put("confirmed", true);
-        send("POST", path + "/decisions", decision, id(), 409);
-        send("POST", path + "/validations", client(), id(), 409);
-        var validation = post(path + "/validations", client().put("confirmed", true));
-        assertThat(validation.get("fingerprint")).isEqualTo(proposal.get("fingerprint"));
-        var success = client().put("status", "SUCCEEDED")
-                .put("targetChecked", true)
-                .put("hitCount", 1)
-                .put("decision", "matched");
-        post("/runs/" + key(validation, "id") + "/transitions", success);
-        assertThat(get("/tasks/" + taskId).get("activeRev").asInt()).isEqualTo(1);
-        post(path + "/decisions", decision);
-        assertThat(get("/tasks/" + taskId).get("activeRev").asInt()).isEqualTo(2);
-        assertThat(get("/tasks/" + taskId + "/bundle")).isEqualTo(proposal.get("fingerprint"));
-    }
-
-    @Test
-    void snapshotHistoryIsFrozenAndSameCountMismatchFails() throws Exception {
-        var sample = (ObjectNode)
-                parse(
-                        """
-            {"name":"分组示例","source":"snapshot","expected":["a","b","c"],
-             "snapshot":{"tag":"div","attrs":{"class":"row"},"children":[]}}
-            """);
-        sample.set("fingerprint", input(false).get("fingerprint"));
-        var unsafe = sample.deepCopy();
-        unsafe.withObject("/snapshot/attrs").put("onclick", "example");
-        send("POST", "/cases", unsafe, id(), 422);
-        var created = post("/cases", sample);
-        var id = key(created, "id");
-        var batch = obj();
-        batch.putArray("caseIds").add(id);
-        var suite = post("/suites", batch);
-        var version = obj().put("expectedVersion", 1);
-        version.putArray("expected").add("a").add("b").add("other");
-        post("/cases/" + id + "/versions", version);
-        assertThat(get("/cases/" + id).path("versions")).hasSize(2);
-        var report = obj().put("caseId", id).put("passed", true);
-        report.putArray("actual").add("a").add("b").add("other");
-        String path = "/suites/" + key(suite, "id");
-        post(path + "/results", report);
-        var frozen = get(path);
-        assertThat(frozen.at("/cases/0/snapshot")).isEqualTo(sample.get("snapshot"));
-        assertThat(frozen.at("/cases/0/version").asInt()).isEqualTo(1);
-        assertThat(frozen.at("/results/0/passed").asBoolean()).isFalse();
-        assertThat(frozen.at("/results/0/missing/0").asText()).isEqualTo("c");
-        assertThat(frozen.at("/results/0/extra/0").asText()).isEqualTo("other");
-        assertThat(frozen.get("status").asText()).isEqualTo("COMPLETED");
-    }
-
-    @Test
-    void missingBusinessObjectDoesNotTriggerHealing() throws Exception {
-        session();
-        var task = publish(true);
-        var run = post("/runs", claim(task));
-        var failure = client().put("status", "FAILED")
-                .put("reasonCode", "STEP_NOT_FOUND")
-                .put("stepNo", 1);
-        failure.putObject("observation").put("decision", "mismatch");
-        var result = post("/runs/" + key(run, "id") + "/transitions", failure);
-        assertThat(result.get("hitCount").isNull()).isTrue();
-        assertThat(result.get("targetChecked").asBoolean()).isFalse();
-        send("POST", "/repairs", obj().put("runId", key(run, "id")), id(), 409);
-        var ai = obj().put("operation", "repair").put("runId", key(run, "id"));
-        ai.putObject("context").put("reasonCode", "STEP_NOT_FOUND");
-        send("POST", "/ai-jobs", ai, id(), 409);
-    }
-
-    private JsonNode awaitJob(String id) throws Exception {
-        for (int i = 0; i < 75; i++) {
-            var job = get("/ai-jobs/" + id);
-            if (!Set.of("RUNNING", "QUEUED").contains(job.get("status").asText())) return job;
-            Thread.sleep(50);
+    void simultaneousRetriesReceiveOneSavedDraft() throws Exception {
+        String token = id();
+        var data = batch();
+        data.putArray("targets").add(capture(".one")).add(capture(".two"));
+        var ready = new CyclicBarrier(2);
+        Callable<JsonNode> save = () -> {
+            ready.await(10, TimeUnit.SECONDS);
+            return send("POST", "/captures", data, token, 200);
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(save);
+            var second = pool.submit(save);
+            JsonNode a = first.get(15, TimeUnit.SECONDS);
+            JsonNode b = second.get(15, TimeUnit.SECONDS);
+            assertThat(yes(a, "duplicate")).isNotEqualTo(yes(b, "duplicate"));
+            assertThat(a.at("/targets/0/id")).isEqualTo(b.at("/targets/0/id"));
         }
-        throw new AssertionError("Agent timeout");
+        assertThat(listing().path("targets")).hasSize(3);
     }
 
     @Test
-    void restartedClientMayReviewButCannotRedispatch() throws Exception {
-        session();
-        var task = publish(true);
-        var auth = claim(task);
-        var run = post("/runs", auth);
-        String path = "/runs/" + key(run, "id");
-        post(path + "/steps/1/events", client().put("event", "DISPATCH_INTENT"));
-        browserControl.restart();
-        assertThat(get("/control/recovery").at("/activeRun/status").asText()).isEqualTo("OUTCOME_UNKNOWN");
-        var newClient =
-                obj().put("clientInstanceId", id()).put("workspaceEpoch", 1).put("workspace", "browse");
-        send("PUT", "/control/session", newClient, id(), 200);
-        newClient.put("workspace", "replay").put("workspaceEpoch", 2);
-        send("PUT", "/control/session", newClient, id(), 200);
-        var other = claim(task);
-        other.set("clientInstanceId", newClient.get("clientInstanceId"));
-        send("POST", "/runs", other, id(), 409);
-        send("POST", path + "/steps/1/events", newClient.deepCopy().put("event", "DISPATCH_INTENT"), id(), 409);
-        var review = newClient.deepCopy().put("status", "REVIEWED");
-        send("POST", path + "/transitions", review, id(), 409);
-        post(path + "/transitions", review.put("confirmed", true));
-        var recovery = get("/control/recovery");
-        assertThat(recovery.hasNonNull("activeRun")).isFalse();
-        assertThat(get(path).get("status").asText()).isEqualTo("REVIEWED");
-        assertThat(get(path).get("stepEvents")).hasSize(1);
-        auth.set("clientInstanceId", newClient.get("clientInstanceId"));
-        send("POST", "/runs", auth, id(), 409);
+    void batchCannotMoveExistingTargetsAcrossRulesOrEnvironments() throws Exception {
+        var other = key(post("/environments", obj().put("name", "另一个环境")), "id");
+        var draft = batch().put("envId", other);
+        var edited = capture(".changed").put("id", target).put("revision", 1);
+        draft.putArray("targets").add(edited);
+        send("POST", "/captures", draft, id(), 422);
+        var otherPolicy = key(post("/policies", obj().put("envId", other).put("name", "其他策略")), "id");
+        draft.put("policyId", otherPolicy);
+        send("POST", "/captures", draft, id(), 422);
+        var otherRule = post(
+                "/rules",
+                obj().put("name", "其他规则").put("policyId", otherPolicy).put("pattern", "^https://shop[.]test/.*$"));
+        draft.put("ruleId", key(otherRule, "id"));
+        send("POST", "/captures", draft, id(), 422);
+        assertThat(get("/studio?envId=" + other).path("targets")).isEmpty();
+        assertThat(details().path("revision").asInt()).isOne();
+        assertThat(details().path("ruleId").asText()).isEqualTo(rule);
     }
 
     @Test
-    void agentCorrelationAndCancellation() throws Exception {
-        var ai = obj().put("operation", "suggestIntent");
-        var ctx = ai.putObject("context").put("role", "button");
-        var job = send("POST", "/ai-jobs", ai, id(), 202);
-        assertThat(awaitJob(key(job, "id")).at("/result/intent").asText()).isEqualTo("本地建议");
-        ctx.put("role", "unexpected");
-        var stale = send("POST", "/ai-jobs", ai, id(), 202);
-        assertThat(awaitJob(key(stale, "id")).path("errorCode").asText()).isEqualTo("AI_STALE");
-        ctx.put("role", "slow");
-        var slow = send("POST", "/ai-jobs", ai, id(), 202);
-        post("/ai-jobs/" + key(slow, "id") + "/cancel", obj());
-        Thread.sleep(450);
-        assertThat(awaitJob(key(slow, "id")).get("status").asText()).isEqualTo("CANCELLED");
-        ctx.put("cookie", "bad");
-        send("POST", "/ai-jobs", ai, id(), 422);
+    void editingOneTargetOnSharedRuleSplitsAndThenReusesExactPattern() throws Exception {
+        String sibling = key(post("/targets", capture(".other")), "id");
+        var data = batch().put("scope", "current").put("expectedPattern", "stale");
+        data.putArray("targets")
+                .add(capture(".changed").put("id", target).put("revision", 1).put("mask", "blur"))
+                .add(capture(".add"));
+        send("POST", "/captures", data, id(), 409);
+        data.put("expectedPattern", listing().at("/rules/0/pattern").asText());
+        var saved = post("/captures", data);
+        String split = key(saved.path("rule"), "id");
+        assertThat(split).isNotEqualTo(rule);
+        assertThat(saved.at("/targets/0/id").asText()).isEqualTo(target);
+        assertThat(saved.at("/targets/0/revision").asInt()).isEqualTo(2);
+        assertThat(saved.at("/targets/0/mask").asText()).isEqualTo("blur");
+        assertThat(saved.at("/targets/1/ruleId").asText()).isEqualTo(split);
+        assertThat(get("/targets/" + sibling).path("ruleId").asText()).isEqualTo(rule);
+        assertThat(get("/targets/" + sibling).path("revision").asInt()).isOne();
+        var again = batch();
+        again.putArray("targets").add(capture(".another"));
+        assertThat(post("/captures", again).at("/rule/id").asText()).isEqualTo(split);
+        assertThat(listing().path("rules")).hasSize(2);
     }
 
     @Test
-    void blocksCrossSiteRequests() throws Exception {
-        var req = MockMvcRequestBuilders.get("/api/v1/tasks")
-                .header("Origin", "https://other.invalid")
-                .header("X-ReAnchor-Client", "re-anchor-electron")
-                .header("X-Request-Id", id());
-        assertThat(mvc.perform(req).andReturn().getResponse().getStatus()).isEqualTo(403);
+    void allScopeChecksRevisionBeforeChangingOtherTargetsAndResetsOnce() throws Exception {
+        var sibling = key(post("/targets", capture(".other")), "id");
+        var data = batch().put("scope", "all");
+        var edited = capture(".changed").put("id", target).put("revision", 2);
+        data.putArray("targets").add(edited);
+        send("POST", "/captures", data, id(), 409);
+        assertThat(listing().at("/rules/0/pattern").asText()).contains("[?]id=");
+        assertThat(get("/targets/" + sibling).path("revision").asInt()).isOne();
+        edited.put("revision", 1);
+        assertThat(post("/captures", data).at("/rule/id").asText()).isEqualTo(rule);
+        assertThat(details().path("revision").asInt()).isEqualTo(2);
+        assertThat(get("/targets/" + sibling).path("revision").asInt()).isEqualTo(2);
     }
 
     @Test
-    void scheduleMergesMonthsAndConsumesOnePending() throws Exception {
-        var plan = new CalendarPlan(LocalDateTime.parse("2026-01-31T09:00"), ZoneId.of("Asia/Shanghai"), "monthly", 1);
-        assertThat(plan.at(1)).isEqualTo(Instant.parse("2026-02-28T01:00:00Z"));
-        assertThat(plan.at(plan.dueIndex(Instant.parse("2026-05-02T00:00:00Z")) + 1))
-                .isEqualTo(Instant.parse("2026-05-31T01:00:00Z"));
-        session();
-        var task = publish(false);
-        String taskId = key(task, "id");
-        var grant = post("/grants", consent(task, "schedule"));
-        send(
-                "PUT",
-                "/tasks/" + taskId + "/schedule",
-                obj().put("enabled", true).put("anchor", "2020-01-31T09:00:00"),
-                id(),
-                200);
-        var pending = get("/pending-runs");
-        assertThat(pending).hasSize(1);
-        assertThat(pending.get(0).get("grantId")).isEqualTo(grant.get("id"));
-        assertThat(pending.get(0).get("blockedReason").isNull()).isTrue();
-        var run = post(
-                "/runs",
-                client().put("trigger", "schedule").put("taskId", taskId).put("grantId", key(grant, "id")));
-        post(
-                "/runs/" + key(run, "id") + "/transitions",
-                client().put("status", "SUCCEEDED")
-                        .put("targetChecked", true)
-                        .put("hitCount", 1)
-                        .put("decision", "matched"));
-        assertThat(get("/pending-runs")).isEmpty();
-        send("PUT", "/tasks/" + taskId + "/schedule", obj().put("enabled", false), id(), 200);
+    void failedCaptureCanBeLabeledLaterWithoutPublishingATarget() throws Exception {
+        var data = capture(".bad").put("envId", env);
+        data.remove("fingerprint");
+        data.withArray("/snapshot/expected").removeAll();
+        data.putObject("report").put("reason", "未匹配到元素");
+        var path = "/cases/" + key(post("/cases", data), "id");
+        assertThat(get(path).has("fingerprint")).isFalse();
+        assertThat(get(path).at("/snapshot/expected")).isEmpty();
+        var marks = obj();
+        var labels = marks.putArray("expected").add("absent");
+        send("PATCH", path, marks, id(), 422);
+        labels.removeAll().add("n1").add("n1");
+        send("PATCH", path, marks, id(), 422);
+        labels.removeAll().add("n1");
+        assertThat(patch(path, marks).path("source").asText()).isEqualTo("snapshot");
+        assertThat(get(path).at("/snapshot/expected")).isEqualTo(labels);
+        assertThat(get(path).at("/report/reason").asText()).isEqualTo("未匹配到元素");
+        assertThat(listing().path("targets")).hasSize(1);
+    }
+
+    private void active(boolean value) throws Exception {
+        patch("/policies/" + policy, obj().put("enabled", value));
+    }
+
+    private JsonNode event(String opportunity, boolean hit) throws Exception {
+        return post(
+                "/observations",
+                obj().put("targetId", target)
+                        .put("revision", 1)
+                        .put("opportunityId", opportunity)
+                        .put("hit", hit));
+    }
+
+    @Test
+    void studioReturnsOnlyThisEnvironmentAndNoImages() throws Exception {
+        var data = listing();
+        assertThat(data.path("targets")).hasSize(1);
+        assertThat(data.at("/targets/0/ruleId").asText()).isEqualTo(rule);
+        assertThat(data.at("/rules/0/pattern").asText()).contains("[?]id=", "#/list");
+        assertThat(data.toString()).doesNotContain("base64", "snapshot");
+        assertThat(details().at("/snapshot/expected/0").asText()).isEqualTo("n1");
+        var other = key(post("/environments", obj().put("name", "另一个环境")), "id");
+        assertThat(get("/studio?envId=" + other).path("targets")).isEmpty();
+        patch("/environments/" + env, obj().put("name", "重命名"));
+        assertThat(get("/environments/" + env).path("name").asText()).isEqualTo("重命名");
+        send("DELETE", "/environments/" + env + "?partitionCleared=true", null, id(), 409);
+        remove("/policies/" + policy);
+        assertThat(listing().path("targets")).isEmpty();
+        assertThat(listing().path("rules")).isEmpty();
+        remove("/environments/" + env + "?partitionCleared=true");
+    }
+
+    @Test
+    void uniqueOpportunityAndTenSampleWindow() throws Exception {
+        assertThat(yes(event("off", false), "recorded")).isFalse();
+        active(true);
+        assertThat(yes(event("once", false), "recorded")).isTrue();
+        assertThat(yes(event("once", true), "recorded")).isTrue();
+        assertThat(yes(event("once", false), "recorded")).isFalse();
+        assertThat(yes(event("once", true), "recorded")).isFalse();
+        for (int i = 0; i < 10; i++) event("op" + i, i % 2 == 0);
+        var state = details();
+        assertThat(state.path("visits").asInt()).isEqualTo(11);
+        assertThat(state.path("hits").asInt()).isEqualTo(6);
+        assertThat(state.path("health").asInt()).isEqualTo(50);
+        assertThat(state.path("lastHitAt").asText()).endsWith("Z");
+        assertThat(todos()).isEmpty();
+        patch("/targets/" + target, obj().put("enabled", false).put("mask", "blur"));
+        assertThat(yes(event("off-2", true), "recorded")).isFalse();
+        assertThat(details().path("mask").asText()).isEqualTo("blur");
+        patch("/targets/" + target, parse("{\"enabled\":true,\"appearance\":{\"kind\":\"none\"}}"));
+        assertThat(yes(
+                        post(
+                                "/observations",
+                                obj().put("targetId", target)
+                                        .put("revision", 2)
+                                        .put("opportunityId", "disabled")
+                                        .put("hit", true)),
+                        "recorded"))
+                .isFalse();
+    }
+
+    @Test
+    void threeMissesCreateOneTodoAndThreeHitsResolveIt() throws Exception {
+        active(true);
+        event("a", false);
+        event("b", false);
+        assertThat(todos()).isEmpty();
+        event("c", false);
+        assertThat(todos()).hasSize(1);
+        event("d", false);
+        event("e", true);
+        event("f", true);
+        assertThat(todos()).hasSize(1);
+        event("g", true);
+        assertThat(todos()).isEmpty();
+        event("h", false);
+        event("i", false);
+        event("j", false);
+        assertThat(todos()).hasSize(1);
+        event("j", true);
+        assertThat(todos()).isEmpty();
+    }
+
+    @Test
+    void ignoredMissesNeedAFreshStreak() throws Exception {
+        active(true);
+        for (int n = 0; n < 3; n++) event("miss" + n, false);
+        remove("/todos/" + key(todos().get(0), "id"));
+        event("ignored", false);
+        assertThat(todos()).isEmpty();
+        event("ok", true);
+        for (int n = 0; n < 3; n++) event("again" + n, false);
+        assertThat(todos()).hasSize(1);
+    }
+
+    @Test
+    void confirmedRepairReplacesTargetAndFreezesBothCases() throws Exception {
+        active(true);
+        for (int n = 0; n < 3; n++) event("miss" + n, false);
+        var sample = post("/targets/" + target + "/sample", obj());
+        var data = capture(".new").put("revision", 1);
+        data.putObject("report").put("confidence", 88);
+        data.withObject("/snapshot")
+                .put("html", "<a data-ra-id='x'>移除</a>")
+                .withArray("expected")
+                .removeAll()
+                .add("x");
+        String request = id();
+        var path = "/targets/" + target + "/repair";
+        var result = send("POST", path, data, request, 200);
+        assertThat(result.path("revision").asInt()).isEqualTo(2);
+        assertThat(result.has("snapshot")).isFalse();
+        assertThat(result.path("health").isNull()).isTrue();
+        assertThat(result.path("hits").asInt()).isZero();
+        assertThat(result.path("visits").asInt()).isZero();
+        assertThat(todos()).isEmpty();
+        assertThat(yes(event("obsolete", true), "recorded")).isFalse();
+        assertThat(yes(send("POST", path, data, request, 200), "duplicate")).isTrue();
+        send("POST", path, data, id(), 409);
+        send("POST", path, data.put("revision", 2), request, 409);
+        assertThat(listing().path("cases")).hasSize(2);
+        var repaired = details();
+        assertThat(repaired.at("/snapshot/expected/0").asText()).isEqualTo("x");
+        assertThat(repaired.at("/report/confidence").asInt()).isEqualTo(88);
+        var first = listing().path("cases").get(0);
+        if (!"healing".equals(first.path("source").asText()))
+            first = listing().path("cases").get(1);
+        assertThat(first.path("source").asText()).isEqualTo("healing");
+        send("PATCH", "/cases/" + key(first, "id"), parse("{\"expected\":[]}"), id(), 422);
+        remove("/rules/" + rule);
+        var healed = get("/cases/" + key(first, "id"));
+        assertThat(healed.at("/before/fingerprint/target/css/0").asText()).isEqualTo(".original");
+        assertThat(healed.at("/before/snapshot/expected/0").asText()).isEqualTo("n1");
+        assertThat(healed.at("/fingerprint/target/css/0").asText()).isEqualTo(".new");
+        var manual = get("/cases/" + key(sample, "id"));
+        assertThat(manual.at("/fingerprint/target/css/0").asText()).isEqualTo(".original");
+        remove("/cases/" + key(sample, "id"));
+        assertThat(listing().path("cases")).hasSize(1);
+    }
+
+    @Test
+    void aBadRepairRollsBackAndRecaptureIsNotAnAiCase() throws Exception {
+        var data = capture(".new").put("revision", 1);
+        var targetPath = "/targets/" + target;
+        send("POST", targetPath + "/repair", data, id(), 422);
+        data.putObject("report").put("confidence", 90).put("question", "您要哪一个入口？");
+        send("POST", targetPath + "/repair", data, id(), 422);
+        data.putObject("report").put("confidence", 90);
+        data.putObject("appearance").put("kind", "region");
+        send("POST", targetPath + "/repair", data, id(), 422);
+        assertThat(listing().path("cases")).isEmpty();
+        assertThat(details().at("/fingerprint/target/css/0").asText()).isEqualTo(".original");
+        post(targetPath + "/recapture", capture(".manual").put("revision", 1));
+        assertThat(details().at("/fingerprint/target/css/0").asText()).isEqualTo(".manual");
+        assertThat(details().has("report")).isFalse();
+        assertThat(listing().path("cases")).isEmpty();
+    }
+
+    @Test
+    void changedPatternStartsNewWindowAndCascadesDelete() throws Exception {
+        active(true);
+        event("visit", true);
+        patch("/rules/" + rule, obj().put("pattern", "^https://shop[.]test/.*$"));
+        assertThat(details().path("visits").asInt()).isZero();
+        assertThat(yes(event("late", true), "recorded")).isFalse();
+        remove("/targets/" + target);
+        assertThat(listing().path("targets")).isEmpty();
+    }
+
+    @Test
+    void rejectsInvalidCapturesAndPatterns() throws Exception {
+        var data = capture(".bad");
+        data.withArray("/snapshot/expected").removeAll();
+        send("POST", "/targets", data, id(), 422);
+        send("POST", "/targets", capture(".bad").put("mask", "hide"), id(), 422);
+        send("PATCH", "/rules/" + rule, obj().put("pattern", "["), id(), 422);
+        var bad = capture(".test");
+        bad.withObject("/fingerprint").put("mode", "position").put("position", 0);
+        send("POST", "/targets", bad, id(), 422);
+        var valid = capture(".test");
+        valid.withObject("/fingerprint")
+                .put("mode", "condition")
+                .putObject("condition")
+                .put("css", ".stock")
+                .put("op", "lt")
+                .put("value", "12");
+        var terms = valid.withArray("/fingerprint/condition/and");
+        for (int i = 0; i < 3; i++)
+            terms.addObject().put("css", ".state").put("op", "equals").put("value", "启用");
+        post("/targets", valid);
+        terms.add(terms.get(0).deepCopy());
+        send("POST", "/targets", valid, id(), 422);
+        terms.remove(3);
+        ((ObjectNode) terms.get(0)).putArray("and");
+        send("POST", "/targets", valid, id(), 422);
+        assertThat(listing().path("targets")).hasSize(2);
+    }
+
+    @Test
+    void reportsPreserveSdkAndData() throws Exception {
+        var data = obj().put("envId", env).put("sdkVersion", "0.2.0");
+        data.putArray("results").addObject().put("name", "编辑").put("result", "pass");
+        var saved = post("/reports", data);
+        assertThat(get("/reports?envId=" + env).get(0)).isEqualTo(saved);
+    }
+
+    @Test
+    void analyzeIsSynchronousAndDoesNotStartARepair() throws Exception {
+        var input = capture(".new").put("operation", "repair");
+        input.set("before", details());
+        var result = post("/analyze", input);
+        assertThat(result.path("confidence").asInt()).isEqualTo(83);
+        assertThat(analyzed).isEqualTo(input);
+        var draft = obj().put("operation", "configure").put("intent", "屏蔽删除按钮");
+        draft.putArray("elements").addObject().put("id", "n1");
+        post("/analyze", draft);
+        assertThat(analyzed).isEqualTo(draft);
+        assertThat(details().path("revision").asInt()).isOne();
+        assertThat(listing().path("cases")).isEmpty();
+    }
+
+    @Test
+    void domAndImagesCanExceedTheOldTwoMiBLimit() throws Exception {
+        var data = capture(".large");
+        String viewport = "data:image/jpeg;base64," + "YWJj".repeat(550000);
+        data.withObject("/snapshot").put("viewport", viewport);
+        var result = post("/targets", data);
+        assertThat(get("/targets/" + key(result, "id")).at("/snapshot/viewport").asText())
+                .isEqualTo(viewport);
+        assertThat(listing().toString()).doesNotContain("data:image");
+    }
+
+    @Test
+    void boundaryRejectsBrowserPages() throws Exception {
+        var response = mvc.perform(
+                        MockMvcRequestBuilders.get("/api/v1/studio").header("Origin", "https://site.example"))
+                .andReturn()
+                .getResponse();
+        assertThat(response.getStatus()).isEqualTo(403);
+        var document = get("/openapi");
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target", "spring-openapi.json"), document.toString());
+        var openapi = document.path("paths");
+        assertThat(openapi.has("/api/v1/studio")).isTrue();
+        assertThat(openapi.has("/api/v1/runs")).isFalse();
+        assertThat(openapi.has("/api/v1/schedules")).isFalse();
     }
 }

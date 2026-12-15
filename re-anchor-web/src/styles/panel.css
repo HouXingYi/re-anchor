@@ -53,62 +53,6 @@
   white-space: nowrap;
   overflow: hidden;
 }
-.steps {
-  padding: 8px 10px;
-  background: #f6f8fc;
-  border: 1px solid #e7ecf3;
-  border-radius: 7px;
-}
-.steps summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.steps summary svg:last-child {
-  margin-left: auto;
-}
-.steps[open] summary svg:last-child {
-  transform: rotate(180deg);
-}
-.step-list {
-  list-style: none;
-  padding: 0;
-  display: grid;
-  gap: 9px;
-  max-height: 330px;
-  overflow: auto;
-}
-.step-list li {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  min-height: 23px;
-}
-.step-list li span {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: #edf1f8;
-  color: #657792;
-  min-width: 21px;
-  height: 21px;
-  font-size: 11px;
-}
-.step-list li > div {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.step-list li.current span {
-  background: var(--blue);
-  color: white;
-}
-.step-list li.done span {
-  color: var(--green);
-  background: #d9f4e9;
-}
-.steps .step-list:not(:empty) {
-  margin-top: 9px;
-}
 .empty {
   display: flex;
   align-items: center;

@@ -6,6 +6,8 @@ export interface Peer extends Route {
   url: URL
   parent?: Peer
   via?: Link
+  covered?: boolean
+  hits?: string[]
 }
 export const peers = new Map<string, Peer>()
 export const routeKey = (route: Pick<Route, 'tab' | 'frame'>) => route.tab + '/' + route.frame
@@ -43,13 +45,15 @@ function matchesHop(actual: RootHop, expected: RootHop) {
 }
 
 export function scopeFor(payload?: Payload) {
-  return payload?.fingerprint?.scope ?? payload?.locator?.scope ?? payload?.assertion?.scope
+  return payload?.fingerprint?.scope
 }
 
 export function findFrame(from: Peer, scope: Scope) {
-  if (scope.origin !== from.url.origin || !from.url.pathname.startsWith(scope.pathPrefix)) return
+  if (scope.origin !== from.url.origin) return
   const lastFrame = scope.roots.map((hop) => hop.kind).lastIndexOf('frame')
+  // 顶层 SPA 的地址可能已通过 pushState 改变。由 SDK 按当前文档地址执行路径检查。
   if (lastFrame < 0) return from
+  if (!from.url.pathname.startsWith(scope.pathPrefix)) return
   const matches = [...peers.values()].filter((peer) => {
     if (peer.tab !== from.tab) return false
     const route = scopeOf(peer)

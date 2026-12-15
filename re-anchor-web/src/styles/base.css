@@ -302,26 +302,13 @@ details[open] > summary {
   gap: 6px;
   font-weight: 550;
 }
-.env-list,
-.risk-list {
+.env-list {
   display: grid;
   gap: 0;
 }
-.env-list > .line,
-.risk-row {
+.env-list > .line {
   padding: 10px 0;
   border-bottom: 1px solid #edf0f5;
-}
-.risk-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 115px;
-  gap: 10px;
-}
-.risk-row details {
-  margin-top: 5px;
-}
-.risk-row summary {
-  font-weight: 400;
 }
 .props {
   display: grid;

@@ -1,13 +1,13 @@
-# Electron 宿主
+# 桌面宿主
 
-从仓库根目录执行 `pnpm build`。已有后端时用 `pnpm start`。本地自包含入口和端口见[启动说明](../README.md)。
+根目录执行 `pnpm local` 启动完整应用。`pnpm start` 只启动已构建的 Electron，需要另行启动业务服务。
 
-- `src/studio.ts` 只为本地工作台主文档开放 IPC。窗口与业务 WebContentsView 各自隔离，网页无法调用 Java 代理。
-- `src/window-pages.ts` 管理原生视图的尺寸、可见性和环境切换。进入回放区会摘下运营视图，结束后再切走时释放回放标签。
-- `src/profile.ts` 为不同环境使用持久分区。隐藏中继加载本地扩展页面，用独立握手地址绑定 tab，回包校验 tab、frame 和 documentEpoch。
-- `src/browser.ts` 管理页面导航和多帧采集同步。内置视图仅可导航 HTTP(S)，拒绝弹窗和权限请求。
-- `src/replay.ts` 管理回放授权、工作区代次和运行状态。
-- `src/execute-path.ts` 处理步骤登记、动作回执与后置核验。动作执行最多一次。前置步骤失败时保留原因，最终目标不触发点击。回放进度仅发给工作台。
-- `src/lab.ts` 隔离加载合成站点和惰性快照，分别运行原始 CSS 和完整匹配。实际对象按业务键多重集核对。
+- [main.ts](src/main.ts) 启动内置示例站点与单实例工作台，Windows 托盘负责隐藏、唤醒和退出。
+- [studio.ts](src/studio.ts) 仅接受工作台主文档经 preload 发送的 IPC。API 调用由主进程固定到本机端口。网页拿不到工作台 API。
+- [window-pages.ts](src/window-pages.ts) 管理浏览、手动修复、实验室视图与环境分区。切换工作区保留浏览位置。修复使用相同环境的独立页面，离开修复工作区时释放。
+- [policies.ts](src/policies.ts) 为启用规则编译正则。[browser.ts](src/browser.ts) 在顶层 URL、文档代次或策略变化后重新筛选。命中统计异步提交。
+- [configure.ts](src/configure.ts) 在用户发送时采集页面索引和视口，核对模型使用的节点编号，拒绝跨页面的过期结果。
+- [blind.ts](src/blind.ts) 在隔离的模拟页面上检查归档回答，单独调用当前模型时仅发送该场景。
+- [lab.ts](src/lab.ts) 只加载内置站点的测试路径，使用单独的内存分区。根据节点身份比较实际与预期。模型测试不写回业务目标。
 
-`pnpm smoke` 只打开临时分区和合成页面。`.\deploy\start.ps1 -Check` 会自动创建专用服务并运行 `integration.ts` 和 `workbench-test.ts`。诊断输入仅在源码测试模式下启用。便携版不复制这三个测试入口、Playwright 或开发演示页。
+测试命令见[主说明](../README.md)。`pnpm package:win` 生成未签名便携开发版。构建后使用 `node deploy/local.mjs --check-package` 检验可执行文件资源、托盘唤醒、二次启动和关闭。Playwright 只用于测试。

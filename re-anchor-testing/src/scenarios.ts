@@ -4,6 +4,8 @@ import type { FingerprintV1 } from '@re-anchor/matcher'
 const originalKeys = ['CB-201', 'CH-065', 'PO-110']
 const registry = [
   ['baseline', '逐行匹配', '排除收货信息中的同名按钮', originalKeys],
+  ['position', '指定位置', '只选列表的第二件商品', ['CH-065']],
+  ['stock', '库存条件', '库存不足 10 的商品才限制编辑', ['CB-201', 'PO-110']],
   ['reorder', '行序改变', '旧行号不能用作身份', originalKeys],
   ['growth', '新增商品', '第四行应自动纳入结果', [...originalKeys, 'AD-008']],
   ['drift', '样式改名', '原选择器失效，核验本地恢复', originalKeys],
@@ -28,7 +30,22 @@ export function baseline(origin: string, id: string): FingerprintV1 {
   return {
     schemaVersion: 1,
     enginePolicy: 'dom-v1',
-    intent: single ? '只选 CB-201' : '每行商品一个编辑按钮，排除地址',
+    ...(id === 'position'
+      ? { mode: 'position' as const, position: 2 }
+      : id === 'stock'
+        ? {
+            mode: 'condition' as const,
+            condition: { css: '.stock', op: 'lt' as const, value: '10' },
+          }
+        : {}),
+    intent:
+      id === 'position'
+        ? '限制第 2 行编辑'
+        : id === 'stock'
+          ? '限制库存不足 10 的商品编辑'
+          : single
+            ? '只选 CB-201'
+            : '每行商品一个编辑按钮，排除地址',
     scope: {
       origin,
       pathPrefix: '/',

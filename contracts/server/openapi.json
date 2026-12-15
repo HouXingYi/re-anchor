@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Re:Anchor · 业务服务",
-    "version": "1.0.0"
+    "version": "2.0.0"
   },
   "servers": [
     {
@@ -32,10 +32,10 @@
         }
       }
     },
-    "/api/v1/ai-jobs": {
+    "/api/v1/analyze": {
       "post": {
-        "summary": "异步分析。repair 必须指定失败运行 runId",
-        "operationId": "createJob",
+        "summary": "按需处理一次草稿对话、采集、修复或 AI 测试请求，不自动写入策略",
+        "operationId": "analyze",
         "parameters": [
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
@@ -52,94 +52,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/JobInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "已入队",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/ai-jobs/{id}": {
-      "get": {
-        "summary": "轮询任务和已核对关联字段的结果",
-        "operationId": "job",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/ai-jobs/{id}/cancel": {
-      "post": {
-        "summary": "终止后不再接受迟到结果",
-        "operationId": "cancelJob",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Any"
+                "$ref": "#/components/schemas/AnalysisRequest"
               }
             }
           }
@@ -150,70 +63,45 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Job"
+                  "$ref": "#/components/schemas/AnalysisResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-RA-Trace": {
+                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "schema": {
+                  "type": "string",
+                  "maxLength": 5120
                 }
               }
             }
           },
           "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/ai-jobs/{id}/turns": {
-      "post": {
-        "summary": "在等待用户或预览时续接，传入当前轮次和完整脱敏上下文",
-        "operationId": "nextTurn",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NextTurn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "已入队",
+            "description": "业务校验失败、并发冲突或依赖不可用",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Job"
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-RA-Trace": {
+                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "schema": {
+                  "type": "string",
+                  "maxLength": 5120
                 }
               }
             }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
           }
         }
       }
     },
     "/api/v1/capabilities": {
       "get": {
-        "summary": "协商指纹版本和推理模式",
+        "summary": "获取 SDK 与 AI 服务可用性",
         "operationId": "capabilities",
         "parameters": [
           {
@@ -240,28 +128,38 @@
         }
       }
     },
-    "/api/v1/cases": {
-      "get": {
-        "summary": "读取最新用例元数据和快照状态，树仅按需加载",
-        "operationId": "cases",
+    "/api/v1/captures": {
+      "post": {
+        "summary": "原子保存已验证的草稿，包含策略、网址、目标及快照，最多 32 个目标且请求不超过 16 MiB",
+        "operationId": "saveCaptureBatch",
         "parameters": [
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
           },
           {
             "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureBatch"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Case"
-                  }
+                  "$ref": "#/components/schemas/CaptureResult"
                 }
               }
             }
@@ -270,9 +168,11 @@
             "$ref": "#/components/responses/Failure"
           }
         }
-      },
+      }
+    },
+    "/api/v1/cases": {
       "post": {
-        "summary": "登记 fixture 标识或保存 snapshot 静态树。现场版本需提供基准指纹",
+        "summary": "独立保存采集样本，失败样本可省略指纹并留空预期节点",
         "operationId": "createCase",
         "parameters": [
           {
@@ -290,7 +190,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CaseInput"
+                "$ref": "#/components/schemas/NewCase"
               }
             }
           }
@@ -301,7 +201,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Case"
+                  "$ref": "#/components/schemas/SavedCase"
                 }
               }
             }
@@ -314,7 +214,7 @@
     },
     "/api/v1/cases/{id}": {
       "get": {
-        "summary": "读取完整历史、当前版及可用快照树",
+        "summary": "读取独立的采集或自愈用例",
         "operationId": "caseDetail",
         "parameters": [
           {
@@ -338,252 +238,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Case"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/cases/{id}/versions": {
-      "post": {
-        "summary": "追加现场或独立预期版本",
-        "operationId": "createCaseVersion",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseEdit"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Case"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/commands/{operation}/{key}": {
-      "get": {
-        "summary": "查询已提交的业务结果，步骤回执不会再授予点击许可",
-        "operationId": "receipt",
-        "parameters": [
-          {
-            "name": "operation",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "key",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Any"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/control/recovery": {
-      "get": {
-        "summary": "恢复执行槽、待执行项和未决修复",
-        "operationId": "recovery",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recovery"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/control/session": {
-      "put": {
-        "summary": "报告工作区代次与心跳",
-        "operationId": "heartbeat",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Session"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Control"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/drafts": {
-      "post": {
-        "summary": "保存采集草稿，返回任务 ID 和候选摘要",
-        "operationId": "createDraft",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DraftInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Draft"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/drafts/{id}": {
-      "get": {
-        "summary": "读取草稿",
-        "operationId": "draft",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Draft"
+                  "$ref": "#/components/schemas/CaseDetail"
                 }
               }
             }
@@ -593,9 +248,9 @@
           }
         }
       },
-      "put": {
-        "summary": "修改草稿并使既有证据过期",
-        "operationId": "updateDraft",
+      "delete": {
+        "summary": "删除实验室用例",
+        "operationId": "deleteCase",
         "parameters": [
           {
             "name": "id",
@@ -615,23 +270,13 @@
             "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditDraft"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Draft"
+                  "$ref": "#/components/schemas/Deleted"
                 }
               }
             }
@@ -640,12 +285,10 @@
             "$ref": "#/components/responses/Failure"
           }
         }
-      }
-    },
-    "/api/v1/drafts/{id}/evidence": {
-      "post": {
-        "summary": "提交当前页面已核验的匹配结果，携带 documentId 或 documentEpoch 及 hitCount 或 count",
-        "operationId": "addEvidence",
+      },
+      "patch": {
+        "summary": "仅修改独立采集用例的预期节点，自愈档案只读",
+        "operationId": "labelCase",
         "parameters": [
           {
             "name": "id",
@@ -670,7 +313,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Proof"
+                "$ref": "#/components/schemas/CaseLabels"
               }
             }
           }
@@ -681,7 +324,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProofReceipt"
+                  "$ref": "#/components/schemas/SavedCase"
                 }
               }
             }
@@ -694,7 +337,7 @@
     },
     "/api/v1/environments": {
       "get": {
-        "summary": "读取活动环境",
+        "summary": "读取浏览器环境",
         "operationId": "environments",
         "parameters": [
           {
@@ -724,7 +367,7 @@
         }
       },
       "post": {
-        "summary": "新建独立浏览器分区标识",
+        "summary": "创建独立的浏览器环境",
         "operationId": "createEnvironment",
         "parameters": [
           {
@@ -766,7 +409,7 @@
     },
     "/api/v1/environments/{id}": {
       "get": {
-        "summary": "读取环境详情",
+        "summary": "读取环境及其分区",
         "operationId": "environment",
         "parameters": [
           {
@@ -801,7 +444,7 @@
         }
       },
       "delete": {
-        "summary": "无关联任务并确认已清理分区时才能删除",
+        "summary": "在分区已清理且没有关联策略时删除环境和实验室数据",
         "operationId": "deleteEnvironment",
         "parameters": [
           {
@@ -837,7 +480,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Environment"
+                  "$ref": "#/components/schemas/Deleted"
                 }
               }
             }
@@ -848,7 +491,7 @@
         }
       },
       "patch": {
-        "summary": "修改展示名，保持分区不变",
+        "summary": "重命名环境",
         "operationId": "renameEnvironment",
         "parameters": [
           {
@@ -896,101 +539,9 @@
         }
       }
     },
-    "/api/v1/grants": {
-      "post": {
-        "summary": "用户确认风险后为生效路径签发单次或定时授权",
-        "operationId": "createGrant",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GrantInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Grant"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/grants/{id}/revoke": {
-      "post": {
-        "summary": "撤销活动授权",
-        "operationId": "revokeGrant",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Any"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Grant"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
     "/api/v1/health": {
       "get": {
-        "summary": "本机业务服务与数据库健康状态",
+        "summary": "检查策略数据库是否可用",
         "operationId": "apiHealth",
         "parameters": [
           {
@@ -1017,28 +568,38 @@
         }
       }
     },
-    "/api/v1/pending-runs": {
-      "get": {
-        "summary": "按首次到期排序，每个任务最多一条待办",
-        "operationId": "pendingRuns",
+    "/api/v1/observations": {
+      "post": {
+        "summary": "记录唯一出现机会，允许同一次机会从未命中更正为命中",
+        "operationId": "observe",
         "parameters": [
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
           },
           {
             "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Observation"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Pending"
-                  }
+                  "$ref": "#/components/schemas/Recorded"
                 }
               }
             }
@@ -1049,15 +610,57 @@
         }
       }
     },
-    "/api/v1/repairs": {
-      "get": {
-        "summary": "按任务读取修复记录",
-        "operationId": "repairs",
+    "/api/v1/policies": {
+      "post": {
+        "summary": "新建停用的访问策略",
+        "operationId": "createPolicy",
         "parameters": [
           {
-            "name": "taskId",
-            "in": "query",
-            "required": false,
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Policy"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/policies/{id}": {
+      "delete": {
+        "summary": "删除策略及其 URL 规则与目标，保留独立用例",
+        "operationId": "deletePolicy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -1067,6 +670,9 @@
           },
           {
             "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
         "responses": {
@@ -1075,10 +681,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Repair"
-                  }
+                  "$ref": "#/components/schemas/Deleted"
                 }
               }
             }
@@ -1088,10 +691,18 @@
           }
         }
       },
-      "post": {
-        "summary": "为确证的定位异常创建待审修复。positionKey 为 target 或失败步骤 ID",
-        "operationId": "createRepair",
+      "patch": {
+        "summary": "重命名或启停策略",
+        "operationId": "editPolicy",
         "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
           },
@@ -1107,7 +718,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RepairInput"
+                "$ref": "#/components/schemas/EditPolicy"
               }
             }
           }
@@ -1118,7 +729,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Repair"
+                  "$ref": "#/components/schemas/Policy"
                 }
               }
             }
@@ -1129,659 +740,14 @@
         }
       }
     },
-    "/api/v1/repairs/{id}": {
+    "/api/v1/reports": {
       "get": {
-        "summary": "查看原始差异和复验凭据",
-        "operationId": "repair",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Repair"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/repairs/{id}/decisions": {
-      "post": {
-        "summary": "人工拒绝或接受已复验的候选。接受追加版本并重新校验路径授权",
-        "operationId": "decideRepair",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Decision"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Repair"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/repairs/{id}/validations": {
-      "post": {
-        "summary": "授予临时验证许可，从入口复验修订后的完整路径",
-        "operationId": "validateRepair",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Validation"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Run"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/runs": {
-      "get": {
-        "summary": "按任务筛选最近 200 次运行，省略执行路径和步骤事件",
-        "operationId": "runs",
-        "parameters": [
-          {
-            "name": "taskId",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Run"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "post": {
-        "summary": "在回放工作区消费单次授权或领取到期记录",
-        "operationId": "claimRun",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Claim"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Run"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{id}": {
-      "get": {
-        "summary": "查看冻结修订、动作日志与验证观察",
-        "operationId": "run",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Run"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{id}/steps/{no}/events": {
-      "post": {
-        "summary": "从第 1 步依次写入意图、已发送、已验证。仅首次意图成功且 dispatchAllowed 为真时具有本次动作许可",
-        "operationId": "recordStep",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "no",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StepEvent"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StepReceipt"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/runs/{id}/transitions": {
-      "post": {
-        "summary": "报告暂停、继续、停止或终态。目标未经验证时命中数为空。未决动作须人工核实并 confirmed=true 才能 REVIEWED",
-        "operationId": "transitionRun",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Transition"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Run"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/suites": {
-      "get": {
-        "summary": "读取历史批次与差异摘要",
-        "operationId": "suites",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Suite"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "post": {
-        "summary": "按明确版本或当前版本冻结输入",
-        "operationId": "createSuite",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Batch"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Suite"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/suites/{id}": {
-      "get": {
-        "summary": "读取批次冻结的用例版本、快照和结果",
-        "operationId": "suite",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Suite"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/suites/{id}/results": {
-      "post": {
-        "summary": "按独立预期逐对象检查错选、漏选、重复。actual=null 时记录不适用",
-        "operationId": "submitResult",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReportInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Suite"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/tasks": {
-      "get": {
-        "summary": "按环境获取已发布任务及活动授权",
-        "operationId": "tasks",
+        "summary": "读取当前环境的 SDK 测试结果",
+        "operationId": "reports",
         "parameters": [
           {
             "name": "envId",
             "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Task"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/tasks/{id}": {
-      "get": {
-        "summary": "读取生效任务与执行路径",
-        "operationId": "task",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Task"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/tasks/{id}/bundle": {
-      "get": {
-        "summary": "导出指定或当前版本的目标指纹",
-        "operationId": "bundle",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "revision",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Fingerprint"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/tasks/{id}/revisions": {
-      "get": {
-        "summary": "按修订号倒序读取版本",
-        "operationId": "revisions",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
             "required": true,
             "schema": {
               "type": "string"
@@ -1802,7 +768,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Revision"
+                    "$ref": "#/components/schemas/Report"
                   }
                 }
               }
@@ -1814,17 +780,9 @@
         }
       },
       "post": {
-        "summary": "使用草稿证据发布，或原子保存新草稿、证据和首版。新任务的 id 可填 new，已有任务需带当前父版本",
-        "operationId": "publishRevision",
+        "summary": "记录一次测试及相关 SDK 版本",
+        "operationId": "recordReport",
         "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
           },
@@ -1840,7 +798,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Publish"
+                "$ref": "#/components/schemas/NewReport"
               }
             }
           }
@@ -1851,7 +809,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Task"
+                  "$ref": "#/components/schemas/Report"
                 }
               }
             }
@@ -1862,19 +820,11 @@
         }
       }
     },
-    "/api/v1/tasks/{id}/rollback": {
+    "/api/v1/rules": {
       "post": {
-        "summary": "复制指定历史内容并追加新版本",
-        "operationId": "rollbackRevision",
+        "summary": "添加匹配完整 URL 的正则表达式",
+        "operationId": "createRule",
         "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "$ref": "#/components/parameters/X-ReAnchor-Client"
           },
@@ -1890,7 +840,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Rollback"
+                "$ref": "#/components/schemas/NewRule"
               }
             }
           }
@@ -1901,7 +851,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Task"
+                  "$ref": "#/components/schemas/Rule"
                 }
               }
             }
@@ -1912,10 +862,48 @@
         }
       }
     },
-    "/api/v1/tasks/{id}/schedule": {
-      "put": {
-        "summary": "配置本地日历计划。默认 monthly 和 Asia/Shanghai，custom 须指定 days",
-        "operationId": "configureSchedule",
+    "/api/v1/rules/{id}": {
+      "delete": {
+        "summary": "删除规则及其目标",
+        "operationId": "deleteRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "patch": {
+        "summary": "修改规则，匹配范围变化时重新统计",
+        "operationId": "editRule",
         "parameters": [
           {
             "name": "id",
@@ -1940,7 +928,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ScheduleInput"
+                "$ref": "#/components/schemas/EditRule"
               }
             }
           }
@@ -1951,7 +939,389 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schedule"
+                  "$ref": "#/components/schemas/Rule"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/studio": {
+      "get": {
+        "summary": "按环境读取策略、URL 规则、指纹、待办和用例摘要，不读取快照",
+        "operationId": "studio",
+        "parameters": [
+          {
+            "name": "envId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Listing"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/targets": {
+      "post": {
+        "summary": "保存目标指纹和预览确认后的静态快照",
+        "operationId": "createTarget",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTarget"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Target"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/targets/{id}": {
+      "get": {
+        "summary": "读取目标、快照与最近一次修复报告",
+        "operationId": "targetDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "delete": {
+        "summary": "删除目标、快照与关联的待办和统计",
+        "operationId": "deleteTarget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      },
+      "patch": {
+        "summary": "修改目标名称、屏蔽模式、启停状态或出现条件",
+        "operationId": "editTarget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditTarget"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Target"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/targets/{id}/recapture": {
+      "post": {
+        "summary": "手动重采覆盖，不生成自愈用例",
+        "operationId": "recapture",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Recapture"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Target"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/targets/{id}/repair": {
+      "post": {
+        "summary": "确认修复后原子保存前后对照用例、覆盖当前指纹和快照、重置统计及待办",
+        "operationId": "confirmRepair",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Repair"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Target"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/targets/{id}/sample": {
+      "post": {
+        "summary": "把当前目标独立保存为采集用例",
+        "operationId": "saveSample",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedCase"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Failure"
+          }
+        }
+      }
+    },
+    "/api/v1/todos/{id}": {
+      "delete": {
+        "summary": "忽略本次连续未命中的提醒",
+        "operationId": "ignoreTodo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/X-ReAnchor-Client"
+          },
+          {
+            "$ref": "#/components/parameters/X-Request-Id"
+          },
+          {
+            "$ref": "#/components/parameters/Idempotency-Key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Deleted"
                 }
               }
             }
@@ -1987,35 +1357,6 @@
   },
   "components": {
     "schemas": {
-      "Error": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "retryable": {
-            "type": "boolean"
-          },
-          "currentRev": {
-            "type": "integer"
-          },
-          "stepNo": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "requestId",
-          "code",
-          "message",
-          "retryable"
-        ]
-      },
       "Health": {
         "type": "object",
         "properties": {
@@ -2031,7 +1372,9 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
           },
           "protocolVersion": {
             "type": "integer"
@@ -2048,9 +1391,9 @@
           "mode": {
             "type": "string",
             "enum": [
-              "off",
               "fixture",
-              "external"
+              "external",
+              "off"
             ]
           },
           "schemaVersions": {
@@ -2067,11 +1410,49 @@
           }
         },
         "required": [
-          "protocolVersion",
-          "schemaVersion",
-          "enginePolicy",
-          "aiAvailable",
-          "mode"
+          "mode",
+          "aiAvailable"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "currentRev": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "retryable"
+        ]
+      },
+      "Deleted": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "Name": {
@@ -2095,96 +1476,391 @@
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
           },
           "partitionKey": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+            "type": "string"
           },
           "state": {
-            "type": "string",
-            "enum": [
-              "ACTIVE",
-              "DELETED"
-            ]
+            "type": "string"
           }
         },
         "required": [
           "id",
+          "name",
+          "partitionKey",
           "state"
         ]
       },
-      "Step": {
+      "Fingerprint": {
+        "$ref": "../fingerprint/v1.schema.json"
+      },
+      "Appearance": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "page",
+              "region",
+              "none"
+            ]
+          },
+          "css": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "Comparison": {
+        "type": "object",
+        "properties": {
+          "css": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "equals",
+              "lt",
+              "gt",
+              "lte",
+              "gte"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "css",
+          "op",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "Condition": {
+        "type": "object",
+        "properties": {
+          "css": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "equals",
+              "lt",
+              "gt",
+              "lte",
+              "gte"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "and": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comparison"
+            },
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "css",
+          "op",
+          "value"
+        ]
+      },
+      "Snapshot": {
+        "type": "object",
+        "properties": {
+          "html": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "viewport": {
+            "type": "string",
+            "pattern": "^data:image/(jpeg|png);base64,"
+          },
+          "crop": {
+            "type": "string",
+            "pattern": "^data:image/(jpeg|png);base64,"
+          },
+          "rect": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ]
+          },
+          "expected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "html",
+          "url",
+          "expected"
+        ]
+      },
+      "Capture": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "snapshot"
+        ]
+      },
+      "CaptureTarget": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "mask",
+          "url",
+          "appearance",
+          "fingerprint",
+          "snapshot"
+        ],
+        "dependentRequired": {
+          "id": [
+            "revision"
+          ],
+          "revision": [
+            "id"
+          ]
+        }
+      },
+      "CaptureBatch": {
+        "type": "object",
+        "properties": {
+          "envId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "policyId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "policyName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "ruleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "ruleName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "expectedPattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "current",
+              "all"
+            ],
+            "default": "current",
+            "description": "修改共享网址时，current 仅移动本批目标，all 也修改其余目标的生效网址。"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CaptureTarget"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        },
+        "required": [
+          "envId",
+          "pattern",
+          "targets"
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "policyId"
+                ]
+              },
+              {
+                "required": [
+                  "policyName"
+                ]
+              }
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "ruleId"
+                ]
+              },
+              {
+                "required": [
+                  "ruleName"
+                ]
+              }
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "ruleId": [
+            "policyId"
+          ]
+        }
+      },
+      "CaptureResult": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        },
+        "required": [
+          "policy",
+          "rule",
+          "targets"
+        ]
+      },
+      "Policy": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "action": {
+          "envId": {
             "type": "string",
-            "enum": [
-              "click",
-              "fill",
-              "select",
-              "key",
-              "hover",
-              "scroll",
-              "wait",
-              "change",
-              "press",
-              "input",
-              "navigate"
-            ]
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "intent": {
-            "type": "string"
-          },
-          "risk": {
+          "name": {
             "type": "string",
-            "enum": [
-              "read",
-              "unknown",
-              "possibleWrite"
-            ]
+            "minLength": 1,
+            "maxLength": 160
           },
-          "locator": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "value": {
-            "type": "string"
-          },
-          "after": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "css": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "string"
-                },
-                "scope": {
-                  "type": "object",
-                  "properties": {}
-                }
-              },
-              "required": [
-                "kind"
-              ]
-            }
+          "enabled": {
+            "type": "boolean"
           }
         },
         "required": [
-          "action",
-          "locator"
+          "id",
+          "envId",
+          "name",
+          "enabled"
         ]
       },
-      "DraftInput": {
+      "NewPolicy": {
         "type": "object",
         "properties": {
           "envId": {
@@ -2192,42 +1868,9 @@
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
-          },
-          "startUrl": {
             "type": "string",
-            "format": "uri"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "expectedRev": {
-            "type": "integer"
-          },
-          "documentEpoch": {
-            "type": "string"
-          },
-          "contextRevision": {
-            "type": "integer"
+            "minLength": 1,
+            "maxLength": 160
           }
         },
         "required": [
@@ -2235,676 +1878,487 @@
           "name"
         ]
       },
-      "EditDraft": {
+      "EditPolicy": {
         "type": "object",
         "properties": {
-          "envId": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Rule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "policyId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
-          },
-          "startUrl": {
             "type": "string",
-            "format": "uri"
+            "minLength": 1,
+            "maxLength": 160
           },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
-          },
-          "expectedDraftRevision": {
-            "type": "integer"
-          },
-          "documentEpoch": {
-            "type": "string"
-          },
-          "contextRevision": {
-            "type": "integer"
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
           }
         },
         "required": [
-          "expectedDraftRevision"
+          "id",
+          "policyId",
+          "name",
+          "pattern"
         ]
       },
-      "Draft": {
+      "NewRule": {
         "type": "object",
         "properties": {
-          "envId": {
+          "policyId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
-          },
-          "startUrl": {
             "type": "string",
-            "format": "uri"
+            "minLength": 1,
+            "maxLength": 160
           },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "policyId",
+          "name",
+          "pattern"
+        ]
+      },
+      "EditRule": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      },
+      "Target": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
           },
           "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
+            "$ref": "#/components/schemas/Fingerprint"
           },
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "draftId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "draftRevision": {
+          "revision": {
             "type": "integer"
           },
-          "baseRevision": {
+          "hits": {
             "type": "integer"
           },
-          "candidateHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
+          "visits": {
+            "type": "integer"
           },
-          "status": {
-            "type": "string"
+          "health": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastHitAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
-          "draftId",
-          "taskId",
-          "draftRevision",
-          "candidateHash"
+          "ruleId",
+          "name",
+          "enabled",
+          "mask",
+          "url",
+          "appearance",
+          "fingerprint",
+          "revision",
+          "hits",
+          "visits"
+        ]
+      },
+      "TargetDetail": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "hits": {
+            "type": "integer"
+          },
+          "visits": {
+            "type": "integer"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastHitAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "report": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        "required": [
+          "id",
+          "ruleId",
+          "name",
+          "enabled",
+          "mask",
+          "url",
+          "appearance",
+          "fingerprint",
+          "revision",
+          "hits",
+          "visits",
+          "snapshot"
+        ]
+      },
+      "NewTarget": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          }
+        },
+        "required": [
+          "ruleId",
+          "name",
+          "mask",
+          "url",
+          "appearance",
+          "fingerprint",
+          "snapshot"
+        ]
+      },
+      "EditTarget": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          }
+        }
+      },
+      "Repair": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "report": {
+            "type": "object",
+            "properties": {}
+          }
+        },
+        "required": [
+          "revision",
+          "fingerprint",
+          "snapshot",
+          "appearance",
+          "url",
+          "report"
+        ]
+      },
+      "Recapture": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "revision",
+          "fingerprint",
+          "snapshot",
+          "appearance",
+          "url"
         ]
       },
       "Observation": {
         "type": "object",
         "properties": {
-          "decision": {
+          "targetId": {
             "type": "string",
-            "enum": [
-              "matched",
-              "waiting",
-              "empty",
-              "uncertain",
-              "mismatch",
-              "unavailable"
-            ]
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "source": {
+          "opportunityId": {
             "type": "string",
-            "enum": [
-              "direct",
-              "local",
-              "none"
-            ]
+            "maxLength": 128
           },
-          "count": {
+          "revision": {
             "type": "integer"
           },
-          "hitCount": {
-            "type": "integer"
-          },
-          "rawCount": {
-            "type": "integer"
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "documentId": {
-            "type": "string"
-          },
-          "documentEpoch": {
-            "type": "string"
-          },
-          "contextRevision": {
-            "type": "integer"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "missingUnits": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "conflicts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {}
-            }
-          },
-          "verification": {
-            "type": "object",
-            "properties": {
-              "unitCount": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "coveredUnits": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "excluded": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {}
-                }
-              }
-            }
-          },
-          "rawDiff": {
-            "type": "object",
-            "properties": {}
-          },
-          "finalDiff": {
-            "type": "object",
-            "properties": {}
-          }
-        }
-      },
-      "Evidence": {
-        "type": "object",
-        "properties": {
-          "decision": {
-            "const": "matched"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "direct",
-              "local",
-              "none"
-            ]
-          },
-          "count": {
-            "type": "integer"
-          },
-          "hitCount": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "rawCount": {
-            "type": "integer"
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "documentId": {
-            "type": "string"
-          },
-          "documentEpoch": {
-            "type": "string"
-          },
-          "contextRevision": {
-            "type": "integer"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "missingUnits": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "conflicts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {}
-            }
-          },
-          "verification": {
-            "type": "object",
-            "properties": {
-              "unitCount": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "coveredUnits": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "excluded": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {}
-                }
-              }
-            }
-          },
-          "rawDiff": {
-            "type": "object",
-            "properties": {}
-          },
-          "finalDiff": {
-            "type": "object",
-            "properties": {}
-          },
-          "candidateHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
+          "hit": {
+            "type": "boolean"
           }
         },
         "required": [
-          "decision",
-          "sdkVersion",
-          "hitCount",
-          "documentId"
+          "targetId",
+          "opportunityId",
+          "revision",
+          "hit"
         ]
       },
-      "Proof": {
+      "Recorded": {
         "type": "object",
         "properties": {
-          "decision": {
-            "const": "matched"
+          "recorded": {
+            "type": "boolean"
           },
-          "source": {
-            "type": "string",
-            "enum": [
-              "direct",
-              "local",
-              "none"
-            ]
-          },
-          "count": {
+          "health": {
             "type": "integer"
-          },
-          "hitCount": {
-            "type": "integer"
-          },
-          "rawCount": {
-            "type": "integer"
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "documentId": {
-            "type": "string"
-          },
-          "documentEpoch": {
-            "type": "string"
-          },
-          "contextRevision": {
-            "type": "integer"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "missingUnits": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "conflicts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {}
-            }
-          },
-          "verification": {
-            "type": "object",
-            "properties": {
-              "unitCount": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "coveredUnits": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "excluded": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {}
-                }
-              }
-            }
-          },
-          "rawDiff": {
-            "type": "object",
-            "properties": {}
-          },
-          "finalDiff": {
-            "type": "object",
-            "properties": {}
-          },
-          "draftRevision": {
-            "type": "integer"
-          },
-          "candidateHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [
-          "decision",
-          "draftRevision",
-          "candidateHash",
-          "sdkVersion"
+          "recorded"
         ]
       },
-      "ProofReceipt": {
+      "Todo": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "draftId": {
+          "targetId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "evidenceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+          "reason": {
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "draftId",
-          "evidenceId"
+          "targetId",
+          "reason"
         ]
       },
-      "Publish": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "envId": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              "name": {
-                "type": "string"
-              },
-              "startUrl": {
-                "type": "string",
-                "format": "uri"
-              },
-              "steps": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/Step"
-                },
-                "maxItems": 128
-              },
-              "fingerprint": {
-                "$ref": "../fingerprint/v1.schema.json"
-              },
-              "riskRevision": {
-                "type": "integer"
-              },
-              "ready": {},
-              "parameters": {},
-              "originalIntent": {
-                "type": "string"
-              },
-              "expectedRev": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "parentRevision": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "confirmed": {
-                "const": true
-              },
-              "evidence": {
-                "$ref": "#/components/schemas/Evidence"
-              }
-            },
-            "required": [
-              "envId",
-              "name",
-              "startUrl",
-              "fingerprint",
-              "evidence",
-              "confirmed"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "expectedRev": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "parentRevision": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "confirmed": {
-                "const": true
-              },
-              "draftId": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              "evidenceId": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              "documentEpoch": {
-                "type": "string"
-              },
-              "contextRevision": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "draftId",
-              "evidenceId",
-              "confirmed"
-            ]
-          }
-        ]
-      },
-      "Rollback": {
+      "SavedCase": {
         "type": "object",
         "properties": {
-          "expectedRev": {
-            "type": "integer"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "confirmed": {
-            "const": true
-          }
-        },
-        "required": [
-          "expectedRev",
-          "revision",
-          "confirmed"
-        ]
-      },
-      "Revision": {
-        "type": "object",
-        "properties": {
-          "envId": {
+          "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
-          },
-          "startUrl": {
             "type": "string",
-            "format": "uri"
+            "minLength": 1,
+            "maxLength": 160
           },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "parentRev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "confirmedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "reason": {
+          "source": {
             "type": "string",
             "enum": [
-              "PUBLISH",
-              "ROLLBACK",
-              "REPAIR"
-            ]
-          },
-          "draftId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "evidenceId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
+              "snapshot",
+              "healing"
             ]
           }
         },
         "required": [
-          "taskId",
-          "revision",
-          "pathDigest",
+          "id",
           "name",
-          "startUrl",
-          "steps",
-          "fingerprint"
+          "source"
         ]
       },
-      "Task": {
+      "NewCase": {
         "type": "object",
         "properties": {
           "envId": {
@@ -2912,1810 +2366,358 @@
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "name": {
-            "type": "string"
-          },
-          "startUrl": {
             "type": "string",
-            "format": "uri"
+            "minLength": 1,
+            "maxLength": 160
           },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "parentRev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "confirmedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "reason": {
+          "mask": {
             "type": "string",
             "enum": [
-              "PUBLISH",
-              "ROLLBACK",
-              "REPAIR"
+              "transparent",
+              "overlay",
+              "blur"
             ]
           },
-          "draftId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
           },
-          "evidenceId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
           },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "activeRev": {
-            "type": "integer"
-          },
-          "grants": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Grant"
-            }
-          },
-          "schedule": {
-            "$ref": "#/components/schemas/Schedule"
+          "report": {
+            "type": "object",
+            "properties": {}
           }
         },
         "required": [
-          "id",
-          "taskId",
-          "activeRev",
           "envId",
-          "name"
-        ]
-      },
-      "GrantInput": {
-        "type": "object",
-        "properties": {
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "once",
-              "schedule"
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "riskReview": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "stepNo": {
-                  "type": "integer"
-                },
-                "risk": {
-                  "type": "string",
-                  "enum": [
-                    "read",
-                    "unknown",
-                    "possibleWrite"
-                  ]
-                }
-              },
-              "required": [
-                "stepNo",
-                "risk"
-              ]
-            }
-          },
-          "confirmed": {
-            "const": true
-          }
-        },
-        "required": [
-          "taskId",
-          "mode",
-          "pathDigest",
-          "confirmed"
-        ]
-      },
-      "Grant": {
-        "type": "object",
-        "properties": {
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "once",
-              "schedule",
-              "validation"
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "riskReview": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "stepNo": {
-                      "type": "integer"
-                    },
-                    "risk": {
-                      "type": "string",
-                      "enum": [
-                        "read",
-                        "unknown",
-                        "possibleWrite"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "stepNo",
-                    "risk"
-                  ]
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "grantId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "ACTIVE",
-              "REVOKED",
-              "CONSUMED"
-            ]
-          },
-          "issuedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "revokedAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "consumedRun": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "state"
-        ]
-      },
-      "ScheduleInput": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "cadence": {
-            "type": "string",
-            "enum": [
-              "monthly",
-              "weekly",
-              "daily",
-              "custom"
-            ]
-          },
-          "days": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 3650
-          },
-          "zone": {
-            "type": "string",
-            "example": "Asia/Shanghai"
-          },
-          "anchor": {
-            "type": "string",
-            "example": "2026-01-31T09:00:00"
-          }
-        },
-        "required": [
-          "enabled"
-        ]
-      },
-      "Schedule": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "cadence": {
-            "type": "string",
-            "enum": [
-              "monthly",
-              "weekly",
-              "daily",
-              "custom"
-            ]
-          },
-          "days": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 3650
-          },
-          "zone": {
-            "type": "string",
-            "example": "Asia/Shanghai"
-          },
-          "anchor": {
-            "type": "string",
-            "example": "2026-01-31T09:00:00"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "nextAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "taskId",
-          "enabled",
-          "nextAt"
-        ]
-      },
-      "Pending": {
-        "type": "object",
-        "properties": {
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "name": {
-            "type": "string"
-          },
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "grantId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "firstDue": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "lastDue": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "blockedReason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          }
-        },
-        "required": [
-          "taskId",
-          "envId",
-          "revision",
-          "grantId",
-          "firstDue",
-          "lastDue",
-          "blockedReason"
-        ]
-      },
-      "Session": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "workspace": {
-            "type": "string",
-            "enum": [
-              "browse",
-              "replay",
-              "cases",
-              "testing"
-            ]
-          }
-        },
-        "required": [
-          "clientInstanceId",
-          "workspaceEpoch",
-          "workspace"
-        ]
-      },
-      "Control": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "workspaceEpoch": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "workspace": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "activeRun": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastHeartbeat": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "Recovery": {
-        "type": "object",
-        "properties": {
-          "control": {
-            "$ref": "#/components/schemas/Control"
-          },
-          "activeRun": {
-            "$ref": "#/components/schemas/Run"
-          },
-          "repairs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Repair"
-            }
-          },
-          "pendingRuns": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Pending"
-            }
-          }
-        },
-        "required": [
-          "control",
-          "repairs",
-          "pendingRuns"
-        ]
-      },
-      "Claim": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "grantId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "trigger": {
-            "type": "string",
-            "enum": [
-              "manual",
-              "schedule"
-            ]
-          },
-          "expectedRev": {
-            "type": "integer"
-          },
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          }
-        },
-        "required": [
-          "clientInstanceId",
-          "workspaceEpoch",
-          "taskId",
-          "grantId"
-        ]
-      },
-      "Transition": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "RUNNING",
-              "PAUSED",
-              "SUCCEEDED",
-              "FAILED",
-              "CANCELLED",
-              "INTERRUPTED",
-              "OUTCOME_UNKNOWN",
-              "REVIEWED"
-            ]
-          },
-          "stepNo": {
-            "type": "integer"
-          },
-          "decision": {
-            "type": "string"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "hitCount": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "targetChecked": {
-            "type": "boolean"
-          },
-          "observation": {
-            "$ref": "#/components/schemas/Observation"
-          },
-          "message": {
-            "type": "string"
-          },
-          "confirmed": {
-            "type": "boolean"
-          },
-          "historyPassed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "clientInstanceId",
-          "workspaceEpoch",
-          "status"
-        ]
-      },
-      "StepEvent": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "event": {
-            "type": "string",
-            "enum": [
-              "DISPATCH_INTENT",
-              "SENT",
-              "VERIFIED"
-            ]
-          },
-          "evidence": {
-            "type": "object",
-            "properties": {}
-          },
-          "durationMs": {
-            "type": "integer"
-          },
-          "documentEpoch": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "clientInstanceId",
-          "workspaceEpoch",
-          "event"
-        ]
-      },
-      "StepReceipt": {
-        "type": "object",
-        "properties": {
-          "runId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "stepNo": {
-            "type": "integer"
-          },
-          "status": {
-            "type": "string"
-          },
-          "dispatchAllowed": {
-            "type": "boolean"
-          },
-          "replayed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "runId",
-          "stepNo",
-          "status",
-          "dispatchAllowed"
-        ]
-      },
-      "Run": {
-        "type": "object",
-        "properties": {
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "name": {
-            "type": "string"
-          },
-          "startUrl": {
-            "type": "string",
-            "format": "uri"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            },
-            "maxItems": 128
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "riskRevision": {
-            "type": "integer"
-          },
-          "ready": {},
-          "parameters": {},
-          "originalIntent": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "parentRev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "pathDigest": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "confirmedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "reason": {
-            "type": "string",
-            "enum": [
-              "PUBLISH",
-              "ROLLBACK",
-              "REPAIR"
-            ]
-          },
-          "draftId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "evidenceId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "RUNNING",
-              "PAUSED",
-              "SUCCEEDED",
-              "FAILED",
-              "CANCELLED",
-              "INTERRUPTED",
-              "OUTCOME_UNKNOWN",
-              "REVIEWED"
-            ]
-          },
-          "stepNo": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "decision": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reasonCode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "hitCount": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "targetChecked": {
-            "type": "boolean"
-          },
-          "observation": {
-            "$ref": "#/components/schemas/Observation"
-          },
-          "message": {
-            "type": "string"
-          },
-          "confirmed": {
-            "type": "boolean"
-          },
-          "historyPassed": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "runId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "total": {
-            "type": "integer"
-          },
-          "startedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "finishedAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "riskReview": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "stepNo": {
-                  "type": "integer"
-                },
-                "risk": {
-                  "type": "string",
-                  "enum": [
-                    "read",
-                    "unknown",
-                    "possibleWrite"
-                  ]
-                }
-              },
-              "required": [
-                "stepNo",
-                "risk"
-              ]
-            }
-          },
-          "trigger": {
-            "type": "string",
-            "enum": [
-              "manual",
-              "schedule",
-              "validation"
-            ]
-          },
-          "grantId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "repairId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "stepEvents": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "stepNo": {
-                  "type": "integer"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "events": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "at": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "event": {
-                        "type": "string"
-                      },
-                      "evidence": {
-                        "type": "object",
-                        "properties": {}
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "required": [
-          "runId",
-          "taskId",
-          "revision",
-          "status",
-          "targetChecked",
-          "hitCount"
-        ]
-      },
-      "RepairInput": {
-        "type": "object",
-        "properties": {
-          "runId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "positionKey": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "diff": {
-            "type": "object",
-            "properties": {}
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "contextComplete": {
-            "const": true
-          },
-          "objectExists": {
-            "const": true
-          },
-          "localRecoveryFailed": {
-            "const": true
-          },
-          "explicitRetry": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "runId",
-          "positionKey",
-          "fingerprint",
-          "contextComplete",
-          "objectExists",
-          "localRecoveryFailed"
-        ]
-      },
-      "Repair": {
-        "type": "object",
-        "properties": {
-          "runId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "positionKey": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "diff": {
-            "type": "object",
-            "properties": {}
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "repairId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "taskId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "baseRevision": {
-            "type": "integer"
-          },
-          "proofRunId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "publishedRev": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "VALIDATING",
-              "VERIFIED",
-              "ACCEPTED",
-              "REJECTED",
-              "STALE"
-            ]
-          },
-          "candidateHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "incidentKey": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          }
-        },
-        "required": [
-          "id",
-          "taskId",
-          "status"
-        ]
-      },
-      "Validation": {
-        "type": "object",
-        "properties": {
-          "clientInstanceId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "workspaceEpoch": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "confirmed": {
-            "const": true
-          },
-          "expectedRev": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "clientInstanceId",
-          "workspaceEpoch",
-          "confirmed"
-        ]
-      },
-      "Decision": {
-        "type": "object",
-        "properties": {
-          "confirmed": {
-            "const": true
-          },
-          "decision": {
-            "type": "string",
-            "enum": [
-              "accept",
-              "reject"
-            ]
-          }
-        },
-        "required": [
-          "decision",
-          "confirmed"
-        ]
-      },
-      "Tree": {
-        "type": "object",
-        "properties": {
-          "tag": {
-            "type": "string"
-          },
-          "attrs": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "children": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Tree"
-            }
-          },
-          "text": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "tag",
-          "attrs",
-          "children"
-        ]
-      },
-      "CaseInput": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "snapshot"
-            ]
-          },
-          "description": {
-            "type": "string"
-          },
-          "fixture": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "snapshot": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Tree"
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "tree": {
-                    "$ref": "#/components/schemas/Tree"
-                  },
-                  "truncated": {
-                    "const": false
-                  },
-                  "count": {
-                    "type": "integer"
-                  },
-                  "sdkVersion": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "tree"
-                ]
-              }
-            ]
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            }
-          },
-          "expected": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expectedDecision": {
-            "type": "string"
-          },
-          "capabilities": {},
-          "actual": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
           "name",
-          "source",
-          "expected"
+          "mask",
+          "snapshot"
         ]
       },
-      "CaseEdit": {
+      "CaseLabels": {
         "type": "object",
         "properties": {
-          "name": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "snapshot"
-            ]
-          },
-          "description": {
-            "type": "string"
-          },
-          "fixture": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "snapshot": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Tree"
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "tree": {
-                    "$ref": "#/components/schemas/Tree"
-                  },
-                  "truncated": {
-                    "const": false
-                  },
-                  "count": {
-                    "type": "integer"
-                  },
-                  "sdkVersion": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "tree"
-                ]
-              }
-            ]
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            }
-          },
           "expected": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expectedDecision": {
-            "type": "string"
-          },
-          "capabilities": {},
-          "actual": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expectedVersion": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "expectedVersion"
-        ]
-      },
-      "Case": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "snapshot"
-            ]
-          },
-          "description": {
-            "type": "string"
-          },
-          "fixture": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "snapshot": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Tree"
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "tree": {
-                    "$ref": "#/components/schemas/Tree"
-                  },
-                  "truncated": {
-                    "const": false
-                  },
-                  "count": {
-                    "type": "integer"
-                  },
-                  "sdkVersion": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "tree"
-                ]
-              }
-            ]
-          },
-          "fingerprint": {
-            "$ref": "../fingerprint/v1.schema.json"
-          },
-          "steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Step"
-            }
-          },
-          "expected": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "expectedDecision": {
-            "type": "string"
-          },
-          "capabilities": {},
-          "actual": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "caseId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "version": {
-            "type": "integer"
-          },
-          "snapshotDigest": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "snapshotState": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "versions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Case"
-            }
-          }
-        },
-        "required": [
-          "id",
-          "caseId",
-          "name",
-          "source",
-          "version",
-          "expected"
-        ]
-      },
-      "Batch": {
-        "type": "object",
-        "properties": {
-          "caseIds": {
             "type": "array",
             "items": {
               "type": "string",
               "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
             },
-            "maxItems": 100,
-            "minItems": 1,
             "uniqueItems": true
-          },
-          "seed": {},
-          "sdkVersion": {
-            "type": "string"
-          },
-          "enginePolicy": {
-            "type": "string"
-          },
-          "environment": {},
-          "versions": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "integer"
-            }
           }
         },
         "required": [
-          "caseIds"
-        ]
+          "expected"
+        ],
+        "additionalProperties": false
       },
-      "ReportInput": {
-        "type": "object",
-        "properties": {
-          "caseId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "version": {
-            "type": "integer"
-          },
-          "stage": {
-            "type": "string"
-          },
-          "durationMs": {
-            "type": "number",
-            "minimum": 0
-          },
-          "decision": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "actual": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "raw": {
-            "type": "object",
-            "properties": {}
-          },
-          "sdkVersion": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "caseId",
-          "actual"
-        ]
-      },
-      "Result": {
-        "type": "object",
-        "properties": {
-          "caseId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "version": {
-            "type": "integer"
-          },
-          "stage": {
-            "type": "string"
-          },
-          "durationMs": {
-            "type": "number",
-            "minimum": 0
-          },
-          "decision": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "reasonCode": {
-            "type": "string"
-          },
-          "actual": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "raw": {
-            "type": "object",
-            "properties": {}
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "correct": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "missing": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "extra": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "passed": {
-            "type": "boolean"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "PASSED",
-              "FAILED",
-              "NOT_APPLICABLE"
-            ]
-          }
-        },
-        "required": [
-          "caseId",
-          "version",
-          "actual",
-          "passed",
-          "status"
-        ]
-      },
-      "Suite": {
+      "CaseDetail": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "suiteId": {
+          "name": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
+            "minLength": 1,
+            "maxLength": 160
           },
-          "status": {
+          "source": {
             "type": "string",
             "enum": [
-              "RUNNING",
-              "COMPLETED"
+              "snapshot",
+              "healing"
             ]
+          },
+          "mask": {
+            "type": "string",
+            "enum": [
+              "transparent",
+              "overlay",
+              "blur"
+            ]
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Capture"
+          },
+          "report": {
+            "type": "object",
+            "properties": {}
+          },
+          "envId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source",
+          "mask",
+          "snapshot"
+        ]
+      },
+      "NewReport": {
+        "type": "object",
+        "properties": {
+          "envId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "cases": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Case"
-            }
+          "sdkVersion": {
+            "type": "string"
           },
           "results": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Result"
-            }
+              "type": "object",
+              "properties": {}
+            },
+            "minItems": 1
           }
         },
         "required": [
-          "id",
-          "suiteId",
-          "status",
-          "cases",
+          "envId",
+          "sdkVersion",
           "results"
         ]
       },
-      "JobInput": {
+      "Report": {
         "type": "object",
         "properties": {
-          "context": {
-            "$ref": "../agent/openapi.json#/components/schemas/Context"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ]
-          },
-          "draftId": {
+          "envId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "draftRevision": {
-            "type": "integer"
+          "sdkVersion": {
+            "type": "string"
           },
-          "runId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          }
-        },
-        "required": [
-          "operation",
-          "context"
-        ]
-      },
-      "NextTurn": {
-        "type": "object",
-        "properties": {
-          "context": {
-            "$ref": "../agent/openapi.json#/components/schemas/Context"
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {}
+            },
+            "minItems": 1
           },
-          "turn": {
-            "type": "integer"
-          },
-          "toolCallId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          }
-        },
-        "required": [
-          "turn",
-          "context"
-        ]
-      },
-      "Job": {
-        "type": "object",
-        "properties": {
           "id": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
           },
-          "jobId": {
+          "createdAt": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "turn": {
-            "type": "integer"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "suggestIntent",
-              "compileIntent",
-              "assessPath",
-              "repair"
-            ]
-          },
-          "mode": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "QUEUED",
-              "RUNNING",
-              "FAILED",
-              "CANCELLED",
-              "STALE",
-              "COMPLETED",
-              "WAITING_USER",
-              "WAITING_PREVIEW"
-            ]
-          },
-          "result": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string"
-                  },
-                  "mode": {
-                    "type": "string"
-                  },
-                  "intent": {
-                    "type": "string"
-                  },
-                  "question": {
-                    "type": "string"
-                  },
-                  "suggestions": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "candidates": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {}
-                    }
-                  },
-                  "risks": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {}
-                    }
-                  }
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "errorCode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "format": "date-time"
           }
         },
         "required": [
           "id",
-          "jobId",
-          "status",
-          "turn",
-          "operation"
+          "envId",
+          "sdkVersion",
+          "results",
+          "createdAt"
         ]
       },
-      "Any": {
+      "Listing": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Policy"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Target"
+            }
+          },
+          "todos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Todo"
+            }
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedCase"
+            }
+          }
+        },
+        "required": [
+          "policies",
+          "rules",
+          "targets",
+          "todos",
+          "cases"
+        ]
       },
-      "Fingerprint": {
-        "$ref": "../fingerprint/v1.schema.json"
+      "ConfigureInput": {
+        "$ref": "../agent/openapi.json#/components/schemas/ConfigureInput"
+      },
+      "ConfigureResult": {
+        "$ref": "../agent/openapi.json#/components/schemas/ConfigureResult"
+      },
+      "AnalysisRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AnalyzeInput"
+          },
+          {
+            "$ref": "#/components/schemas/ConfigureInput"
+          }
+        ]
+      },
+      "AnalysisResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Analysis"
+          },
+          {
+            "$ref": "#/components/schemas/ConfigureResult"
+          }
+        ]
+      },
+      "AnalyzeInput": {
+        "type": "object",
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "capture",
+              "repair",
+              "test"
+            ]
+          },
+          "intent": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 8192
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          },
+          "fingerprint": {
+            "$ref": "#/components/schemas/Fingerprint"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "fingerprint": {
+                  "$ref": "#/components/schemas/Fingerprint"
+                }
+              },
+              "required": [
+                "name",
+                "fingerprint"
+              ]
+            }
+          },
+          "before": {
+            "$ref": "#/components/schemas/Capture"
+          }
+        },
+        "required": [
+          "operation",
+          "intent",
+          "url",
+          "snapshot",
+          "candidates"
+        ]
+      },
+      "Analysis": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "appearance": {
+            "$ref": "#/components/schemas/Appearance"
+          },
+          "candidateIndex": {
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "specific",
+              "position",
+              "many",
+              "condition"
+            ]
+          },
+          "position": {
+            "type": "integer"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/Condition"
+          },
+          "css": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "risks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "intent",
+          "pattern",
+          "appearance",
+          "candidateIndex",
+          "mode",
+          "confidence",
+          "reason",
+          "risks",
+          "source"
+        ]
       }
     },
     "parameters": {

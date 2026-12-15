@@ -1,24 +1,30 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .config import Mode, ModelConfig
-from .models import ChoicesReply, IntentReply, RiskReply, Turn
+from .configure import ConfigureInput, ConfigureResult
+from .models import Analysis, RequestEvidence
 from .service import analyze
+from .trace import CallTrace
 
-app = FastAPI(title="Re:Anchor · Agent", version="1.0.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="Re:Anchor · Agent", version="2.0.0", docs_url=None, redoc_url=None)
 
 
-def error(status, code):
-    return JSONResponse(status_code=status, content={"code": code})
+def error(status: int, code: str, trace: CallTrace | None = None):
+    return JSONResponse(
+        status_code=status,
+        content={"code": code},
+        headers=(trace or CallTrace()).header(code),
+    )
 
 
 @app.middleware("http")
 async def limit_body(request: Request, call_next):
     if request.method == "POST":
         size = request.headers.get("content-length", "")
-        if not size.isdecimal() or len(size) > 8 or int(size) > 65536:
+        if not size.isdecimal() or len(size) > 8 or int(size) > 16 * 1024 * 1024:
             return error(413, "CONTEXT_TOO_LARGE")
     return await call_next(request)
 
@@ -42,17 +48,20 @@ def health():
 
 
 @app.post(
-    "/internal/v1/turns",
-    response_model=IntentReply | ChoicesReply | RiskReply,
+    "/analyze",
+    response_model=Analysis | ConfigureResult,
     response_model_exclude_none=True,
 )
-async def turns(turn: Turn):
+async def analyze_snapshot(turn: RequestEvidence | ConfigureInput, response: Response):
+    trace = CallTrace()
     try:
-        return await analyze(turn)
+        result = await analyze(turn, trace)
     except TimeoutError:
-        return error(504, "AI_TIMEOUT")
+        return error(504, "AI_TIMEOUT", trace)
     except ValueError:
-        return error(422, "INVALID_EVIDENCE")
+        return error(422, "INVALID_EVIDENCE", trace)
     except Exception:
         # Provider exception bodies can echo page context. Do not expose them.
-        return error(503, "AI_UNAVAILABLE")
+        return error(503, "AI_UNAVAILABLE", trace)
+    response.headers.update(trace.header())
+    return result

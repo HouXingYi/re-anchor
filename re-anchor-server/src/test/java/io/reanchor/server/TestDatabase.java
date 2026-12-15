@@ -47,6 +47,5 @@ final class TestDatabase {
         registry.add("spring.datasource.url", () -> url);
         registry.add("spring.datasource.username", () -> username);
         registry.add("spring.datasource.password", () -> password);
-        registry.add("reanchor.snapshot-dir", () -> "./target/test-snapshots");
     }
 }

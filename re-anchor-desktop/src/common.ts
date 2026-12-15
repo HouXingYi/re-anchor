@@ -1,8 +1,11 @@
+import type { TraceEntry } from '../../contracts/policy'
+import { decodeTrace, traces } from './ai-traces'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+export const appId = 'io.reanchor.desktop'
 export const root = join(__dirname, '..', '..')
 export type Input = Record<string, any>
-export type Space = 'browse' | 'replay' | 'testing'
+export type Space = 'browse' | 'policies' | 'healing' | 'testing'
 export type Emit = (type: string, payload: unknown) => void
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -19,23 +22,19 @@ export function address(value: string) {
 
 const apiMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const allowedResources = new Set([
-  'environments',
-  'tasks',
-  'grants',
-  'runs',
-  'cases',
-  'case-runs',
-  'suites',
-  'drafts',
-  'schedules',
-  'pending-runs',
-  'repairs',
-  'ai-jobs',
-  'settings',
   'health',
   'capabilities',
+  'environments',
+  'studio',
+  'policies',
+  'rules',
+  'targets',
+  'reports',
+  'cases',
+  'captures',
+  'analyze',
+  'todos',
 ])
-const readOnlyResources = new Set(['runs', 'pending-runs', 'control'])
 
 export function exposedPath(path: string, method: string) {
   if (
@@ -44,24 +43,51 @@ export function exposedPath(path: string, method: string) {
     !/^\/[\w-]+(\/[\w-]+)*(\?[\w%=&+.,:-]+)?$/.test(path)
   )
     throw Error('未开放此操作')
-  const [, resource, action] = path.split('?')[0].split('/')
-  const recovery = resource === 'control' && action === 'recovery'
-  if (!allowedResources.has(resource) && !recovery) throw Error('未开放此操作')
-
-  // Only the main process may claim execution rights and report action receipts.
-  if (method !== 'GET' && (readOnlyResources.has(resource) || path.includes('/validations')))
-    throw Error('未开放此操作')
+  const resource = path.split('?')[0].split('/')[1]
+  if (!allowedResources.has(resource)) throw Error('未开放此操作')
   return path
 }
-export async function api(path: string, method = 'GET', body?: unknown): Promise<any> {
+export async function api(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  trace?: TraceEntry,
+): Promise<any> {
+  const entry =
+    path === '/analyze' ? (trace ?? traces.begin((body as Input)?.operation)) : undefined
+  let response: Response | undefined
+  try {
+    response = await send(path, method, body, entry?.id)
+    const data = await response.text()
+    const result = data ? JSON.parse(data) : null
+    if (!response.ok)
+      throw Error(result?.message || result?.code || '服务请求失败 ' + response.status)
+    if (entry) {
+      await traces.finish(entry, decodeTrace(response.headers.get('x-ra-trace')))
+      return { ...result, traceId: entry.id }
+    }
+    return result
+  } catch (e) {
+    if (entry) {
+      const reason = !response
+        ? '未收到本机服务的响应'
+        : response.ok
+          ? '本机服务的响应无法解析'
+          : '本机分析请求失败（HTTP ' + response.status + '）'
+      await traces.finish(entry, decodeTrace(response?.headers.get('x-ra-trace') ?? null), reason)
+    }
+    throw e
+  }
+}
+async function send(path: string, method: string, body: unknown, requestId?: string) {
   const port = Number(process.env.RA_API_PORT || 18080)
-  const response = await fetch('http://127.0.0.1:' + port + '/api/v1' + path, {
+  return fetch('http://127.0.0.1:' + port + '/api/v1' + path, {
     method,
     redirect: 'error',
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(path === '/analyze' ? 95000 : 15000),
     headers: {
       'X-ReAnchor-Client': 're-anchor-electron',
-      'X-Request-Id': randomUUID(),
+      'X-Request-Id': requestId ?? randomUUID(),
       'Content-Type': 'application/json',
       'Idempotency-Key': randomUUID(),
     },
@@ -69,11 +95,6 @@ export async function api(path: string, method = 'GET', body?: unknown): Promise
   }).catch(() => {
     throw Error('无法连接本机业务服务，请检查端口 ' + port)
   })
-  const data = await response.text()
-  const result = data ? JSON.parse(data) : null
-  if (!response.ok)
-    throw Error(result?.message || result?.code || '服务请求失败 ' + response.status)
-  return result
 }
 
 export async function until<T>(

@@ -35,6 +35,110 @@ const fp = {
   },
 }
 let browser, script
+test('四种匹配模式共用行边界，位置随换序移动，条件排除缺失与歧义值', async (t) => {
+  const page = await fixture(t)
+  const results = await page.evaluate(async () => {
+    for (const [i, row] of [...document.querySelectorAll('article')].entries()) {
+      row.insertAdjacentHTML(
+        'beforeend',
+        '<span class="stock">' + ['库存 9 件', '库存 12 件', ''][i] + '</span>',
+      )
+    }
+    const single = {
+      ...plan.bundle,
+      target: { ...plan.bundle.target, cardinality: 'one', css: ['section [data-key="01"] .edit'] },
+      identity: { kind: 'unitKeyEquals', key: 'data-key', expected: '01' },
+      verify: { ...plan.bundle.verify, coverage: 'specifiedUnit' },
+    }
+    const keys = async (inPlan) =>
+      (await read('verify', sdk.compile({ ...single, ...inPlan }))).keys
+    const which = () => keys({ mode: 'position', position: 1 })
+    const less = () =>
+      keys({ mode: 'condition', condition: { css: '.stock', op: 'lt', value: '10' } })
+    const first = await which()
+    const all = await keys({ mode: 'many' })
+    document.querySelector('section').append(document.querySelector('article'))
+    const moved = await which()
+    const one = await keys({ mode: 'specific' })
+    const filtered = await less()
+    const attr = await keys({
+      mode: 'condition',
+      condition: { css: ':scope', attribute: 'data-key', op: 'equals', value: '03' },
+    })
+    document
+      .querySelector('[data-key="01"]')
+      .insertAdjacentHTML('beforeend', '<span class="stock">2</span>')
+    return { first, all, moved, one, filtered, attr, ambiguous: await less() }
+  })
+  assert.deepEqual(results, {
+    first: ['01'],
+    all: ['01', '02', '03'],
+    moved: ['02'],
+    one: ['01'],
+    filtered: ['01'],
+    attr: ['03'],
+    ambiguous: [],
+  })
+  assert.throws(() => matcher.compile({ ...fp, mode: 'position', position: 0 }))
+  assert.throws(() =>
+    matcher.compile({
+      ...fp,
+      mode: 'condition',
+      condition: { css: '.stock', op: 'lt', value: 'undefined' },
+    }),
+  )
+})
+
+test('多条件仅在同一行求交集，额外属性纳入观察，拒绝嵌套和超量条件', async (t) => {
+  const extra = { css: ':scope', attribute: 'data-department', op: 'equals', value: '运营' }
+  const condition = { css: '.status', op: 'equals', value: '已启用', and: [extra] }
+  const filter = { ...fp, mode: 'condition', condition }
+  assert.ok(matcher.compile(filter).attributes.includes('data-department'))
+  for (const and of [[condition], Array(4).fill(extra), [{ ...extra, op: 'gt' }], {}]) {
+    assert.throws(() => matcher.compile({ ...filter, condition: { ...condition, and } }))
+  }
+  const page = await fixture(t, section, filter)
+  const keys = await page.evaluate(async () => {
+    const rows = document.querySelectorAll('article')
+    for (const [i, row] of rows.entries()) {
+      row.dataset.department = i ? '运营' : '设计'
+      row.insertAdjacentHTML(
+        'beforeend',
+        '<span class="status">' + (i === 1 ? '已停用' : '已启用') + '</span>',
+      )
+    }
+    const before = (await read('verify')).keys
+    rows[1].querySelector('.status').textContent = '已启用'
+    return [before, (await read('live')).keys]
+  })
+  assert.deepEqual(keys, [['03'], ['02', '03']])
+})
+
+test('条件字段属性变化触发观察器，无适用行时返回明确空集', async (t) => {
+  const page = await fixture(t, section, {
+    ...fp,
+    mode: 'condition',
+    condition: { css: ':scope', attribute: 'data-stock', op: 'lte', value: '10' },
+  })
+  const rows = await page.evaluate(async () => {
+    const counts = []
+    const stop = a.observe(plan, ({ current }) =>
+      counts.push([current.decision, current.targets.length]),
+    )
+    const first = document.querySelector('article')
+    first.dataset.stock = '9'
+    await new Promise((r) => setTimeout(r))
+    first.dataset.stock = '12'
+    await new Promise((r) => setTimeout(r))
+    stop()
+    return counts
+  })
+  assert.deepEqual(rows, [
+    ['empty', 0],
+    ['matched', 1],
+    ['empty', 0],
+  ])
+})
 before(async () => {
   const built = await build({
     entryPoints: ['dist/index.js'],
@@ -67,6 +171,165 @@ async function fixture(t, html = section, config = fp) {
   }, config)
   return page
 }
+
+test('同构区域标题按可见性和局部路径精确核验，观察、预览及首击处理都检查区域自身', async (t) => {
+  const config = {
+    ...fp,
+    region: {
+      css: '.panel',
+      cardinality: 'one',
+      heading: { css: ':scope > h2', equals: '热榜 A' },
+    },
+    target: {
+      cardinality: 'one',
+      css: ['.panel'],
+      must: [{ kind: 'self', css: '.panel' }],
+      signals: [],
+      exclude: [],
+    },
+    verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+  }
+  delete config.units
+  for (const heading of [
+    null,
+    {},
+    { css: 'h2', equals: '  ' },
+    { css: 'h2', equals: '字'.repeat(81) },
+    { css: 'h2', equals: '标题', index: 1 },
+  ]) {
+    assert.throws(
+      () => matcher.compile({ ...config, region: { ...config.region, heading } }),
+      /INVALID_FINGERPRINT/,
+    )
+  }
+  const buildPanel = (label, key) =>
+    '<section class="panel" data-key="' +
+    key +
+    '"><h2>' +
+    label +
+    '</h2><article><h2>热榜 A</h2><button>编辑</button></article></section>'
+  const page = await fixture(
+    t,
+    buildPanel('热榜   Ａ', 'alpha') + buildPanel('热榜 AB', 'beta'),
+    config,
+  )
+  const inspect = () =>
+    page.evaluate(() => {
+      const [first, second] = document.querySelectorAll('.panel')
+      const check = (panel) =>
+        a.checkTarget(plan, [panel.querySelector('button'), panel.querySelector('article'), panel])
+      const result = a.query(plan, 'verify')
+      return {
+        decision: result.decision,
+        keys: result.targets.map((ref) => a.resolve(ref).dataset.key),
+        hits: [check(first), check(second)],
+      }
+    })
+  assert.deepEqual(await inspect(), {
+    decision: 'matched',
+    keys: ['alpha'],
+    hits: ['match', 'exclude'],
+  })
+  assert.equal((await page.evaluate(() => read('css'))).targets.length, 2)
+  await page.evaluate(() => {
+    window.changes = []
+    window.stopWatching = a.observe(plan, (d) => changes.push(d.current.decision))
+    document.querySelector('[data-key=beta] > h2').textContent = '热榜 A'
+  })
+  await page.waitForFunction(() => changes.includes('uncertain'))
+  assert.deepEqual(await inspect(), {
+    decision: 'uncertain',
+    keys: [],
+    hits: ['uncertain', 'uncertain'],
+  })
+  await page.evaluate(() => {
+    document.querySelector('[data-key=beta] > h2').hidden = true
+    document.body.append(document.querySelector('[data-key=alpha]'))
+  })
+  await page.waitForFunction(() => changes.at(-1) === 'matched')
+  assert.deepEqual(await inspect(), {
+    decision: 'matched',
+    keys: ['alpha'],
+    hits: ['exclude', 'match'],
+  })
+  await page.evaluate(() => {
+    const panel = document.querySelector('[data-key=alpha]')
+    panel.prepend(panel.querySelector('h2').cloneNode(true))
+  })
+  assert.equal((await inspect()).decision, 'uncertain')
+  await page.evaluate(() => stopWatching())
+})
+
+test('带有行缓存的同构区域标题变化后重建命中集合', async (t) => {
+  const config = { ...fp, region: { ...fp.region, heading: { css: 'h2', equals: '待处理' } } }
+  const panel = (name, id) => '<section><h2>' + name + '</h2>' + row(id) + '</section>'
+  const page = await fixture(t, panel('待处理', 'A') + panel('已完成', 'B'), config)
+  await page.evaluate(() => {
+    window.changes = []
+    window.stopWatching = a.observe(plan, (d) =>
+      changes.push(d.current.targets.map((r) => a.resolve(r).closest('article').dataset.key)),
+    )
+    const titles = document.querySelectorAll('h2')
+    titles[0].textContent = '已完成'
+    titles[1].textContent = '待处理'
+  })
+  await page.waitForFunction(() => changes.length > 1)
+  assert.deepEqual(await page.evaluate(() => changes), [['A'], ['B']])
+  await page.evaluate(() => stopWatching())
+})
+
+test('可见入口组排除透明祖先、隐藏与零尺寸入口，实际事件检查与复核一致', async (t) => {
+  const config = {
+    ...fp,
+    target: {
+      cardinality: 'many',
+      css: ['section a'],
+      must: [{ kind: 'visible', equals: true }],
+      signals: [],
+      exclude: [],
+    },
+    verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+  }
+  delete config.units
+  const page = await fixture(
+    t,
+    '<section><a href="/one">入口</a><a hidden href="/hidden">隐藏</a><div style="opacity:0"><a href="/fade">渐隐</a></div><a style="display:inline-block;width:0;height:0" href="/empty"></a></section>',
+    config,
+  )
+  assert.equal((await page.evaluate(() => read())).targets.length, 1)
+  const check = () => page.evaluate(() => a.checkTarget(plan, [document.querySelector('div a')]))
+  assert.notEqual(await check(), 'match')
+  await page.locator('div').evaluate((el) => (el.style.opacity = 1))
+  assert.equal(await check(), 'match')
+  assert.equal((await page.evaluate(() => read())).targets.length, 2)
+})
+
+test('大型链接页的硬性 self 约束可收窄搜索预算，仍拒绝同一范围内的新歧义', async (t) => {
+  const self = { kind: 'self', css: 'a[href="/selected"]' }
+  const config = {
+    ...fp,
+    target: {
+      cardinality: 'one',
+      css: ['.obsolete'],
+      must: [{ kind: 'role', equals: 'link' }, self],
+      exclude: [],
+      signals: [
+        { ...self, weight: 3 },
+        { kind: 'tag', equals: 'a', weight: 2 },
+      ],
+    },
+    verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+  }
+  delete config.units
+  const other = '<a href="/other">条目</a>'
+  const selected = '<a href="/selected">条目</a>'
+  const page = await fixture(t, '<section>' + other.repeat(500) + selected + '</section>', config)
+  assert.equal((await page.evaluate(() => read())).decision, 'matched')
+  await page
+    .locator('section')
+    .evaluate((node, html) => node.insertAdjacentHTML('beforeend', html), selected)
+  assert.notEqual((await page.evaluate(() => read())).decision, 'matched')
+})
 
 test('编译产物不可变，禁止未知策略、可执行字段、非法规则与互斥身份', () => {
   const clone = structuredClone(fp)
@@ -148,9 +411,9 @@ test('指定对象换序、删除、重复键和缺失键均按原值判断', as
   assert.equal((await page.evaluate(() => read())).reasonCode, 'IDENTITY_UNPROVEN')
 })
 
-test('相同证据不得重复计分，前置步骤阈值更严格，第一名与次名并列拒绝', async (t) => {
+test('相同证据不得重复计分，验证返回候选得分，第一名与次名并列拒绝', async (t) => {
   const page = await fixture(t)
-  const [same, verify, step] = await page.evaluate(async () => {
+  const [same, verify] = await page.evaluate(async () => {
     const config = structuredClone(plan.bundle)
     config.target.signals = [
       { kind: 'name', equals: '编辑', weight: 1 },
@@ -159,11 +422,11 @@ test('相同证据不得重复计分，前置步骤阈值更严格，第一名�
     const same = await read('verify', sdk.compile(config))
     config.target.signals = [...plan.bundle.target.signals, { kind: 'tag', equals: 'a', weight: 1 }]
     const tighter = sdk.compile(config)
-    return [same, await read('verify', tighter), await read('step', tighter)]
+    return [same, await read('verify', tighter)]
   })
   assert.equal(same.reasonCode, 'INSUFFICIENT_EVIDENCE')
   assert.equal(verify.decision, 'matched')
-  assert.equal(step.decision, 'mismatch')
+  assert.equal(verify.verification.candidates.filter((c) => c.winner).length, 3)
   await page.evaluate(
     (button) => document.querySelector('article').insertAdjacentHTML('afterbegin', button),
     edit,
@@ -303,4 +566,114 @@ test('观察缓存遇到上层排除条件变化时整区失效，事件预算�
   })
   assert.equal(check, 'uncertain')
   assert.equal((await page.evaluate(() => read())).decision, 'matched')
+})
+
+test('属性依赖采用 CSS 解码后的名称，增量观察和实时复核与浏览器原生选择一致', async (t) => {
+  const attributes = [
+    ['data-\\73 tate', 'data-state'],
+    ['/* note */data-confirm', 'data-confirm'],
+    ['data-状态', 'data-状态'],
+    ['data-x\\:y', 'data-x:y'],
+    ['*|data-z', 'data-z'],
+    ['|data-empty', 'data-empty'],
+    ['data-ÉTAT', 'data-État'],
+  ]
+  const selectors = attributes.map(([css]) => '[' + css + ']').join(',')
+  const css = 'button:is(' + selectors + ',[title="[ignored]"])'
+  const rule = {
+    ...fp,
+    target: { cardinality: 'one', css: [css], must: [], exclude: [], signals: [] },
+    verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+  }
+  delete rule.units
+  const page = await fixture(t, '<section><button>操作</button></section>', rule)
+  const result = await page.evaluate(async (entries) => {
+    const button = document.querySelector('button')
+    const changes = []
+    const stop = a.observe(plan, ({ current }) => changes.push(current.targets.length))
+    const comparisons = []
+    for (const [, name] of entries) {
+      for (const enabled of [true, false]) {
+        button.toggleAttribute(name, enabled)
+        // Flush the mutation observer and its queued scan without waiting for a timer.
+        await new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)))
+        comparisons.push({
+          name,
+          enabled,
+          native: button.matches(plan.bundle.target.css[0]),
+          observed: changes.at(-1) === 1,
+          live: a.checkTarget(plan, [button]) === 'match',
+        })
+      }
+    }
+    stop()
+    return { comparisons, changes, attributes: plan.attributes }
+  }, attributes)
+  for (const check of result.comparisons) {
+    assert.equal(check.native, check.enabled, check.name)
+    assert.equal(check.live, check.native, check.name)
+    assert.equal(check.observed, check.native, check.name)
+  }
+  assert.equal(result.changes.length, 1 + 2 * attributes.length)
+  assert.ok(!result.attributes.includes('ignored'), '属性值中的方括号不是依赖')
+})
+
+test('原生标签与 ARIA 引用优先于字面文本，重绑标签后实时更新同名按钮', async (t) => {
+  const page = await fixture(
+    t,
+    '<label for="save">确认下单</label><section><button id="save">提交</button>' +
+      '<button id="draft">提交</button><label>批量提交<button>提交</button></label>' +
+      '<button aria-owns="suffix">提交</button><span id="suffix">订单</span>' +
+      '<button aria-labelledby="label" aria-label="备用">提交</button><span hidden id="label">发送订单</span></section>',
+  )
+  const result = await page.evaluate(async () => {
+    const fp = structuredClone(plan.bundle)
+    delete fp.units
+    fp.verify.coverage = 'target'
+    fp.target = {
+      cardinality: 'one',
+      css: ['button'],
+      must: [
+        { kind: 'role', equals: 'button' },
+        { kind: 'name', equals: '确认下单' },
+      ],
+      exclude: [],
+      signals: [],
+    }
+    const buttons = [...document.querySelectorAll('button')]
+    const names = buttons.map(sdk.accessibleName)
+    const rule = sdk.compile(fp)
+    const hits = []
+    const stop = a.observe(rule, ({ current }) =>
+      hits.push(current.targets.map((ref) => a.resolve(ref).id)),
+    )
+    document.querySelector('label').htmlFor = 'draft'
+    const firstClick = buttons.slice(0, 2).map((button) => a.checkTarget(rule, [button]))
+    await new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)))
+    stop()
+    return { names, hits, firstClick }
+  })
+  assert.deepEqual(result.names, ['确认下单', '提交', '批量提交', '提交订单', '发送订单'])
+  assert.deepEqual(result.hits, [['save'], ['draft']])
+  assert.deepEqual(result.firstClick, ['exclude', 'match'])
+})
+
+test('局部候选复用原生和显式角色，不能把两个同名操作误报为唯一', async (t) => {
+  const pair = (key, control) =>
+    '<article class="row" data-key="' + key + '">' + edit + control + '</article>'
+  const html =
+    '<section>' +
+    pair('native', '<details><summary data-op="edit">编辑</summary></details>') +
+    pair('explicit', '<div data-op="edit" role="button checkbox">编辑</div>') +
+    pair('other', '<div data-op="edit" role="checkbox button">编辑</div>') +
+    '</section>'
+  const page = await fixture(t, html)
+  const result = await page.evaluate(() => read('verify'))
+  assert.equal(result.decision, 'uncertain')
+  assert.deepEqual(result.missingUnits, ['native', 'explicit'])
+  assert.deepEqual(result.keys, ['other'])
+  assert.equal(
+    await page.evaluate(() => a.checkTarget(plan, [document.querySelector('button')])),
+    'uncertain',
+  )
 })

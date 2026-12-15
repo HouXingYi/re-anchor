@@ -73,7 +73,11 @@ public class EnvironmentApi {
     public ObjectNode remove(@PathVariable String id, @RequestParam(defaultValue = "false") boolean partitionCleared) {
         return commands.run("deleteEnvironment", obj(), () -> {
             get(id);
-            check(store.maybe("select id from task where env_id=? limit 1", id).isEmpty(), "ENV_IN_USE", "环境仍有关联任务");
+            check(
+                    store.maybe("select id from access_policy where env_id=? limit 1", id)
+                            .isEmpty(),
+                    "ENV_IN_USE",
+                    "环境仍有关联策略");
             check(partitionCleared, "PARTITION_REQUIRED", "请先确认浏览器分区已清除");
             mapper.deleteById(id);
             return obj().put("id", id).put("state", "DELETED");

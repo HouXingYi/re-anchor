@@ -8,145 +8,225 @@ import {
   scopeOf,
   type Peer,
 } from './routes'
-import { controlMethods, ACTION_TTL_MS, type Command, type Link, type Scope } from './wire'
+import {
+  controlMethods,
+  randomId,
+  type Command,
+  type Guard,
+  type Link,
+  type Payload,
+  type Scope,
+} from './wire'
+import { batchMethods, dispatchBatch } from './batch'
 
 interface PendingRequest {
   from: Peer
   to: Peer
   method: string
   originalScope?: Scope
+  complete?: (message: DocumentResult) => void
 }
 interface DocumentResult {
   kind: 'result'
   requestId: string
   ok: boolean
   error?: string
-  value?: { token?: string; candidates?: { fingerprint: { scope: Scope } }[] }
+  value?: {
+    candidates?: { fingerprint: { scope: Scope } }[]
+    rect?: { x: number; y: number }
+    url?: string
+  }
+}
+interface ActivePage {
+  visit: string
+  targets: Guard[]
+  url: string
 }
 
 const pendingRequests = new Map<string, PendingRequest>()
-const actionOwners = new Map<string, Peer>()
-const lastTarget = new Map<number, Peer>()
-const watches = new Map<number, Command>()
+const pendingBatches = new Set<string>()
+const activePages = new Map<number, ActivePage>()
 let relay: chrome.runtime.Port | undefined
+const tabRoot = (tab: number) => peers.get(routeKey({ tab, frame: 0 }))
 
 function send(message: object) {
   try {
     relay?.postMessage(message)
   } catch {
-    // 中继重连时会重新上报现有文档。
+    /* 新中继会重新收到全部已连接文档。 */
   }
 }
-
 function bind(peer: Peer) {
   const scope = scopeOf(peer)
   if (scope) peer.port.postMessage({ kind: 'bind', scope })
 }
-
 function announce(peer: Peer) {
   send({ kind: 'hello', ...address(peer), url: peer.url.href })
   bind(peer)
+}
+
+function publishStatus(tab: number) {
+  const top = tabRoot(tab)
+  if (!top) return
+  const ids = new Set<string>()
+  for (const peer of peers.values()) {
+    if (peer.tab === tab && scopeOf(peer)) for (const id of peer.hits ?? []) ids.add(id)
+  }
+  send({ kind: 'event', type: 'policy.status', payload: { ids: [...ids] }, ...address(top) })
 }
 
 function disconnect(peer: Peer) {
   if (peers.get(routeKey(peer)) !== peer) return
   peers.delete(routeKey(peer))
   for (const [id, entry] of pendingRequests) {
-    if (entry.from === peer || entry.to === peer) {
-      pendingRequests.delete(id)
-      send({
-        kind: 'result',
-        ...address(entry.from),
-        requestId: id,
-        ok: false,
-        error: 'DOCUMENT_GONE',
-      })
+    if (entry.from !== peer && entry.to !== peer) continue
+    pendingRequests.delete(id)
+    const failure: DocumentResult = {
+      kind: 'result',
+      ...address(entry.from),
+      requestId: id,
+      ok: false,
+      error: 'DOCUMENT_GONE',
     }
+    if (entry.complete) entry.complete(failure)
+    else send(failure)
   }
-  for (const [token, dest] of actionOwners) if (dest === peer) actionOwners.delete(token)
-  if (lastTarget.get(peer.tab) === peer) lastTarget.delete(peer.tab)
+  if (!peer.frame) activePages.delete(peer.tab)
+  else if (peer.hits?.length) publishStatus(peer.tab)
   send({ kind: 'gone', ...address(peer) })
 }
 
-function selectDestination(from: Peer, command: Command) {
-  if (command.method === 'replay.perform') {
-    const token = command.payload?.token ?? ''
-    const owner = actionOwners.get(token)
-    if (!owner || owner.tab !== from.tab || !scopeOf(owner)) return
-    actionOwners.delete(token)
-    lastTarget.set(from.tab, owner)
-    return owner
-  }
-  const scope = scopeFor(command.payload)
-  if (scope) return findFrame(from, scope)
-  if (command.method === 'replay.check') return lastTarget.get(from.tab) ?? from
-  return from
-}
-
-function updateWatches(from: Peer, command: Command, restoring: boolean) {
-  const blocking = command.method === 'matcher.block'
-  if (blocking && command.payload?.enabled) {
-    if (!restoring) watches.set(from.tab, structuredClone(command))
-    return
-  }
-  if (blocking) watches.delete(from.tab)
-  if (!blocking && command.method !== 'matcher.clear') return
-
-  // 解除时广播至每个子文档，只有顶层请求需要应答。
+// 完整 URL 只在宿主中筛选一次。每次只在已关联的 frame 内运行自己的规则。
+function distribute(tab: number) {
+  const top = tabRoot(tab)
+  const state = activePages.get(tab)
+  if (!top || !state) return
+  const groups = new Map<Peer, Guard[]>()
   for (const peer of peers.values()) {
-    if (peer.tab === from.tab && peer !== from) {
-      peer.port.postMessage({ ...command, ...address(peer), requestId: '' })
-    }
+    if (peer.tab !== tab || !scopeOf(peer)) continue
+    // 顶层 SPA 切换地址不会重新连接子文档，下次点选前同步其顶层上下文。
+    if (peer.frame) bind(peer)
+    groups.set(peer, [])
   }
-  command.payload = {}
+  for (const target of state.targets) {
+    if (!target.fingerprint?.scope) continue
+    const copy = structuredClone(target)
+    const scope = copy.fingerprint.scope
+    scope.origin = top.url.origin
+    scope.pathPrefix = '/'
+    const destination = findFrame(top, scope)
+    if (destination) groups.get(destination)?.push(copy)
+  }
+  for (const [peer, targets] of groups) {
+    peer.port.postMessage({
+      kind: 'command',
+      method: 'policy.apply',
+      requestId: '',
+      ...address(peer),
+      payload: { targets, visit: state.visit },
+    })
+  }
 }
 
-function dispatch(command: Command, restoring = false) {
-  const { requestId, method } = command
-  const fail = (error: string) => {
-    if (!restoring) send({ kind: 'result', ...address(command), requestId, ok: false, error })
+function batch(from: Peer, command: Command) {
+  const source = relay
+  const { requestId } = command
+  pendingBatches.add(requestId)
+  function request<T>(to: Peer, method: string, payload: Payload) {
+    return new Promise<T>((resolve, reject) => {
+      const id = randomId()
+      const timeout = setTimeout(() => {
+        pendingRequests.delete(id)
+        reject(Error('DOCUMENT_TIMEOUT'))
+      }, 5500)
+      pendingRequests.set(id, {
+        from,
+        to,
+        method,
+        complete(message) {
+          clearTimeout(timeout)
+          if (!message.ok) reject(Error(message.error || 'COMMAND_FAILED'))
+          else resolve(message.value as T)
+        },
+      })
+      try {
+        to.port.postMessage({ kind: 'command', ...address(to), requestId: id, method, payload })
+      } catch (error) {
+        clearTimeout(timeout)
+        pendingRequests.delete(id)
+        reject(error)
+      }
+    })
   }
+  function finish(result: object) {
+    if (source !== relay) return
+    pendingBatches.delete(requestId)
+    if (!scopeOf(from)) result = { ok: false, error: 'DOCUMENT_GONE' }
+    send({ kind: 'result', ...address(from), requestId, ...result })
+  }
+  dispatchBatch(from, command, request).then(
+    (value) => finish({ ok: true, value }),
+    (error) =>
+      finish({ ok: false, error: error instanceof Error ? error.message : 'COMMAND_FAILED' }),
+  )
+}
+
+function dispatch(command: Command) {
+  const { requestId, method } = command
+  const fail = (error: string) =>
+    send({ kind: 'result', ...address(command), requestId, ok: false, error })
   if (!controlMethods.has(method)) return fail('UNKNOWN_METHOD')
   const from = peers.get(routeKey(command))
   if (!from || from.documentEpoch !== command.documentEpoch) return fail('STALE_DOCUMENT')
-
-  updateWatches(from, command, restoring)
-  const originalScope =
-    method === 'matcher.propose' ? structuredClone(command.payload?.fingerprint?.scope) : undefined
-  let to = selectDestination(from, command)
-  if (!to && ['replay.locate', 'replay.check', 'matcher.preview'].includes(method)) {
-    // 重定向可能以登录页替换整个根链。此时顶层只做登录判定，不执行定位。
-    command.routeUnavailable = true
-    to = from
+  if (pendingRequests.has(requestId) || pendingBatches.has(requestId))
+    return fail('DUPLICATE_REQUEST')
+  if (batchMethods.has(method)) return batch(from, command)
+  if (method === 'policy.apply') {
+    if (from.frame) return fail('TOP_FRAME_REQUIRED')
+    const url = command.payload?.url ?? from.url.href
+    const current = activePages.get(from.tab)
+    const visit = current?.url === url ? current.visit : randomId()
+    from.url = new URL(url)
+    activePages.set(from.tab, { visit, url, targets: command.payload?.targets ?? [] })
+    distribute(from.tab)
+    return send({ kind: 'result', ...address(from), requestId, ok: true, value: { ok: true } })
   }
-  if (!to) return fail(method === 'replay.perform' ? 'STALE_ACTION' : 'ROOT_UNAVAILABLE')
-  if (!restoring) {
-    if (pendingRequests.has(requestId)) return fail('DUPLICATE_REQUEST')
-    pendingRequests.set(requestId, { from, to, method, originalScope })
-    setTimeout(() => pendingRequests.delete(requestId), 30_000)
+  if (method === 'matcher.clear' || (method === 'matcher.block' && !command.payload?.enabled)) {
+    command.payload = {}
+    for (const peer of peers.values()) {
+      if (peer.tab === from.tab && peer !== from)
+        peer.port.postMessage({ ...command, ...address(peer), requestId: '' })
+    }
   }
-  to.port.postMessage({ ...command, ...address(to), requestId: restoring ? '' : requestId })
-}
-
-function restoreWatch(tab: number) {
-  const active = watches.get(tab)
-  const top = peers.get(routeKey({ tab, frame: 0 }))
-  if (active && top) dispatch({ ...structuredClone(active), ...address(top) }, true)
+  const scope = scopeFor(command.payload)
+  const originalScope = method === 'matcher.propose' && scope ? structuredClone(scope) : undefined
+  const to = scope ? findFrame(from, scope) : from
+  if (!to) return fail('ROOT_UNAVAILABLE')
+  pendingRequests.set(requestId, { from, to, method, originalScope })
+  setTimeout(() => pendingRequests.delete(requestId), 30000)
+  to.port.postMessage({ ...command, ...address(to) })
 }
 
 function receiveResult(peer: Peer, message: DocumentResult) {
   const entry = pendingRequests.get(message.requestId)
   if (!entry || entry.to !== peer) return
   pendingRequests.delete(message.requestId)
+  if (entry.complete) return entry.complete(message)
   if (entry.originalScope && message.ok) {
-    for (const candidate of message.value?.candidates ?? []) {
+    for (const candidate of message.value?.candidates ?? [])
       candidate.fingerprint.scope = entry.originalScope
-    }
   }
-  const token = message.value?.token
-  if (entry.method === 'replay.locate' && token) {
-    actionOwners.set(token, peer)
-    setTimeout(() => actionOwners.delete(token), ACTION_TTL_MS)
+  if (entry.method === 'capture.snapshot' && message.value && message.ok) {
+    const { rect } = message.value
+    if (peer.frame && scopeOf(peer)) {
+      message.value.url = entry.from.url.href
+      let frame = peer
+      while (rect && frame.parent && frame.via) {
+        rect.x += frame.via.x
+        rect.y += frame.via.y
+        frame = frame.parent
+      }
+    }
   }
   send({ ...message, ...address(entry.from) })
 }
@@ -157,16 +237,23 @@ function registerDocument(peer: Peer, epoch: string) {
   peer.documentEpoch = epoch
   peers.set(routeKey(peer), peer)
   announce(peer)
-  restoreWatch(peer.tab)
 }
-
 function registerChild(parent: Peer, link: Link) {
   if (!linkChild(parent, link)) return
-  // 新接入的文档可能补全多个后代的父链。
-  for (const peer of peers.values()) {
-    if (peer.tab === parent.tab && peer.frame) bind(peer)
-  }
-  restoreWatch(parent.tab)
+  for (const peer of peers.values()) if (peer.tab === parent.tab && peer.frame) bind(peer)
+  distribute(parent.tab)
+}
+
+function updateChild(parent: Peer, message: Link & { covered: boolean }) {
+  const child = [...peers.values()].find(
+    (peer) => peer.parent === parent && peer.documentEpoch === message.childEpoch,
+  )
+  if (!child?.via) return
+  child.via.x = message.x
+  child.via.y = message.y
+  if (child.covered === message.covered) return
+  child.covered = message.covered
+  child.port.postMessage({ kind: 'cover', covered: child.covered })
 }
 
 function connectDocument(peer: Peer) {
@@ -178,11 +265,17 @@ function connectDocument(peer: Peer) {
     switch (message.kind) {
       case 'link':
         return registerChild(peer, message)
+      case 'frame-state':
+        return updateChild(peer, message)
       case 'result':
         return receiveResult(peer, message)
       case 'event':
-        if (scopeOf(peer))
-          send({ kind: 'event', type: message.type, payload: message.payload, ...address(peer) })
+        if (!scopeOf(peer) && !['capture.cancelled', 'capture.error'].includes(message.type)) return
+        if (message.type === 'policy.status') {
+          peer.hits = message.payload.ids
+          return publishStatus(peer.tab)
+        }
+        send({ kind: 'event', type: message.type, payload: message.payload, ...address(peer) })
     }
   })
 }
@@ -190,7 +283,19 @@ function connectDocument(peer: Peer) {
 function connectRelay(port: chrome.runtime.Port) {
   relay = port
   port.onDisconnect.addListener(() => {
-    if (relay === port) relay = undefined
+    if (relay !== port) return
+    relay = undefined
+    for (const [requestId, entry] of pendingRequests)
+      entry.complete?.({ kind: 'result', requestId, ok: false, error: 'RELAY_DISCONNECTED' })
+    pendingRequests.clear()
+    pendingBatches.clear()
+    for (const peer of peers.values()) {
+      try {
+        peer.port.postMessage({ kind: 'revoke' })
+      } catch {
+        /* 页面已卸载。 */
+      }
+    }
   })
   port.onMessage.addListener((command: Command) => {
     if (port !== relay || command.kind !== 'command') return
@@ -212,9 +317,8 @@ function connectRelay(port: chrome.runtime.Port) {
 chrome.runtime.onConnect.addListener((port) => {
   const sender = port.sender
   if (!sender || sender.id !== chrome.runtime.id) return port.disconnect()
-  if (port.name === 'relay' && sender.url === chrome.runtime.getURL('relay.html')) {
+  if (port.name === 'relay' && sender.url === chrome.runtime.getURL('relay.html'))
     return connectRelay(port)
-  }
   if (
     port.name !== 'document' ||
     !sender.url?.match(/^https?:\/\//) ||

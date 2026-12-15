@@ -1,4 +1,5 @@
-import type { Evidence, Fingerprint } from '../contracts'
+import { dequal } from 'dequal/lite'
+import type { Evidence, FP } from '../contracts'
 import { invoke } from '../bridge'
 
 export function canPublish(evidence?: Evidence) {
@@ -16,12 +17,12 @@ export function sameEvidence(a: Evidence, b: Evidence) {
     a.contextRevision === b.contextRevision &&
     a.count === b.count &&
     a.decision === b.decision &&
-    JSON.stringify(a.items) === JSON.stringify(b.items)
+    dequal(a.items, b.items)
   )
 }
 
 /** Compare against a fresh query at confirmation time, even if no invalidation event arrived. */
-export async function recheckEvidence(fingerprint: Fingerprint, previous: Evidence) {
+export async function recheckEvidence(fingerprint: FP, previous: Evidence) {
   const current = await invoke<Evidence>('matcher.preview', { fingerprint })
   return canPublish(current) && sameEvidence(current, previous) ? current : undefined
 }

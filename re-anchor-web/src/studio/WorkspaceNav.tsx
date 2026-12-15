@@ -1,39 +1,26 @@
+import { CallHistory } from './CallHistory'
 import { Button, Select } from 'antd'
-import {
-  Anchor,
-  CircleAlert,
-  Library,
-  Layers3,
-  MousePointer2,
-  PlayCircle,
-  Settings2,
-} from 'lucide-react'
+import { Library, Layers3, MousePointer2, ShieldCheck, ListChecks, Settings2 } from 'lucide-react'
 
 import type { Environment } from '../contracts'
-import { label } from '../presentation'
 import { useStudio } from '../shared/hooks'
-import { standalone } from '../bridge'
-
-import type { PendingRun } from './useRunEvents'
-
 const views = [
   { id: 'browse', text: '浏览与采集', Icon: MousePointer2 },
-  { id: 'replay', text: '回放与自愈', Icon: PlayCircle },
-  { id: 'testing', text: '测试用例集', Icon: Library },
+  { id: 'policies', text: '访问策略', Icon: ShieldCheck },
+  { id: 'healing', text: '自愈待办', Icon: ListChecks },
+  { id: 'testing', text: '测试实验室', Icon: Library },
 ] as const
 export function Logo() {
   return (
     <div className="brand">
-      <span>
-        <Anchor size={21} strokeWidth={2.2} />
-      </span>
+      <img src="./re-anchor.png" alt="" width="35" height="35" />
       Re:Anchor
     </div>
   )
 }
 
 interface Props {
-  queue: PendingRun[]
+  queue: number
   envs: Environment[]
   onManage: () => void
   onSelect: (id: string) => void
@@ -42,12 +29,6 @@ interface Props {
 
 export function Navigation({ queue, envs, onManage, onSelect, onSelecting }: Props) {
   const { workspace, busy, switchTo, env } = useStudio()
-  const pendingTitle = queue
-    .map((item) => {
-      const environment = envs.find((e) => e.id === item.envId)?.name || ''
-      return [environment, item.name, label(item.blockedReason || 'PENDING')].join(' · ')
-    })
-    .join('\n')
   return (
     <header className="nav">
       <Logo />
@@ -62,17 +43,12 @@ export function Navigation({ queue, envs, onManage, onSelect, onSelecting }: Pro
           >
             <Icon size={17} />
             {text}
-            {id === 'replay' && queue.length > 0 && <sup title={pendingTitle}>{queue.length}</sup>}
+            {id === 'healing' && queue > 0 && <sup>{queue}</sup>}
           </button>
         ))}
       </nav>
       <div className="nav-tools">
-        {standalone && (
-          <span className="demo-label">
-            <CircleAlert size={13} />
-            本地演示
-          </span>
-        )}
+        <CallHistory />
         <Select
           prefix={<Layers3 size={15} />}
           value={env.id}

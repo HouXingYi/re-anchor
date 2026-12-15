@@ -35,12 +35,16 @@ function Get-Scalar {
     $result[0]
 }
 
-function Get-SnapshotKeys {
-    $entries = @(Invoke-Database 'mysql --protocol=socket -u ra_app -N -B re_anchor -e "SELECT LOWER(HEX(digest)) FROM snapshot_blob ORDER BY digest"')
-    foreach ($entry in $entries) {
-        if ($entry -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid snapshot digest in database.' }
-        $entry
+# Names are deliberately fixed. Never pass table names from a backup manifest to SQL.
+$BusinessTables = @('environment','access_policy','url_rule','protected_target','target_snapshot',
+                    'appearance_event','healing_todo','lab_sample','lab_report')
+function Get-Inventory {
+    $counts = [ordered]@{}
+    foreach ($table in $BusinessTables) {
+        $counts[$table] = Get-Scalar ('SELECT COUNT(*) FROM ' + $table)
     }
+    if ($counts.target_snapshot -ne $counts.protected_target) { throw 'Target and snapshot counts differ.' }
+    return $counts
 }
 
 function Get-FileDigest {
@@ -54,27 +58,21 @@ function Get-FileDigest {
 
 function Test-Batch {
     param([string]$Folder)
-    foreach ($path in @($Folder,(Join-Path $Folder 'snapshots'))) {
-        $dir = Get-Item -Force -LiteralPath $path
-        if (!$dir.PSIsContainer -or $dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a regular directory.' }
-    }
+    $dir = Get-Item -Force -LiteralPath $Folder
+    if (!$dir.PSIsContainer -or $dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a regular directory.' }
     $manifest = Join-Path $Folder 'manifest.json'
     $null = Get-FileDigest $manifest
     $batch = Get-Content -Raw -LiteralPath $manifest -Encoding UTF8 | ConvertFrom-Json
-    if ($batch.format -ne 1 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -notmatch '^[0-9.]+$' -or
+    if ($batch.format -ne 2 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -cne '5' -or
         $batch.dumpSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         (Get-FileDigest (Join-Path $Folder 're_anchor.sql')) -cne $batch.dumpSha256) { throw 'Invalid manifest or SQL checksum.' }
     foreach ($service in 'server','db','agent') {
         if ($batch.images.$service.id -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Invalid image inventory.' }
     }
-    if ($batch.snapshots -isnot [array]) { throw 'Invalid snapshot inventory.' }
-    $keys = @{}
-    foreach ($key in $batch.snapshots) {
-        if ($key -cnotmatch '^[a-f0-9]{64}$' -or $keys.ContainsKey($key)) { throw 'Invalid or duplicate snapshot identifier.' }
-        $keys[$key] = $true
-        if ((Get-FileDigest (Join-Path $Folder "snapshots/$key.json")) -cne $key) { throw 'Snapshot checksum mismatch.' }
+    foreach ($table in $BusinessTables) {
+        if ($batch.counts.$table -notmatch '^[0-9]+$') { throw 'Invalid table row count in manifest.' }
     }
-    if (@(Get-ChildItem -Force -LiteralPath (Join-Path $Folder 'snapshots')).Count -ne $keys.Count) { throw 'Unexpected snapshot files.' }
+    if ($batch.counts.target_snapshot -ne $batch.counts.protected_target) { throw 'Target and snapshot counts differ.' }
     return $batch
 }
 
@@ -89,7 +87,5 @@ function Assert-FreshProject {
         if (@(Invoke-Engine $options).Count) { throw "Target project already contains a $kind. Restore refused." }
     }
     $volumes = @(Invoke-Engine @('volume','ls','--format','{{.Name}}'))
-    foreach ($volume in 'mysql_data','snapshots') {
-        if ($volumes -contains ($Name + '_' + $volume)) { throw 'Target volume already exists. Restore refused.' }
-    }
+    if ($volumes -contains ($Name + '_mysql_data')) { throw 'Target volume already exists. Restore refused.' }
 }

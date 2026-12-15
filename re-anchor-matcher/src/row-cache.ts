@@ -13,7 +13,7 @@ function dependsOnOtherRows(plan: Plan) {
   return features.some((feature) => !localFeatures.has(feature.kind))
 }
 
-/** 每个观察订阅单独保存已证明的行。事件路径、发布验证与回放绝不读取缓存。 */
+/** 每个观察订阅单独保存已证明的行。事件路径和确认预览绝不读取缓存。 */
 export class RowCache {
   private records = new WeakMap<Boundary, Hit>()
   private area?: Boundary

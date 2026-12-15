@@ -2,7 +2,7 @@ import { BrowserWindow } from 'electron'
 import assert = require('node:assert/strict')
 import { Page } from './browser'
 import { BrowserProfile, partition } from './profile'
-import { Input, until } from './common'
+import { Input, until, sleep } from './common'
 import { startFixtures, baseline, runCases } from './lab'
 
 function fixtureOrigin(page: Pick<Page, 'wc'>) {
@@ -17,9 +17,8 @@ function fixtureOrigin(page: Pick<Page, 'wc'>) {
   return url.origin
 }
 
-// Only the local test fixture uses debug input. The real replay goes through
-// the extension, including fresh single-use grants and post-action checks.
-export async function click(page: Pick<Page, 'wc'>, selector: string, depth = 0) {
+// 仅模拟用户在本地夹具上的输入。
+export async function click(page: Pick<Page, 'wc'>, selector: string, depth = 0, clickCount = 1) {
   fixtureOrigin(page)
   const cdp = page.wc.debugger
   if (!cdp.isAttached()) {
@@ -28,11 +27,12 @@ export async function click(page: Pick<Page, 'wc'>, selector: string, depth = 0)
   }
   // A hidden WebContentsView may not receive an animation frame. Wait for
   // first layout once per document, never for an operation's success.
-  await page.wc.executeJavaScript(`window.fixturePaint ??= new Promise(done=>{
+  const firstPaint = `window.fixturePaint ??= new Promise(done=>{
     setTimeout(()=>done(false),400)
     requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)))
-  })`)
+  })`
   let frame = page.wc.mainFrame
+  await frame.executeJavaScript(firstPaint)
   let x = 0,
     y = 0
   for (let i = 0; i < depth; i++) {
@@ -44,7 +44,9 @@ export async function click(page: Pick<Page, 'wc'>, selector: string, depth = 0)
     x += offset.x
     y += offset.y
     frame = frame.frames[0]
-    assert.equal(new URL(frame.url).hostname, '127.0.0.1')
+    assert.ok(['127.0.0.1', 'localhost'].includes(new URL(frame.url).hostname))
+    // Cross-process frames paint independently of the top document.
+    await frame.executeJavaScript(firstPaint)
   }
   const pt = (await frame.executeJavaScript(`(() => {
     let root=document,el
@@ -63,152 +65,104 @@ export async function click(page: Pick<Page, 'wc'>, selector: string, depth = 0)
       y: y + pt.y,
       button: 'left',
       buttons: type === 'mousePressed' ? 1 : 0,
-      clickCount: 1,
+      clickCount,
     })
   }
 }
 
-export async function recordPath(page: Page, events: Input[]): Promise<Input[]> {
-  await page.navigate(fixtureOrigin(page) + '/')
-  const start = events.length
-  const steps = () =>
-    events
-      .slice(start)
-      .filter((e) => e.type === 'capture.step')
-      .map((e) => e.payload)
-  const actions = ['pending', 'store', 'page2', 'more', 'details', 'package', 'expand']
-  await page.command('capture.start')
-  try {
-    for (const [index, action] of actions.entries()) {
-      const selector =
-        '[data-act="' + action + '"]' + (action === 'more' ? '[data-order-id$="1042"]' : '')
-      await click(page, selector)
-      const step = await until(() => steps()[index], 3500, '未收到步骤 ' + action)
-      assert.equal(step.action, 'click')
-      assert.equal(step.after.length, 1)
-      assert.notEqual(step.after[0].kind, 'loaded', '需要具体步骤断言 ' + action)
-      assert.equal((await page.command('replay.check', { assertion: step.after[0] })).passed, true)
-    }
-  } finally {
-    await page.command('capture.stop')
-  }
-  assert.equal(steps().length, 7)
-  assert.equal(steps()[3].locator.identity.expected, 'SO-20261128-1042')
-  return steps()
+async function pick(page: Page, events: Input[], selector: string, depth = 0) {
+  const index = events.length
+  await page.command('capture.pick')
+  await click(page, selector, depth)
+  const event = await until(() =>
+    events.slice(index).find((e) => e.type === 'capture.picked' || e.type === 'capture.error'),
+  )
+  assert.equal(event.type, 'capture.picked', JSON.stringify(event.payload))
+  return event.payload
 }
 
 export async function test() {
   const site = await startFixtures(0)
   const profile = new BrowserProfile('smoke')
   const win = new BrowserWindow({ show: false, width: 1250, height: 1100 })
+  const events: Input[] = []
   try {
     await profile.open()
-    const local = partition('smoke')
-    const secondary = partition('other')
-    await local.cookies.set({
-      url: site.origin,
-      name: 'store',
-      value: 'north',
-      expirationDate: Date.now() / 1000 + 3600,
-    })
-    await secondary.cookies.set({
-      url: site.origin,
-      name: 'store',
-      value: 'south',
-      expirationDate: Date.now() / 1000 + 3600,
-    })
-    assert.equal((await local.cookies.get({ url: site.origin, name: 'store' }))[0].value, 'north')
-    assert.equal(
-      (await secondary.cookies.get({ url: site.origin, name: 'store' }))[0].value,
-      'south',
-    )
-    await secondary.clearStorageData()
-    assert.equal((await local.cookies.get({ name: 'store' })).length, 1)
-    assert.equal((await secondary.cookies.get({ name: 'store' })).length, 0)
-    console.log('同站点两环境的合成 Cookie 互不影响，单独清除通过')
-    const events: Input[] = []
-    const page = new Page(profile, false, (type, payload) => events.push({ type, payload }))
+    const page = new Page(profile, (type, payload) => events.push({ type, payload }))
     win.contentView.addChildView(page.view)
     page.view.setBounds({ x: 0, y: 0, width: 1170, height: 1050 })
     await page.bind(site.origin)
-    const steps = await recordPath(page, events)
-    await page.navigate(site.origin + '/?case=reorder')
-    for (const step of steps) {
-      const { token, decision } = await page.command('replay.locate', { locator: step.locator })
-      assert.equal(decision, 'matched', step.intent)
-      await page.command('replay.perform', { token, action: step.action, value: step.value })
-      for (const assertion of step.after) {
-        assert.equal((await page.command('replay.check', { assertion })).passed, true, step.intent)
-      }
+    const origin = site.origin
+    const url = origin + '/orders?ready=1#loaded'
+    const query = (script: string) => page.wc.executeJavaScript(script)
+    await page.navigate(url)
+    const selector = '[data-item] .item-edit'
+    const picked = await pick(page, events, selector)
+    const fp = picked.fingerprint
+    const match = await page.command('matcher.preview', { fingerprint: fp })
+    assert.equal(match.decision, 'matched')
+    const snapshot = await page.command('capture.snapshot', { fingerprint: fp })
+    assert.equal(snapshot.expected.length, match.count)
+    assert.ok(snapshot.viewport?.startsWith('data:image/jpeg;base64,'))
+    assert.ok(snapshot.crop?.startsWith('data:image/jpeg;base64,'))
+    assert.ok(!snapshot.html.includes('<script'))
+    const sample = await runCases(origin, { snapshot, fingerprint: fp })
+    assert.equal(sample.passed, true, JSON.stringify(sample).slice(0, 450))
+    await page.command('matcher.clear')
+    console.log('点选、DOM 冻结、截图、快照重定位通过', sample.actual)
+    for (const mask of ['transparent', 'overlay', 'blur'] as const) {
+      const start = events.length
+      page.policies(() => [
+        {
+          id: 'edit',
+          enabled: true,
+          ruleId: 'a',
+          pattern: '.*',
+          name: '编辑',
+          mask,
+          url,
+          revision: 1,
+          visits: 0,
+          hits: 0,
+          fingerprint: fp,
+          appearance: { kind: 'page' },
+        },
+      ])
+      await sleep(250)
+      await click(page, selector)
+      await sleep(70)
+      assert.equal(await query('document.body.dataset.callbacks'), undefined, mask)
+      if (mask === 'transparent')
+        assert.ok(events.slice(start).some((e) => e.type === 'policy.observation' && e.payload.hit))
     }
-    console.log('录制七步、换序后回放与动作后断言通过')
-    const fingerprint = baseline(site.origin, 'baseline')
-    const preview = await page.command('matcher.preview', { fingerprint })
-    assert.equal(preview.count, 3)
-    await page.command('capture.start')
-    await page.command('capture.pick')
-    await click(page, '.item-edit')
-    const pick = await until(
-      () => events.find((e) => e.type === 'capture.picked')?.payload,
-      3500,
-      '缺少点选结果',
-    )
-    assert.ok(pick.candidates.length >= 2)
-    assert.equal(pick.fingerprint.identity.expected, 'PO-110')
-    assert.equal(await page.wc.executeJavaScript('document.body.dataset.callbacks'), undefined)
-    await page.command('capture.stop')
-    const snapshot = await page.command('capture.snapshot', { fingerprint })
-    const check = await runCases(site.origin, { fingerprint, snapshot })
-    assert.ok(!Array.isArray(check))
-    assert.equal(check.actual.length, 3)
-    await page.command('matcher.block', { enabled: true, fingerprint })
-    await click(page, '.item-edit')
-    await click(page, '.address-card button')
-    assert.equal(await page.wc.executeJavaScript('document.body.dataset.callbacks'), '["address"]')
-    await page.command('matcher.block', { enabled: false })
-    console.log('预览、采集、静态样本、拦截验证通过')
-
-    await page.navigate(site.origin + '/frame')
-    await until(
-      () =>
-        [...profile.routes.values()].filter((r) => r.tab === page.tab).length === 3
-          ? true
-          : undefined,
-      6000,
-      '子文档未连接',
-    )
-    const begin = events.length
-    await page.command('capture.pick')
-    const deepButton = '#goods>>>.inner>>>.item-edit'
-    await click(page, deepButton, 2)
-    const nested = await until(
-      () => events.slice(begin).find((e) => e.type === 'capture.picked')?.payload,
-      3500,
-      '嵌套点选没有结果',
-    )
-    const group = nested.candidates[1].fingerprint
-    assert.deepEqual(
-      group.scope.roots.map((hop: Input) => hop.kind),
-      ['frame', 'frame', 'openShadow', 'openShadow'],
-    )
-    assert.equal((await page.command('matcher.preview', { fingerprint: group })).count, 3)
-    await page.command('matcher.block', { enabled: true, fingerprint: group })
-    await click(page, deepButton, 2)
-    await until(
-      () => events.slice(begin).find((e) => e.type === 'matcher.blocked'),
-      3500,
-      '未拦截嵌套页面',
-    )
-    await page.command('matcher.block', { enabled: false })
-    const nestedLocator = await page.command('replay.locate', { locator: nested.fingerprint })
-    await page.command('replay.perform', { token: nestedLocator.token, action: 'click' })
+    page.policies(() => [])
+    await sleep(180)
+    await click(page, selector)
+    await until(async () => await query('document.body.dataset.callbacks'))
+    console.log('三种策略屏蔽与不停页解除通过')
+    await page.navigate(origin + '/navigation')
+    await click(page, '#named')
+    await until(() => page.wc.getURL().includes('/orders?ready=1') || undefined)
+    await until(() => !page.wc.isLoading() || undefined)
+    await page.navigate(origin + '/site-frame')
+    await sleep(350)
+    const nested = await pick(page, events, '#goods>>>.inner>>>' + selector, 2)
+    assert.equal(nested.fingerprint.scope.roots.filter((r: Input) => r.kind === 'frame').length, 2)
     assert.equal(
-      await page.wc.mainFrame.frames[0].frames[0].executeJavaScript(
-        'document.body.dataset.callbacks',
-      ),
-      '["CB-201"]',
+      nested.fingerprint.scope.roots.filter((r: Input) => r.kind === 'openShadow').length,
+      2,
     )
-    console.log('双层跨源框架与双层开放组件的点选、预览、屏蔽、解除与受控动作通过')
+    const preview = await page.command('matcher.preview', { fingerprint: nested.fingerprint })
+    assert.equal(preview.decision, 'matched')
+    const frozen = await page.command('capture.snapshot', { fingerprint: nested.fingerprint })
+    const offline = await runCases(origin, { snapshot: frozen, fingerprint: nested.fingerprint })
+    assert.ok(offline.passed, JSON.stringify(offline).slice(0, 450))
+    console.log('具名新标签、嵌套跨源 iframe 与开放组件通过')
+    const baselineReport = await runCases(origin, {
+      fixture: 'baseline',
+      fingerprint: baseline(origin, 'baseline'),
+    })
+    assert.ok(baselineReport.passed)
   } finally {
     profile.close()
     win.destroy()

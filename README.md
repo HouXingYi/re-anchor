@@ -1,99 +1,70 @@
 # Re:Anchor
 
-Electron 内置浏览器中的元素采集、实时识别与回放维护工具。首版面向单机环境。业务页面的登录态保存在本机浏览器分区，产品本身没有账号系统。
+在 Electron 内置浏览器直接描述目标，或用鼠标点选。手动配置和 AI 对话修改同一份草稿，可以交替操作、撤销和重做。确认高亮后保存，启用策略即可在日常浏览时限制交互。页面发生变化时，用户可以打开原页面，对照历史快照发起 AI 修复。
 
-[执行计划](docs/execution-plan.md) · [实测范围](docs/implementation-status.md) · [PRD](docs/prd.md) · [技术设计](docs/technical-design.md) · [接口契约](contracts/README.md)
+[产品需求](docs/product-requirements.md) · [PRD](docs/prd.md) · [离线交互原型](docs/prototype/index.html) · [技术设计](docs/technical-design.md) · [重构计划](docs/execution-plan.md) · [验证记录](docs/implementation-status.md) · [接口](contracts/README.md)
 
-## 在 Windows 运行
+## 在 Windows 启动
 
-在项目根目录使用 PowerShell。需要已初始化 Linux 虚拟机的 Podman、Node.js 22.12 以上、pnpm 10、Java 21、Maven 3.9、Python 3.11 至 3.13 和 uv。首次运行需要下载依赖和 MySQL 镜像。
+需要 Node.js 22.12+、pnpm 10、Java 21、Maven、uv 和 Podman。根目录执行以下命令，脚本会准备前端、扩展、Python Agent、Java 服务和本机 MySQL。
 
 ```powershell
 .\deploy\start.ps1
 ```
 
-启动器构建桌面和服务端，先在临时 MySQL 上跑 Java 测试，再启动持久数据库、Java 和 Python，最后打开 Electron。已有构建且没有修改源码时可以运行 `.\deploy\start.ps1 -SkipBuild`。只运行 `pnpm start` 会假定服务端已启动。
+已完成构建时可用 `pnpm local`。点击窗口关闭按钮可收起至托盘，右键托盘菜单可彻底退出。改过代码后先退出，再重新构建。Windows 便携版只包含桌面工作台和内置站点，需要本地业务服务。
 
-| 组件 | 本机地址 | 生命周期 |
-| --- | --- | --- |
-| Podman 容器 `re-anchor-mysql` | `127.0.0.1:13316`，数据库 `re_anchor`，用户 `ra_app` | 默认保留容器和卷 `re-anchor-mysql-data`。单独启停用 `pnpm db:start` 和 `pnpm db:stop`。 |
-| Spring Boot | `127.0.0.1:18080` | 启动时自动执行 Flyway 迁移，快照文件保存在 `.local/app/data/snapshots`。 |
-| Python Agent | `127.0.0.1:18001` | 与 Java 一起随本次桌面会话退出。只有它访问模型接口。 |
+**旧数据处理**　V5 迁移首次执行时清除本项目旧环境和历史业务记录。不会从原任务自动生成访问策略。后续重启保留新数据。已部署旧环境的其他使用者请在升级前自行评估数据保留要求。
 
-首次启动自动生成本机数据库口令与 Podman Secret。用数据库客户端连接时，业务账户口令取自 `.secrets/mysql-app`。请保留该目录及对应卷，勿提交或分享。旧版本的 H2 文件仍在原处，启动器不会自动导入历史数据。备份时应同时保留 MySQL 数据、对应凭据和快照文件。浏览器登录状态由 Electron 的本地分区单独管理。
+| 组件 | 默认地址或位置 |
+| --- | --- |
+| 桌面浏览器 | 启动时打开本地履约示例，默认 http://127.0.0.1:4173/ ，端口被占用时换用空闲端口 |
+| MySQL 8.4 | Podman 容器 `re-anchor-mysql`，回环端口 13316，数据库 `re_anchor` |
+| Spring Boot | http://127.0.0.1:18080/health |
+| Python Agent | http://127.0.0.1:18001/health |
+| Kimi | 将单行密钥放在 `.secrets/kimi.key`。仅 Python 读取。默认模型 `kimi-k3.1-pro`，可用 `RA_MODEL_ID` 指定兼容模型 |
 
-### 启用 Kimi
+配置外部模型后，发送对话、主动自愈和单独询问 AI 会使用模型额度。鼠标点选、调整配置和高亮不调用 AI。请求包含网址、意图、页面结构摘要和实际截图，可能包含可见的账号或业务数据。日常匹配和本地回归不调用模型。无密钥可通过本地候选采集。设置 `$env:RA_MODEL_MODE='fixture'` 后用 `pnpm local` 可使用固定模拟结果，恢复时移除此环境变量。`pnpm check:kimi` 只查询模型列表。
 
-把 **Kimi 国内开放平台的 API Key** 写入项目根目录的 `.secrets/kimi.key`。文件只写一行原始密钥，不带引号、变量名或 `Bearer` 前缀。默认使用 [Kimi K3.1 Pro](https://platform.kimi.com/docs/models)，详见 [Agent 配置与数据范围](re-anchor-agent/README.md)。
+## 核对一次 AI 配置
 
-```powershell
-notepad .\.secrets\kimi.key
-# 可选，查询当前账户可见的模型，不提交推理内容
-pnpm check:kimi
-Invoke-RestMethod http://127.0.0.1:18001/health
-```
+发送对话后，先检查当前网址与模型建议是否匹配，再用本地引擎预检目标。未通过时保留原草稿、输入和撤销记录。可以补充说明后重发，无需重新点选。停留在屏蔽预览时可点「恢复高亮」回到核对视图。
 
-保存后，Agent 下次请求会重新读取配置。切回工作台后会自动刷新「手动模式」或「外部模型」标记。`external` 表示启用了外部调用，密钥权限和余额需要在实际请求时验证。空文件显示 `off`，此时仍可以手工采集、预览和回放。只有自动检查或显式设置 `RA_MODEL_MODE=fixture` 时才使用固定响应。
+右上角的「AI 记录」可查看本机最近 100 次分析。先看模型服务是否响应，再看建议是否通过本地验证。用供应商的请求 ID 核对平台用量。本地编号和回答 ID 各自独立。没有取到的 Token 数不会按零计算。点击、手动编辑、归档回答检查均不发模型请求。
 
-## 用一笔模拟订单走通流程
+## 三分钟主流程
 
-1. 在「浏览与采集」点「履约示例」，将左侧模拟版本设为「初始版本」，再点右侧「开始录制」。按顺序操作「待发货 → 北岸直营店 → 2 → 订单尾号 1042 的更多 → 查看详情 → 包裹明细 → 包裹 01」。
-2. 点右侧「点选目标」，选择商品行内的「编辑」。用「整组，含新增」确认意图。核对高亮覆盖 CB-201、CH-065、PO-110 三件商品并排除收货信息，再确认发布 V1。
-3. 点「体验屏蔽」，尝试商品和收货信息两个「编辑」按钮。关闭屏蔽后可点「保存现场」，独立标注上述三个商品编号，检查脱敏结构并保存。
-4. 进入「回放与自愈」，用「手动复验」核对路径并授权。回放占用独立视图，运行期间不能切换到运营页面。只执行七个前置动作，最终目标仅验证。月度检查需要单独授权，到期时仅在回放区执行，错过多个周期只补一次。
-5. 返回浏览页，把示例页顶部的「模拟版本」切到「样式改名」再复验，观察本地恢复。同样切到「结构改版」让原定位条件失效。核对对象仍在后分析候选，高亮预览并提交待验证，再授权全路径复验。审核通过后才发布 V2。回退会追加版本，保留历史。切回初始版本再重新采集。
-6. 「测试用例集」提供可复位的内置场景和已保存现场。批量报告会区分对象是否一致、原始 CSS、还原结果和耗时。强改版与行内歧义会保留未通过结果，用于检查修复与拒绝误选。模拟版本只影响同一浏览器分区中的履约示例，不修改独立回归场景。
+1. 在「浏览与采集」打开履约示例。点「点选目标」，点网页的「待发货」，确认橙框只包住这个按钮。也可直接向 AI 发送「屏蔽待发货和北岸直营店」，核对两个独立目标，再说「改成模糊屏蔽」。撤销、重做会同步更新配置和高亮。
+2. 选择透明屏蔽，保存到新策略。此时仍能操作网页。到「访问策略」启用该策略，返回原页点击「待发货」，应看到限制提示。关闭策略后按钮恢复，无需刷新。
+3. 点目标名查看截图和静态快照，另存为测试用例。在「测试实验室」选择真实采集，核对预期和实际节点。
+4. 在目标行点「AI 自愈」。手动进入需要的页面状态后点「开始 AI 自愈」，核对报告和高亮。拒绝不写入。确认后，目标指纹与快照一起替换，实验室多出一条修复前后的用例。
 
-履约站点默认是 `http://127.0.0.1:4173/`。内置测试服务占用的端口发生冲突时，桌面会选择空闲端口。持久任务按来源匹配，若端口改变，请恢复原端口或重新采集。模拟版本切换会刷新页面，建议在录制之前或发布之后操作。
+要复核视频页范围，在「测试实验室」打开「AI 无点选专项」，选择「普通视频范围与分 P」，点「检查归档回答」。查看重新匹配结果和 10 个网址示例，无需配置密钥。
 
-## 可选的全容器部署
+要测试动态列表，可打开示例的 `/?case=baseline&ready=1`。点商品行里的编辑按钮，选择每行同类对象，确认高亮不含收货信息中的同名按钮。用匹配不同 case 参数的 URL 正则验证换序与新增行，例如 `^http://127\.0\.0\.1:4173/\?case=(baseline|reorder|growth)&ready=1$`。使用其他端口时相应修改。
 
-日常使用只需上面的 Podman 入口。若希望把 Java 和 Python 一起装入容器，先退出本机工作台，避免占用相同端口。此方案使用单独的数据库和快照卷。安装支持 Linux 容器的 Docker Compose 后，在根目录运行以下命令。
+## 验证
 
 ```powershell
-.\deploy\compose\initialize.ps1
-docker compose -f deploy/compose/compose.yaml config --quiet
-docker compose -f deploy/compose/compose.yaml up -d --build --wait
-pnpm install --frozen-lockfile
-pnpm --filter @re-anchor/desktop exec install-electron
-pnpm dev
+pnpm --filter @re-anchor/testing exec playwright install chromium
+pnpm test
+pnpm typecheck
+pnpm smoke
+uv run --project re-anchor-agent --frozen pytest re-anchor-agent/tests
+pnpm check:server
+pnpm check:local
 ```
 
-`initialize.ps1` 只补缺失的密钥文件。已有卷继续使用原口令，需妥善保存 `deploy/compose/secrets`。Compose 只向本机发布 Java 端口，MySQL 和 Python 通过内部服务名访问。退出桌面时容器继续运行，使用 `docker compose -f deploy/compose/compose.yaml down` 停止。保留数据库和快照卷。
-
-Compose 同样挂载根目录的 `.secrets/kimi.key`，默认自动检测。固定响应可设 `RA_MODEL_MODE=fixture`，真实调用见 [Agent 说明](re-anchor-agent/README.md)。修改后需重新创建 Agent 容器。模型不可用时仍可手动录制、调整、预览和使用本地匹配。
-
-容器卷的备份和恢复见[维护说明](deploy/compose/BACKUP.md)。备份包含数据库与关联快照，不含浏览器登录态。
+`pnpm check:server` 和 `pnpm check:local` 使用独立临时 MySQL，后者还使用模拟模型和临时浏览器配置。首次可直接用 `.\deploy\start.ps1 -Check`。单独使用示例站点可执行 `pnpm fixtures`。部署参考 [服务说明](re-anchor-server/README.md) 和 [备份恢复](deploy/compose/BACKUP.md)。
 
 ## 工程入口
 
-| 目录 | 作用 |
+| 目录 | 负责内容 |
 | --- | --- |
-| [re-anchor-web](re-anchor-web/README.md) | React、Vite、Ant Design 工作台 |
-| [re-anchor-desktop](re-anchor-desktop/README.md) | Electron 主进程、分区、中继、回放控制 |
-| [re-anchor-extension](re-anchor-extension/README.md) | 内置 MV3，多文档采集、屏蔽与受控动作 |
-| [re-anchor-matcher](re-anchor-matcher/README.md) | 独立 TypeScript SDK，指纹校验、精确匹配和本地恢复 |
-| [re-anchor-server](re-anchor-server/README.md) | Spring Boot、MyBatis-Plus、Flyway、MySQL |
-| [re-anchor-agent](re-anchor-agent/README.md) | FastAPI、Pydantic AI、结构化模型返回 |
-| [re-anchor-testing](re-anchor-testing/README.md) | 合成站点、快照重建与 Playwright 回归 |
-
-## 验证与构建
-
-```powershell
-# 首次运行浏览器回归时安装 Playwright Chromium
-pnpm --filter @re-anchor/testing exec playwright install chromium
-pnpm format:check
-pnpm typecheck
-pnpm test
-pnpm smoke
-uv run --directory re-anchor-agent --frozen ruff check app tests
-uv run --directory re-anchor-agent --frozen python -m pytest -q
-pnpm check:server
-.\deploy\start.ps1 -Check
-pnpm package:win
-node deploy/local.mjs --check-package
-```
-
-`pnpm check:server` 在临时 MySQL 上执行 Maven 打包和测试。`-Check` 使用独立临时 MySQL 数据库、浏览器配置和固定模型，跑完整回放、修复和真实桌面界面。`pnpm test` 覆盖五个 TypeScript 工程。`pnpm smoke` 无需后端。`pnpm package:win` 生成未签名的 Windows 便携目录。当前验证环境与限制详见[验收记录](docs/implementation-status.md)。
-
-使用真实业务站点前，请逐条核对授权动作和输入内容。即使有风险提示，前置动作仍可能改变业务数据。结果未决时先到业务系统核实，避免重发。静态样本可能含业务文本和标识，保存前需要人工检查。单机服务没有多用户鉴权，请保留回环地址绑定。
+| [re-anchor-web](re-anchor-web/README.md) | React 四工作区及交互 |
+| [re-anchor-desktop](re-anchor-desktop/README.md) | Electron 主进程、视图、原生截图和实验室隔离 |
+| [re-anchor-extension](re-anchor-extension/README.md) | 内置扩展、跨框架通信、采集、实时屏蔽和出现条件 |
+| [re-anchor-matcher](re-anchor-matcher/README.md) | 无网络依赖的 TypeScript 元素匹配 SDK |
+| [re-anchor-server](re-anchor-server/README.md) | Java 业务 API、事务及 Flyway |
+| [re-anchor-agent](re-anchor-agent/README.md) | 多模态分析与结构化建议 |
+| [re-anchor-testing](re-anchor-testing/README.md) | 合成站点、静态快照验证、浏览器测试 |

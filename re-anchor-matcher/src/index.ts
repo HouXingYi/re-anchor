@@ -4,6 +4,7 @@ import type { Delta, Mode, Plan, RootAdapter } from './types.js'
 export * from './types.js'
 export { compile, sdkVersion, MatcherError } from './compiler.js'
 export { createDOMAdapter } from './adapter.js'
+export { resolveRegion } from './scope.js'
 export { accessibleName, roleOf, visible, satisfies as matchesFeature } from './dom.js'
 
 export async function query(plan: Plan, root: RootAdapter, mode: Mode = 'verify') {

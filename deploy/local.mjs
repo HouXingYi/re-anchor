@@ -1,6 +1,7 @@
 // Regular runs reuse the development database. Checks own a disposable MySQL container.
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -57,7 +58,6 @@ function startBusiness(port, agentPort, db) {
     SPRING_DATASOURCE_USERNAME: db.username,
     RA_DB_PASSWORD_FILE: db.passwordFile,
     RA_AGENT_URL: 'http://127.0.0.1:' + agentPort,
-    RA_SNAPSHOT_DIR: join(local, 'data', 'snapshots'),
   })
 }
 
@@ -78,10 +78,36 @@ async function runDesktop(serverPort) {
   }
 }
 
+// 端口占用不代表一定是本应用。只有 Electron 通知了已有实例，才视为唤醒成功。
+function activateDesktop() {
+  if (!existsSync(join(desktopDirectory, 'dist', 'tray.js'))) return false
+  const electron = createRequire(join(desktopDirectory, 'package.json'))('electron')
+  const probe = spawnSync(electron, ['.', '--ra-activate-only'], {
+    cwd: desktopDirectory,
+    windowsHide: true,
+    timeout: 8000,
+  })
+  return probe.status === 0
+}
+
 async function main() {
+  const probeOnly = process.argv.includes('--activate-only')
+  let serverPort
+  try {
+    serverPort = await availablePort(isolated ? 0 : 18080)
+  } catch (error) {
+    if (!isolated && activateDesktop()) {
+      console.log('已唤醒正在运行的 Re:Anchor 工作台。')
+      return
+    }
+    throw error
+  }
+  if (probeOnly) {
+    process.exitCode = 2
+    return
+  }
   mkdirSync(local, { recursive: true })
   if (!isolated) prepareKeyFile()
-  const serverPort = await availablePort(isolated ? 0 : 18080)
   const agentPort = await availablePort(isolated ? 0 : 18001)
   const database = await startDatabase({ isolated })
   try {

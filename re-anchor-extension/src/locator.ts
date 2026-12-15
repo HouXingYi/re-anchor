@@ -16,6 +16,7 @@ import {
   stableId,
 } from './anchors'
 import { isSensitive, safeText } from './controls'
+import { linkCandidates, mediaLabel } from './links'
 
 import type { Candidate } from './strategies'
 
@@ -105,13 +106,14 @@ function groupCandidate(
 
 export function generate(el: Element) {
   if (isSensitive(el)) throw Error('SENSITIVE_CONTROL')
-  const label = safeText(accessibleName(el))
+  const isLink = el.matches('a[href],[role=link]')
+  const label = safeText((isLink ? mediaLabel(el) : undefined) ?? accessibleName(el))
   const role = roleOf(el)
   const title = label || role
   const roots = shadowPath(el)
   const action = actionKeys.find((key) => safeAttr(el.getAttribute(key) || ''))
   const context = rowContext(el)
-  const css = controlSelector(el, !!context, action)
+  const css = isLink ? el.localName : controlSelector(el, !!context, action)
   const selector = context
     ? [context.regionCss, attr(context.key, context.value), css].filter(Boolean).join(' ')
     : css
@@ -141,6 +143,16 @@ export function generate(el: Element) {
       empty: 'reject',
     },
   }
+  if (isLink) {
+    const candidates = linkCandidates(el, single, label)
+    const fingerprint = candidates[0]?.fingerprint ?? single
+    return {
+      intent: fingerprint.intent,
+      fingerprint,
+      candidates,
+      summary: '链接，按区域、控件结构和可核验的页面特征定位。',
+    }
+  }
   const candidates: Candidate[] = [
     {
       name: '指定元素',
@@ -151,6 +163,28 @@ export function generate(el: Element) {
     },
   ]
   if (context) candidates.push(groupCandidate(single, title, context.css, css))
+  else {
+    const unit = el.parentElement?.closest('tr,article,li,[role=row],[role=listitem]')
+    const container = unit?.parentElement
+    if (unit && container) {
+      const kind = unit.localName
+      const siblings = [...container.children].filter((row) => row.localName === kind)
+      if (siblings.length > 1) {
+        try {
+          const regionCss = anchor(container)
+          const scoped: FingerprintV1 = {
+            ...single,
+            region: { css: regionCss, cardinality: 'one' },
+            units: { css: kind },
+            verify: { ...single.verify, ready: 'regionVisible' },
+          }
+          candidates.push(groupCandidate(scoped, title, kind, controlSelector(el, true, action)))
+        } catch {
+          // 多个列表无法区分时不把同名控件跨区域合并。
+        }
+      }
+    }
+  }
   return {
     intent: single.intent,
     fingerprint: single,

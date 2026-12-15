@@ -71,7 +71,7 @@ export function Mode({ value }: { value?: string }) {
   if (value === 'fixture') return <span className="badge">本地样例</span>
   if (value === 'external' || value === 'live')
     return (
-      <span className="badge" title="分析时会将脱敏摘要发给外部模型">
+      <span className="badge" title="分析会发送页面信息与截图至外部模型">
         外部模型
       </span>
     )

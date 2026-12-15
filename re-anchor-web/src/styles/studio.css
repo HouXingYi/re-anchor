@@ -29,15 +29,9 @@
   gap: 10px;
   white-space: nowrap;
 }
-.brand > span {
-  display: grid;
-  place-items: center;
-  width: 33px;
-  height: 33px;
-  border-radius: 9px;
-  color: white;
-  background: #285ee8;
-  box-shadow: 0 2px 4px #275be624;
+.brand > img {
+  display: block;
+  flex-shrink: 0;
 }
 .nav nav {
   display: flex;

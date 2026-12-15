@@ -1,10 +1,10 @@
-# 本机备份与异卷恢复
+# V5 策略数据库备份与恢复
 
-在本目录使用 **PowerShell 7.3 或更新版本**。需要本机 Linux 容器、Docker Compose v2，以及已经完成初始化的 `db`、`server` 和 `agent` 三个容器。不要在其他主机的 Docker context 中执行。首次实际使用前，先以可丢弃样本在独立机器或环境演练恢复。
+此目录适用于 Docker Compose v2 的独立部署，和开发时使用的 Podman 单库分开。请使用 PowerShell 7.3 或更新版本，确认 Docker context 指向本机。V5 的策略、指纹、DOM 快照、两种截图、待办、自愈对照用例和报告均存入 MySQL。部署只需 `mysql_data` 一个持久卷。
 
 ## 备份
 
-退出桌面客户端，先处理暂停、失联或未决的页面动作。维护窗口期间请停掉其他直接写库、执行 DDL 或改动快照文件的工具，并避免并行启动或升级服务。备份目标应是仓库和卷以外的**新目录**。同一时间只运行一份维护脚本。
+退出桌面端，暂停其他对 `re_anchor` 的写入或结构调整，避免并发运行维护脚本。备份目录必须是仓库以外的新目录。备份文件包含页面原文和截图，按敏感数据保管。数据库口令、模型密钥、浏览器分区与镜像需要独立保管。
 
 ```powershell
 $backup = Join-Path $HOME ('ReAnchorBackups/' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -12,14 +12,13 @@ $backup = Join-Path $HOME ('ReAnchorBackups/' + (Get-Date -Format 'yyyyMMdd-HHmm
 ./restore.ps1 -BackupDirectory $backup -VerifyOnly
 ```
 
-- 默认源项目为 `re-anchor`。自定义过项目名时传 `-ProjectName`。开始和停写后各检查一次执行槽。保持数据库运行，停止唯一业务写入服务 `server`。未指定 `-KeepStopped` 时会在结束或异常退出时尝试恢复原本正在运行的服务。
-- 在同一停写窗口用 `mysqldump --single-transaction --quick --no-tablespaces` 导出完整的 `re_anchor` 库，包含 Flyway 历史。通过 Docker 原样复制 SQL 和数据库引用的快照文件，避免文本重定向改变编码。SQL 临时文件只在数据库容器内创建，退出时尝试清理。
-- 只有生成 `manifest.json` 且 `-VerifyOnly` 通过的批次才可使用。清单记录镜像标签与本机镜像 ID、数据库迁移版本、SQL 的 SHA-256 和快照内容摘要。独立校验不访问 Docker，也无法证明 SQL 可导入或备份来自可信来源。备份失败请保留现场并改用新目录重试。
-- SQL 和快照可能含业务资料，应使用受限目录和加密存储。镜像、密钥、桌面分区和业务登录均不包含在批次中。另行保管对应镜像与配置。脚本只在数据库容器内读取已挂载的业务账户口令，命令行无需提供口令。
+脚本会检查现有 `db`、`server`、`agent` 容器，暂停业务服务并校验迁移版本。默认项目名为 `re-anchor`，可通过 `-ProjectName` 指定。数据库继续运行。未传 `-KeepStopped` 时脚本结束后会尝试恢复原本运行的服务。
 
-## 恢复到全新项目
+SQL 导出使用一致性事务和二进制十六进制编码。数据库容器内的临时文件会在退出时清理。成功的备份包含 `re_anchor.sql` 以及记录镜像、迁移版本、业务表行数和 SQL SHA-256 的 `manifest.json`。离线校验只接受格式 2 和 V5 业务库，校验文件一致性，不运行 Docker。只从可信来源恢复。
 
-准备与备份一致的镜像。先用 `./initialize.ps1` 准备目标环境所需的配置文件，已有密钥会保留。新库会按当前配置建立应用账户，原实例若仍存在不要更改其凭据。镜像校验针对本机镜像 ID，换架构或重新构建的镜像可能无法通过。
+## 恢复到新项目
+
+先用 `./initialize.ps1` 准备配置，已有密钥会保留。准备与清单镜像 ID 一致的本机镜像。目标项目不能是原项目，也不能已有容器、网络或数据库卷。
 
 ```powershell
 $target = 're-anchor-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -27,18 +26,18 @@ $target = 're-anchor-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
 docker compose -p $target ps
 ```
 
-恢复前核对内容摘要、镜像 ID、项目标签和预期的两个新卷名。脚本拒绝原项目及已存在的容器、网络或卷。只启动新项目数据库，验证挂载和空库状态后，通过临时服务容器从只读目录复制快照并逐文件校验。导入前再次核对 SQL 摘要和空库状态，完成后比较 Flyway 版本和快照摘要清单，并显示修订、授权、待办、快照条数。任何步骤失败都保留新项目供检查。重试须使用另一个新项目名。脚本不会删除原卷或新卷。
+恢复脚本只启动新项目数据库。它核对空库、新卷、镜像和 SQL 摘要，导入后检查 Flyway 版本和业务表行数，包括指纹与快照数量是否一致。发生错误会保留新项目供排查，重试请使用新的项目名。恢复结束后业务服务仍处于停止状态。
 
 ## 切换和回退
 
-确认原服务停写、18080 端口已释放，再启动目标项目。先保持桌面工作区在浏览状态，确认协议、环境分区、版本、授权、快照、待执行项及一条固定用例。缺少原浏览器分区时先恢复登录和参数引用，核对前不进入回放区。
+确认原项目停写并释放 18080 端口后启动目标项目。抽查一个策略的 URL 规则、目标截图、出现条件和自愈对照用例。浏览器分区需要单独恢复或重新登录。
 
 ```powershell
 docker compose -p $target up -d --no-build --pull never --wait
 Invoke-RestMethod http://127.0.0.1:18080/health
 ```
 
-切回原项目时，先停止新项目，再启动原项目。两边的后续写入不会自动合并。以下命令假设原项目名未改动。
+切回时先停止新项目，再启动原项目。两边后续写入不会自动合并。
 
 ```powershell
 docker compose -p $target stop

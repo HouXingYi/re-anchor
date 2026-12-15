@@ -2,7 +2,15 @@ import { evaluate, type Evaluation } from './resolve.js'
 import { RowCache } from './row-cache.js'
 import type { Delta, DomRoot, MatchResult, Plan } from './types.js'
 
-const refreshEvents = ['load', 'popstate', 'hashchange', 'resize', 'transitionend', 'animationend']
+const refreshEvents = [
+  'DOMContentLoaded',
+  'load',
+  'popstate',
+  'hashchange',
+  'resize',
+  'transitionend',
+  'animationend',
+]
 type DocumentContext = Pick<Evaluation, 'base' | 'epoch' | 'reference' | 'revision'>
 
 type Listener = (records: MutationRecord[]) => void
@@ -70,7 +78,8 @@ export function observePlan(
   function invalidate(records: MutationRecord[]) {
     const relevant = records.some(
       (record) =>
-        record.type !== 'attributes' || plan.attributes.includes(record.attributeName || ''),
+        record.type !== 'attributes' ||
+        plan.attributes.includes(record.attributeName?.toLowerCase() || ''),
     )
     if (!relevant) return
     cache?.invalidate(records)

@@ -1,0 +1,202 @@
+.viewport-hint {
+  display: none;
+}
+.brand::after {
+  content: '交互原型';
+  white-space: nowrap;
+  letter-spacing: 0;
+  background: #eff5ff;
+  color: #275be6;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.demo-site {
+  position: relative;
+  display: block;
+  overflow: auto;
+  height: 100%;
+  background: #f9fbfa;
+  color: #193931;
+  line-height: 1.55;
+}
+.demo-site header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 24px;
+  background: #17392f;
+  color: #fff;
+}
+.demo-site header b {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: 1px;
+  margin-right: auto;
+}
+.demo-site header i {
+  background: #cff0ce;
+  color: #195e3b;
+  border-radius: 6px;
+  font-style: normal;
+  padding: 4px 9px;
+}
+.demo-site article {
+  padding: clamp(18px, 3vw, 48px);
+  max-width: 1260px;
+  margin: auto;
+}
+.demo-site .demo-kicker {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #3a7d64;
+  font-weight: 700;
+}
+.demo-site h1 {
+  font-size: 26px;
+  margin: 7px 0;
+}
+.demo-site p {
+  color: #607b72;
+}
+.demo-site .cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0;
+}
+.demo-site .cards > div {
+  background: #fff;
+  padding: 17px;
+  border: 1px solid #dfeae3;
+  border-radius: 11px;
+}
+.demo-site .cards strong {
+  font-size: 26px;
+  display: block;
+  margin-top: 6px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.demo-site h3 {
+  margin-bottom: 13px;
+}
+.demo-site table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  min-width: 460px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.demo-site .catalog {
+  background: white;
+  border: 1px solid #deebe4;
+  border-radius: 10px;
+  overflow-x: auto;
+  padding: 3px 14px;
+}
+.demo-site th,
+.demo-site td {
+  padding: 15px 7px;
+  border-bottom: 1px solid #edf2ef;
+}
+.demo-site th {
+  color: #4c655e;
+  font-size: 12px;
+  font-weight: 500;
+}
+.demo-site td:first-child {
+  font-weight: 550;
+}
+.demo-site td:last-child,
+.demo-site th:last-child {
+  text-align: right;
+}
+.demo-site tr:last-child td {
+  border: 0;
+}
+.demo-site button {
+  color: #046643;
+  border: 1px solid #c9e4d6;
+  background: white;
+  padding: 5px 10px;
+  border-radius: 7px;
+}
+.demo-site button:hover {
+  background: #eaf7f0;
+}
+.demo-site button.remove {
+  color: #b34336;
+  border-color: #eadad5;
+  margin-left: 7px;
+}
+.demo-site small {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+  color: #69857c;
+  font-size: 11px;
+}
+.demo-site .demo-swatch {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  background: #e7eeed;
+  color: #4d726b;
+  border-radius: 8px;
+  margin-right: 9px;
+  vertical-align: middle;
+}
+.demo-site .demo-tip {
+  font-size: 13px;
+  padding: 12px 15px;
+  border-radius: 9px;
+  background: #eaf5f0;
+  color: #305d4a;
+  margin-top: 21px;
+}
+.demo-site.selecting [data-key]:not([data-protected]):hover,
+.demo-site .highlight {
+  outline: 2px solid #366cff;
+  outline-offset: 2px;
+  background: #e8f1ff;
+  cursor: crosshair;
+}
+.demo-site [data-protected] {
+  cursor: not-allowed;
+}
+.demo-site [data-protected='blur'] {
+  filter: blur(2.5px);
+}
+.demo-site [data-protected='overlay'] {
+  color: transparent;
+  background: #435149;
+  position: relative;
+}
+.demo-site [data-protected='overlay']::after {
+  content: '受限';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: white;
+  font-size: 11px;
+}
+@media (max-width: 1120px) {
+  .brand::after {
+    display: none;
+  }
+  .demo-site article {
+    padding: 17px;
+  }
+  .demo-site header {
+    padding-inline: 15px;
+  }
+}
+
+.demo-site.selecting [data-key]:not([data-protected]):hover{outline:3px solid #1666ef;outline-offset:3px}
+.demo-site .highlight,.case-marker .demo-site .highlight{outline:3px solid #fa680c;outline-offset:3px;box-shadow:0 0 0 3px white}
+.blind-demo{position:absolute;inset:0;background:white;overflow:auto;padding:16px}

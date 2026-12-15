@@ -29,9 +29,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ra_app
       RA_DB_PASSWORD_FILE: /run/secrets/db_app
       RA_AGENT_URL: http://agent:8000
-      RA_SNAPSHOT_DIR: /data/snapshots
     secrets: [db_app]
-    volumes: ["snapshots:/data/snapshots"]
     networks: [data, services]
     ports: ["127.0.0.1:18080:8080"]
     healthcheck:
@@ -60,7 +58,6 @@ networks:
   services: {}
 volumes:
   mysql_data: {}
-  snapshots: {}
 secrets:
   db_admin:
     file: ./secrets/db_admin

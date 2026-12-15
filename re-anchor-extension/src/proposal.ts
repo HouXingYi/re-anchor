@@ -2,6 +2,7 @@ import {
   accessibleName,
   compile,
   matchesFeature,
+  resolveRegion,
   visible,
   type FingerprintV1,
   type LocalRootAdapter,
@@ -14,8 +15,6 @@ import { verifiedVariants, type Candidate, type Sample } from './strategies'
 
 const MAX_ROWS = 1000
 const MAX_INSPECTED = 12_500
-const writeAction =
-  /delete|remove|destroy|erase|purchase|submit|payment|checkout|refund|删除|支付|提交|退款|购买/i
 
 function eligibleForRepair(fp: FingerprintV1, previous: MatchResult) {
   if (fp.target.cardinality === 'many' || previous.decision !== 'mismatch') return false
@@ -30,12 +29,6 @@ function expectedRows({ units, identity }: FingerprintV1, area: Element | DomRoo
   })
 }
 
-function unsafeControl(element: Element) {
-  if (isSensitive(element) || !visible(element)) return true
-  const actions = actionKeys.map((key) => element.getAttribute(key))
-  return writeAction.test([accessibleName(element), ...actions].join(' '))
-}
-
 // 提案中的 CSS 和新特征不能用来证明自身有效。先仅凭旧证据独立确定原对象。
 function discoverTargets(fp: FingerprintV1, previous: MatchResult): Sample[] {
   const { target, region, units, identity } = fp
@@ -48,7 +41,9 @@ function discoverTargets(fp: FingerprintV1, previous: MatchResult): Sample[] {
   if (!role || !names.length) return []
 
   const root = localRoot(fp.scope)
-  const area = region ? root.querySelector(region.css)! : root
+  const selectedRegion = region && resolveRegion(root, region)
+  if (selectedRegion && 'decision' in selectedRegion) return []
+  const area = selectedRegion?.area ?? root
   const rows = expectedRows(fp, area)
   if (!rows.length || rows.length > MAX_ROWS) return []
   if (units && previous.verification?.unitCount !== rows.length) return []
@@ -70,7 +65,7 @@ function discoverTargets(fp: FingerprintV1, previous: MatchResult): Sample[] {
       // 没有业务键时，同名不足以识别对象。任何一行有多个可能目标都应停止。
       if (!hasIdentity && !operations.some((feature) => matchesFeature(element, feature, boundary)))
         return []
-      if (chosen || unsafeControl(element)) return []
+      if (chosen || isSensitive(element) || !visible(element)) return []
       chosen = element
     }
     if (!chosen) return []

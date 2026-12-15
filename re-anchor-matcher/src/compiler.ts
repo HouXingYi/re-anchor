@@ -1,6 +1,12 @@
-import type { Feature, FingerprintV1, Plan } from './types.js'
+import {
+  isTokenIdent,
+  isTokenOpenSquare,
+  isTokenWhiteSpaceOrComment,
+  tokenize,
+} from '@csstools/css-tokenizer'
+import type { Feature, FingerprintV1, Plan, RowField } from './types.js'
 
-export const sdkVersion = '0.1.0'
+export const sdkVersion = '0.3.0'
 export class MatcherError extends Error {
   constructor(
     public readonly code: string,
@@ -74,13 +80,29 @@ const defaultAttributes = [
   'readonly',
 ]
 
+// 只在编译时收集观察依赖。CSS 的有效性及实际匹配仍由所在文档的浏览器引擎判断。
+function collectSelectorAttributes(css: string, attributes: Set<string>) {
+  if (!css.includes('[')) return
+  const tokens = tokenize({ css }).filter((token) => !isTokenWhiteSpaceOrComment(token))
+  for (const [index, token] of tokens.entries()) {
+    if (!isTokenOpenSquare(token)) continue
+    // MutationRecord.attributeName 使用本地名称。跳过 [|attr]、[*|attr] 的
+    // 命名空间部分，同时区分属性运算符 [lang|="en"]。
+    let name = tokens[index + 1]
+    if (name?.[1] === '|') name = tokens[index + 2]
+    else if (tokens[index + 2]?.[1] === '|' && isTokenIdent(tokens[index + 3])) {
+      name = tokens[index + 3]
+    }
+    if (isTokenIdent(name)) attributes.add(name[4].value.toLowerCase())
+  }
+}
+
 function createValidator() {
   const attributes = new Set(defaultAttributes)
   const selectors = new Set<string>()
   function css(s: string) {
     text(s)
     selectors.add(s)
-    for (const m of s.matchAll(/\[\s*([\w:-]+)/g)) attributes.add(m[1].toLowerCase())
   }
   function attribute(name: string) {
     text(name, 100)
@@ -155,9 +177,14 @@ function validateScope(
     }
   }
   if (region !== undefined) {
-    shape(region, ['css', 'cardinality'])
+    shape(region, ['css', 'cardinality', 'heading'])
     css(region.css)
     assert(region.cardinality === 'one', 'region.cardinality')
+    if (region.heading !== undefined) {
+      shape(region.heading, ['css', 'equals'])
+      css(region.heading.css)
+      text(region.heading.equals, 80)
+    }
   }
   if (units !== undefined) {
     shape(units, ['css', 'unitKey', 'must'])
@@ -215,6 +242,50 @@ function validateCoverage(
   else assert(!units && verify.coverage === 'target', 'target.coverage')
 }
 
+function validateSelection(fp: FingerprintV1, { css, attribute }: Validator) {
+  const { mode, position, condition } = fp
+  if (mode !== undefined)
+    assert(['specific', 'position', 'many', 'condition'].includes(mode), 'mode')
+  if (mode === 'position' || position !== undefined)
+    assert(Number.isSafeInteger(position) && position! >= 1 && position! <= 1_000_000, 'position')
+  if (mode === 'condition' || condition !== undefined) {
+    assert(condition, 'condition')
+    function field(rule: RowField, first = false) {
+      const keys = ['css', 'attribute', 'op', 'value']
+      shape(rule, first ? [...keys, 'and'] : keys)
+      css(rule.css)
+      text(rule.value, 256)
+      if (rule.attribute !== undefined) attribute(rule.attribute)
+      assert(['contains', 'equals', 'lt', 'gt', 'lte', 'gte'].includes(rule.op), 'condition.op')
+      if (!['contains', 'equals'].includes(rule.op))
+        assert(Number.isFinite(Number(rule.value)), 'condition.value')
+    }
+    field(condition, true)
+    if (condition.and !== undefined) {
+      list(condition.and, 3)
+      for (const extra of condition.and) field(extra)
+    }
+  }
+}
+
+/** 切换到逐行、条件或位置方案后，不应再把最初点击的行键当作过滤条件。 */
+function applySelection(fp: FingerprintV1) {
+  if (!fp.mode) return
+  if (fp.mode === 'specific') {
+    fp.target.cardinality = 'one'
+    return
+  }
+  if (fp.identity) {
+    const { key } = fp.identity
+    assert(typeof key === 'string' && /^[a-z_][\w:.-]{0,99}$/i.test(key), 'identity.key')
+    const keyFilter = new RegExp('\\[' + key.replace(/[.:]/g, '\\$&') + '="[^"]+"\\]', 'g')
+    fp.target.css = fp.target.css.map((selector) => selector.replace(keyFilter, '[' + key + ']'))
+    delete fp.identity
+  }
+  fp.target.cardinality = fp.units ? 'onePerUnit' : 'many'
+  fp.verify.coverage = fp.units ? 'eachUnit' : 'target'
+}
+
 export function compile(input: FingerprintV1): Plan {
   if (input?.schemaVersion !== 1 || input.enginePolicy !== 'dom-v1') {
     throw new MatcherError('UNSUPPORTED_VERSION', 'expected schema 1 and dom-v1')
@@ -224,6 +295,9 @@ export function compile(input: FingerprintV1): Plan {
     'schemaVersion',
     'enginePolicy',
     'intent',
+    'mode',
+    'position',
+    'condition',
     'scope',
     'region',
     'units',
@@ -234,9 +308,19 @@ export function compile(input: FingerprintV1): Plan {
   text(bundle.intent, 4096)
 
   const validator = createValidator()
+  // 先检查原始字段，避免切换模式时隐去无效身份或错误覆盖配置。
+  if (bundle.mode) {
+    const initial = createValidator()
+    validateScope(bundle, initial)
+    validateTarget(bundle.target, initial)
+    validateCoverage(bundle, initial)
+  }
+  validateSelection(bundle, validator)
+  applySelection(bundle)
   validateScope(bundle, validator)
   validateTarget(bundle.target, validator)
   validateCoverage(bundle, validator)
   const { selectors, attributes } = validator
+  for (const selector of selectors) collectSelectorAttributes(selector, attributes)
   return frozen({ bundle, selectors: [...selectors], attributes: [...attributes], sdkVersion })
 }

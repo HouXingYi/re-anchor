@@ -121,8 +121,8 @@ export function Report({
         ))}
       </div>
       <p className="muted">
-        原始 CSS 准确 {raw.accurate}/{raw.tested}　·　L1 还原准确 {local.accurate}/{local.tested}
-        　·　L2 未执行，修复验证见回放记录
+        原始 CSS 准确 {raw.accurate}/{raw.tested}　·　本地相似匹配准确 {local.accurate}/
+        {local.tested}　
       </p>
       <Table<TestResult>
         rowKey="id"
