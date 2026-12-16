@@ -1,9 +1,11 @@
 import assert = require('node:assert/strict')
 import { api } from './common'
+import { account } from './account'
 import { runLab, startFixtures, scenarios } from './lab'
 
 export async function integrate() {
   assert.equal(process.env.RA_ALLOW_TEST_DATA, '1')
+  await account('account.login', '隔离验收', () => {})
   assert.equal((await api('/capabilities')).mode, 'fixture')
   const site = await startFixtures(0)
   try {

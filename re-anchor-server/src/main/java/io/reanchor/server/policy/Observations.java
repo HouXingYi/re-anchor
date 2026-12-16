@@ -20,7 +20,10 @@ public class Observations {
     private static final int STREAK = 3;
     private final Store db;
 
-    public Observations(Store db) {
+    private final Catalog catalog;
+
+    public Observations(Store db, Catalog catalog) {
+        this.catalog = catalog;
         this.db = db;
     }
 
@@ -34,14 +37,7 @@ public class Observations {
         boolean hit = yes(data, "hit");
 
         // A write cannot race a toggle, deletion or a confirmed repair of the target.
-        var target = db.maybe(
-                """
-            select t.id,t.revision,t.appearance_json from protected_target t
-            join url_rule r on t.rule_id=r.id join access_policy p on p.id=r.policy_id
-            where t.id=? and t.revision=? and t.enabled=true and p.enabled=true for update
-            """,
-                id,
-                revision);
+        var target = catalog.observed(id, revision);
         if (target.isEmpty()
                 || "none".equals(target.get().at("/appearance/kind").asText())) return obj().put("recorded", false);
 

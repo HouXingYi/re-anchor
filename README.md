@@ -4,21 +4,40 @@
 
 [产品需求](docs/product-requirements.md) · [PRD](docs/prd.md) · [离线交互原型](docs/prototype/index.html) · [技术设计](docs/technical-design.md) · [重构计划](docs/execution-plan.md) · [验证记录](docs/implementation-status.md) · [接口](contracts/README.md)
 
-## 在 Windows 启动
+## 在 Windows 开发
 
 需要 Node.js 22.12+、pnpm 10、Java 21、Maven、uv 和 Podman。根目录执行以下命令，脚本会准备前端、扩展、Python Agent、Java 服务和本机 MySQL。
 
 ```powershell
-.\deploy\start.ps1
+pnpm dev
 ```
 
-已完成构建时可用 `pnpm local`。点击窗口关闭按钮可收起至托盘，右键托盘菜单可彻底退出。改过代码后先退出，再重新构建。Windows 便携版只包含桌面工作台和内置站点，需要本地业务服务。
+保留这个终端，日常改代码不用重复启动。首次会准备依赖和编译产物，之后按文件变化更新。Web 通过 Vite 热更新，Java 与 Python 各自重启。扩展、匹配器、实验室或 Electron 改动后，等终端提示，再按 **Ctrl+Shift+R** 确认重启客户端。重启会尝试重新打开浏览页，先保存草稿。已有的 `.\deploy\start.ps1` 也会调用同一开发启动器。
 
-**旧数据处理**　V5 迁移首次执行时清除本项目旧环境和历史业务记录。不会从原任务自动生成访问策略。后续重启保留新数据。已部署旧环境的其他使用者请在升级前自行评估数据保留要求。
+| 操作 | 命令 |
+| --- | --- |
+| 查看状态和端口 | `pnpm dev:status` |
+| 单独重启 | `pnpm dev:restart agent`、`pnpm dev:restart server`、`pnpm dev:restart desktop` |
+| 退出客户端后重新打开 | `pnpm dev`，服务和 Vite 会继续运行 |
+| 停止开发会话 | 保存草稿后执行 `pnpm dev:stop` 或在原终端按 Ctrl+C，保留开发数据库 |
+| 使用已有产物 | `pnpm local` 或 `.\deploy\start.ps1 -SkipBuild`，与开发会话分开运行 |
+| 完整回归 | Node 22 环境中运行 `pnpm verify`，另可使用 `pnpm package:win` 生成客户端 |
+
+登录后进入「浏览与采集」起始页，可输入网址、继续当前环境的上次浏览或打开常用网站。点击地址栏旁的星标收藏当前页。起始页显示最近收藏的四个，点击「查看全部」可搜索、排序、翻页、编辑和移除。每个账号预置一个可移除的 B 站科普视频入口。
+
+## 登录和集中部署
+
+**已有 V5 数据请用「本地用户」登录。** V6 保留原环境、策略、现场和样本。升级前请备份。更早的 V1 至 V4 仍会先执行清空旧录制任务的 V5 迁移。
+
+首次输入昵称会创建独立账号。相同昵称进入同一个账号，右上角点击昵称可退出或切换。登录有效期 30 天。**知道昵称的人可以进入该账号，仅适合互信环境。**
+
+Windows 便携客户端可独立连接集中部署的 Java 服务。将 `{"url":"https://anchor.example.internal"}` 写入与 `ReAnchor.exe` 同目录的 `server.json`，替换成实际服务地址。服务器运行 Java、Agent 和 MySQL。详见[开发与集中部署](docs/development-and-deployment.md)。
+
+### 开发环境默认配置
 
 | 组件 | 默认地址或位置 |
 | --- | --- |
-| 桌面浏览器 | 启动时打开本地履约示例，默认 http://127.0.0.1:4173/ ，端口被占用时换用空闲端口 |
+| 桌面浏览器 | 登录后显示起始页。「打开本地履约示例」可连接本机示例，默认 http://127.0.0.1:4173/ ，端口被占用时换用空闲端口 |
 | MySQL 8.4 | Podman 容器 `re-anchor-mysql`，回环端口 13316，数据库 `re_anchor` |
 | Spring Boot | http://127.0.0.1:18080/health |
 | Python Agent | http://127.0.0.1:18001/health |

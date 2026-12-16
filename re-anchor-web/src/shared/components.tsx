@@ -76,10 +76,7 @@ export function Mode({ value }: { value?: string }) {
       </span>
     )
   return (
-    <span
-      className="badge"
-      title="本机启动时，将 Kimi 开放平台密钥写入项目根目录的 .secrets/kimi.key，然后切回工作台"
-    >
+    <span className="badge" title="AI 暂不可用。请检查服务端模型配置，仍可手动点选目标。">
       手动模式
     </span>
   )

@@ -39,8 +39,12 @@ function Get-Scalar {
 $BusinessTables = @('environment','access_policy','url_rule','protected_target','target_snapshot',
                     'appearance_event','healing_todo','lab_sample','lab_report')
 function Get-Inventory {
+    param([string]$SchemaVersion)
     $counts = [ordered]@{}
-    foreach ($table in $BusinessTables) {
+    $tables = $BusinessTables
+    if ($SchemaVersion -in @('6','7')) { $tables += 'app_user' }
+    if ($SchemaVersion -eq '7') { $tables += 'bookmark' }
+    foreach ($table in $tables) {
         $counts[$table] = Get-Scalar ('SELECT COUNT(*) FROM ' + $table)
     }
     if ($counts.target_snapshot -ne $counts.protected_target) { throw 'Target and snapshot counts differ.' }
@@ -63,13 +67,16 @@ function Test-Batch {
     $manifest = Join-Path $Folder 'manifest.json'
     $null = Get-FileDigest $manifest
     $batch = Get-Content -Raw -LiteralPath $manifest -Encoding UTF8 | ConvertFrom-Json
-    if ($batch.format -ne 2 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -cne '5' -or
+    if ($batch.format -ne 2 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -cnotin @('5','6','7') -or
         $batch.dumpSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         (Get-FileDigest (Join-Path $Folder 're_anchor.sql')) -cne $batch.dumpSha256) { throw 'Invalid manifest or SQL checksum.' }
     foreach ($service in 'server','db','agent') {
         if ($batch.images.$service.id -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Invalid image inventory.' }
     }
-    foreach ($table in $BusinessTables) {
+    $tables = $BusinessTables
+    if ($batch.schemaVersion -in @('6','7')) { $tables += 'app_user' }
+    if ($batch.schemaVersion -eq '7') { $tables += 'bookmark' }
+    foreach ($table in $tables) {
         if ($batch.counts.$table -notmatch '^[0-9]+$') { throw 'Invalid table row count in manifest.' }
     }
     if ($batch.counts.target_snapshot -ne $batch.counts.protected_target) { throw 'Target and snapshot counts differ.' }

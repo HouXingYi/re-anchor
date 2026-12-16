@@ -2,13 +2,15 @@ import { app, type BrowserWindow } from 'electron'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { traces } from './ai-traces'
+import { development } from './development'
 import { appId } from './common'
 import { installWindowsTray, showWorkbench } from './tray'
 
 if (process.platform === 'win32') app.setAppUserModelId(appId)
 
 const smoke = !app.isPackaged && process.argv.includes('--ra-smoke')
+if (development && process.env.RA_DEV_USER_DATA)
+  app.setPath('userData', process.env.RA_DEV_USER_DATA)
 if (smoke) {
   app.setPath('userData', mkdtempSync(join(tmpdir(), 're-anchor-smoke-')))
   app.commandLine.appendSwitch('disable-gpu')
@@ -18,7 +20,6 @@ app
   .whenReady()
   .then(async () => {
     if (smoke) {
-      await traces.open(app.getPath('userData'))
       if (process.argv.includes('--ra-ui')) await (await import('./workbench-test')).workbenchTest()
       else if (process.argv.includes('--ra-integration'))
         await (await import('./integration')).integrate()
@@ -35,12 +36,29 @@ app
         app.exit(2)
         return
       }
-      await traces.open(app.getPath('userData'))
       let workbench: BrowserWindow | undefined
+      let restartClient: (() => void) | undefined
+      if (development) {
+        app.on('web-contents-created', (_, contents) => {
+          contents.on('before-input-event', (event, input) => {
+            if (
+              input.type === 'keyDown' &&
+              input.control &&
+              input.shift &&
+              input.code === 'KeyR' &&
+              !input.isAutoRepeat
+            ) {
+              event.preventDefault()
+              restartClient?.()
+            }
+          })
+        })
+      }
       let activateOnReady = false
-      app.on('second-instance', () => {
+      app.on('second-instance', (_, argv) => {
         if (workbench) showWorkbench(workbench)
         else activateOnReady = true
+        if (development && argv.includes('--ra-dev-restart')) restartClient?.()
       })
       const { startFixtures } = await import('./lab')
       const site = await startFixtures().catch((e) => {
@@ -53,6 +71,7 @@ app
         app.commandLine.hasSwitch('start-minimized'),
       )
       workbench = studio.win
+      restartClient = () => studio.restartClient()
       if (app.commandLine.hasSwitch('start-minimized')) workbench.minimize()
       if (process.platform === 'win32') {
         try {

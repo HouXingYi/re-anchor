@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import io.reanchor.server.infra.Store;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -25,7 +26,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
-@SpringBootTest
+@SpringBootTest(properties = "RA_ALLOWED_HOSTS=workbench.example, TEST.example")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class WorkflowsTest {
@@ -57,6 +58,10 @@ class WorkflowsTest {
     @Autowired
     MockMvc mvc;
 
+    @Autowired
+    Store db;
+
+    private String auth;
     private String env;
     private String policy;
     private String rule;
@@ -68,6 +73,7 @@ class WorkflowsTest {
                 .header("X-Request-Id", id())
                 .header("Idempotency-Key", token)
                 .contentType(MediaType.APPLICATION_JSON);
+        if (auth != null && !path.equals("/login")) req.header("Authorization", "Bearer " + auth);
         if (data != null) req.content(data.toString());
         var response = mvc.perform(req).andReturn().getResponse();
         var json = response.getContentAsString(StandardCharsets.UTF_8);
@@ -122,6 +128,7 @@ class WorkflowsTest {
 
     @BeforeEach
     void setup() throws Exception {
+        auth = post("/login", obj().put("name", "测试用户")).path("token").asText();
         env = key(post("/environments", obj().put("name", "开发环境")), "id");
         var saved =
                 post("/policies", obj().put("name", "商品管理").put("envId", env).put("enabled", true));
@@ -135,6 +142,158 @@ class WorkflowsTest {
                                 .put("policyId", policy)),
                 "id");
         target = key(post("/targets", capture(".original")), "id");
+    }
+
+    @Test
+    void bookmarksArePagedDeduplicatedAndScopedToTheCurrentAccount() throws Exception {
+        assertThat(get("/bookmarks").path("total").asInt()).isEqualTo(1);
+        var input = obj().put("name", "课程列表").put("url", "https://course.example/lessons?type=java#week-1");
+        var created = post("/bookmarks", input);
+        var bookmarkId = key(created, "id");
+        assertThat(key(post("/bookmarks", input), "id")).isEqualTo(bookmarkId);
+        var lookup = "/bookmarks/matches/" + hex(hash(bytes(input.path("url").asText())));
+        assertThat(get(lookup).path("bookmark")).isEqualTo(created);
+        var page = get("/bookmarks?size=1&page=99");
+        assertThat(page.path("total").asInt()).isEqualTo(2);
+        assertThat(page.path("page").asInt()).isEqualTo(2);
+        assertThat(get("/bookmarks?q=lessons").path("items").get(0)).isEqualTo(created);
+        send("POST", "/bookmarks", obj().put("name", "非法").put("url", "file:///tmp/demo"), id(), 422);
+        var path = "/bookmarks/" + bookmarkId;
+        send(
+                "PATCH",
+                path,
+                obj().put("name", "重复").put("url", "https://www.bilibili.com/video/BV1VKVK66E8K/"),
+                id(),
+                409);
+        var previous = auth;
+        auth = post("/login", obj().put("name", "收藏隔离验证")).path("token").asText();
+        assertThat(get("/bookmarks?q=lessons").path("total").asInt()).isZero();
+        assertThat(get(lookup).path("bookmark").isNull()).isTrue();
+        send("PATCH", path, input, id(), 404);
+        send("DELETE", path, null, id(), 404);
+        auth = previous;
+        assertThat(patch(path, input.put("name", "重命名")).path("name").asText()).isEqualTo("重命名");
+        remove(path);
+        assertThat(get(lookup).path("bookmark").isNull()).isTrue();
+    }
+
+    @Test
+    void canonicalNicknameSharesAnAccountButSessionsAreIndependent() throws Exception {
+        var login = post("/login", obj().put("name", "　ＡBc  "));
+        assertThat(login.path("name").asText()).isEqualTo("ABc");
+        auth = login.path("token").asText();
+        var me = get("/me");
+        assertThat(me.has("token")).isFalse();
+        assertThat(me.get("id")).isEqualTo(login.get("id"));
+        String mine = key(post("/environments", obj().put("name", "我的环境")), "id");
+        var other = post("/login", obj().put("name", "abc"));
+        assertThat(other.get("id")).isEqualTo(me.get("id"));
+        assertThat(other.get("token")).isNotEqualTo(login.get("token"));
+        post("/logout", null);
+        send("GET", "/me", null, id(), 401);
+        auth = other.path("token").asText();
+        assertThat(get("/environments/" + mine).path("name").asText()).isEqualTo("我的环境");
+        assertThat(get("/me")).isEqualTo(me);
+        db.write("update login_session set expires_at=? where token_hash=?", db.now(), hash(bytes(auth)));
+        send("GET", "/me", null, id(), 401);
+    }
+
+    @Test
+    void onlyValidSessionsCanAccessBusinessRoutes() throws Exception {
+        auth = null;
+        for (String path :
+                new String[] {"/me", "/environments", "/studio?envId=" + env, "/capabilities", "/targets/" + target}) {
+            send("GET", path, null, id(), 401);
+        }
+        send("POST", "/analyze", obj(), id(), 401);
+        send("POST", "/captures", obj(), id(), 401);
+        send("POST", "/observations", obj(), id(), 401);
+        auth = "0".repeat(64);
+        send("GET", "/environments", null, id(), 401);
+        auth = "local";
+        send("GET", "/environments", null, id(), 401);
+    }
+
+    @Test
+    void namesUseUnicodeCodePointsAndV5HasAFixedOwner() throws Exception {
+        for (String name : new String[] {"", " 　", "\u200B", "a\nb", "a".repeat(33)}) {
+            send("POST", "/login", obj().put("name", name), id(), 422);
+        }
+        send("POST", "/login", obj().put("name", 1), id(), 422);
+        var emojis = "😀".repeat(32);
+        assertThat(post("/login", obj().put("name", emojis)).path("name").asText())
+                .isEqualTo(emojis);
+        assertThat(key(post("/login", obj().put("name", "本地用户")), "id")).isEqualTo("local");
+    }
+
+    @Test
+    void simultaneousLoginsShareOneAccount() throws Exception {
+        var ready = new CyclicBarrier(2);
+        String name = "u" + id().substring(0, 12);
+        Callable<JsonNode> login = () -> {
+            ready.await(10, TimeUnit.SECONDS);
+            return post("/login", obj().put("name", name));
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(login);
+            var b = pool.submit(login);
+            JsonNode first = a.get(15, TimeUnit.SECONDS);
+            JsonNode second = b.get(15, TimeUnit.SECONDS);
+            assertThat(first.get("id")).isEqualTo(second.get("id"));
+            assertThat(first.get("token")).isNotEqualTo(second.get("token"));
+        }
+    }
+
+    @Test
+    void otherAccountCannotReadMutateOrDeleteByResourceIds() throws Exception {
+        active(true);
+        for (int n = 0; n < 3; n++) event("miss" + n, false);
+        String todoId = key(todos().get(0), "id");
+        String sample = key(post("/targets/" + target + "/sample", obj()), "id");
+        String firstUser = auth;
+        var sharedKey = id();
+        var body = obj().put("name", "同名环境");
+        var first = send("POST", "/environments", body, sharedKey, 200);
+        auth = post("/login", obj().put("name", "第二人" + id().substring(0, 10)))
+                .path("token")
+                .asText();
+        assertThat(get("/environments")).isEmpty();
+        var second = send("POST", "/environments", body, sharedKey, 200);
+        assertThat(first.get("id")).isNotEqualTo(second.get("id"));
+        assertThat(second.has("duplicate")).isFalse();
+        assertThat(get("/environments")).hasSize(1);
+        for (String path : new String[] {
+            "/studio?envId=" + env,
+            "/environments/" + env,
+            "/targets/" + target,
+            "/cases/" + sample,
+            "/reports?envId=" + env
+        }) send("GET", path, null, id(), 404);
+        for (String path : new String[] {
+            "/environments/" + env, "/policies/" + policy, "/rules/" + rule, "/targets/" + target, "/cases/" + sample
+        }) {
+            send("PATCH", path, obj().put("name", "改名"), id(), 404);
+            send("DELETE", path, null, id(), 404);
+        }
+        send("DELETE", "/todos/" + todoId, null, id(), 404);
+        for (String path : new String[] {
+            "/targets/" + target + "/repair", "/targets/" + target + "/recapture", "/targets/" + target + "/sample"
+        }) send("POST", path, capture(".other").put("revision", 1), id(), 404);
+        send("POST", "/targets", capture(".other"), id(), 404);
+        send("POST", "/rules", obj().put("policyId", policy), id(), 404);
+        for (String path : new String[] {"/policies", "/cases", "/reports"})
+            send("POST", path, obj().put("envId", env), id(), 404);
+        var data = batch();
+        data.putArray("targets").add(capture(".other"));
+        send("POST", "/captures", data, id(), 404);
+        data.put("envId", key(second, "id"));
+        send("POST", "/captures", data, id(), 404);
+        assertThat(yes(event("intruder", true), "recorded")).isFalse();
+        auth = firstUser;
+        assertThat(todos()).hasSize(1);
+        assertThat(details().path("visits").asInt()).isEqualTo(3);
+        assertThat(details().path("revision").asInt()).isOne();
+        assertThat(get("/cases/" + sample).path("source").asText()).isEqualTo("snapshot");
     }
 
     private ObjectNode batch() {
@@ -581,6 +740,23 @@ class WorkflowsTest {
         assertThat(get("/targets/" + key(result, "id")).at("/snapshot/viewport").asText())
                 .isEqualTo(viewport);
         assertThat(listing().toString()).doesNotContain("data:image");
+    }
+
+    @Test
+    void hostsMustBeLocalOrExplicitlyAllowed() throws Exception {
+        for (String host :
+                new String[] {"127.0.0.1", "localhost", "workbench.example", "test.example", "other.example"}) {
+            var req = MockMvcRequestBuilders.get("/api/v1/me")
+                    .header("X-ReAnchor-Client", "re-anchor-electron")
+                    .header("X-Request-Id", id())
+                    .header("Authorization", "Bearer " + auth)
+                    .with(request -> {
+                        request.setServerName(host);
+                        return request;
+                    });
+            assertThat(mvc.perform(req).andReturn().getResponse().getStatus())
+                    .isEqualTo(host.equals("other.example") ? 403 : 200);
+        }
     }
 
     @Test

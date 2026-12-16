@@ -51,7 +51,7 @@ test('相同的本地 503 按真实上游回执解释，不回显错误正文', 
     [{ errorCode: 'PROVIDER_HTTP', httpStatus: 400 }, /Kimi.*400/],
     [{ errorCode: 'PROVIDER_HTTP', httpStatus: 401 }, /Kimi.*密钥/],
     [{ errorCode: 'PROVIDER_OUTPUT', httpStatus: 200 }, /Kimi.*格式/],
-    [undefined, /本地.*分析/],
+    [undefined, /AI 分析服务/],
   ]) {
     global.fetch = async () =>
       Response.json(

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -15,10 +15,17 @@ export function availablePort(port) {
 
 export class LocalProcesses {
   #children = new Set()
+  #closed = false
+
+  constructor(privateGroups = false) {
+    this.privateGroups = privateGroups && process.platform !== 'win32'
+  }
 
   start(cmd, args, cwd, env, visible = false) {
+    if (this.#closed) throw Error('进程管理器已关闭')
     const child = spawn(cmd, args, {
       cwd,
+      detached: this.privateGroups,
       stdio: 'inherit',
       windowsHide: !visible,
       env: { ...process.env, ...env },
@@ -39,8 +46,29 @@ export class LocalProcesses {
     })
   }
 
+  stop(child) {
+    // Only a live child handle from this instance can terminate a process tree.
+    if (!this.#children.has(child) || !child.pid || child.exitCode !== null || child.signalCode)
+      return
+    if (process.platform === 'win32') {
+      const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+      })
+      if (result.status === 0) return
+    } else if (this.privateGroups) {
+      try {
+        process.kill(-child.pid)
+        return
+      } catch {
+        // The group may already be gone.
+      }
+    }
+    child.kill()
+  }
+
   stopAll() {
-    for (const child of this.#children) if (child.exitCode === null) child.kill()
+    this.#closed = true
+    for (const child of this.#children) this.stop(child)
   }
 }
 
@@ -49,7 +77,8 @@ export async function waitForService(child, port) {
   const deadline = Date.now() + 48000
   while (Date.now() < deadline) {
     if (child.startError) throw child.startError
-    if (child.exitCode !== null) throw Error('服务启动失败，请检查上方日志。端口 ' + port)
+    if (child.exitCode !== null || child.signalCode)
+      throw Error('服务启动失败，请检查上方日志。端口 ' + port)
     const result = await fetch(url, { signal: AbortSignal.timeout(1200) }).catch(() => null)
     if (result?.ok) return result.json()
     await sleep(300)

@@ -25,6 +25,8 @@
     currentId = 'edit-CB-201'
   let envId = 'main'
   const environments = [{ id: 'main', name: '演示环境' }]
+  const bookmarks = [{id:'starter-bilibili',name:'B 站 · 科普视频',url:'https://www.bilibili.com/video/BV1VKVK66E8K/',createdAt:new Date().toISOString()}]
+  const recentPages = new Map()
   const fixtures = [
     {
       id: 'invoice',
@@ -248,6 +250,29 @@
       return listing()
     }
     if (resource === 'capabilities') return { mode: 'fixture' }
+    if (resource === 'bookmarks') {
+      if (method === 'GET') {
+        const q = (parsed.searchParams.get('q') || '').trim().toLowerCase()
+        const rows = bookmarks.filter((item) => (item.name + ' ' + item.url).toLowerCase().includes(q))
+        if (parsed.searchParams.get('sort') === 'name') rows.sort((a,b) => a.name.localeCompare(b.name,'zh-CN'))
+        const size = Number(parsed.searchParams.get('size') || 8)
+        const page = Math.min(Number(parsed.searchParams.get('page') || 1), Math.max(1,Math.ceil(rows.length / size)))
+        return {items:rows.slice((page - 1)*size,page*size),total:rows.length,size,page}
+      }
+      const duplicate = bookmarks.find((item) => item.url === body?.url && item.id !== id)
+      if (method === 'POST') {
+        if (duplicate) return duplicate
+        const added = {...body,id:nextId(),createdAt:new Date().toISOString()}
+        bookmarks.unshift(added)
+        return added
+      }
+      if (method === 'DELETE') {
+        remove(bookmarks,id)
+        return {ok:true}
+      }
+      if (duplicate) throw Error('这个网址已经收藏')
+      return Object.assign(bookmarks.find((item) => item.id === id),body)
+    }
     if (resource === 'analyze') return analyze(body)
     if(resource==='captures')return saveBatch(body)
     if(resource==='cases' && method==='POST')body={...body,source:'snapshot'}
@@ -478,6 +503,12 @@
     return {...result,traceId:id}
   }
   async function request(method, args) {
+    if(method==='view.resume')return
+    if(method==='view.recent')return recentPages.get(args.envId)
+    if(method==='view.environment')return
+    if(method==='account.current')return {id:'demo',name:'演示用户'}
+    if(method==='account.logout')return
+    if(method==='account.login')return {id:'demo',name:args.name}
     if(method==='ai.logs')return structuredClone({records:calls})
     if(method==='ai.clear'){calls.length=0;return}
     if(method==='ai.review'){
@@ -502,6 +533,14 @@
       return {results}
     }
     if (method === 'api') {
+      if (args.path.startsWith('/bookmarks/matches/')) {
+        const hash = args.path.split('/').at(-1)
+        for (const item of bookmarks) {
+          const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(item.url))
+          if (Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash) return {bookmark:{...item}}
+        }
+        return {bookmark:null}
+      }
       const result = service(args)
       if(args.path==='/analyze')return demoCall(args.body.operation,result)
       if (args.method !== 'GET') decorate()
@@ -509,7 +548,9 @@
     }
     if (method === 'view.navigate') {
       url = args.url.startsWith('http://127.0.0.1:4173/') ? shop : args.url
-      emit('view.changed', { url, loading: false, title: '离线示例页面' })
+      const title = '离线示例页面'
+      if (space === 'browse') recentPages.set(args.envId,{url:args.url,title})
+      emit('view.changed', { url, bookmarkUrl:args.url, loading: false, title })
     }
     if (method === 'workspace.set') {
       space = args.workspace

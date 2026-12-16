@@ -64,7 +64,13 @@ function startBusiness(port, agentPort, db) {
 }
 
 async function runDesktop(serverPort) {
-  const env = { RA_API_PORT: String(serverPort), RA_ALLOW_TEST_DATA: isolated ? '1' : '0' }
+  const env = {
+    RA_API_PORT: String(serverPort),
+    RA_API_URL: '',
+    RA_DEV: '',
+    RA_DEV_USER_DATA: '',
+    RA_ALLOW_TEST_DATA: isolated ? '1' : '0',
+  }
   if (checkPackage) {
     return processes.run(
       process.execPath,

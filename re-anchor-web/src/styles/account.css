@@ -1,0 +1,87 @@
+.sign-in {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  overflow: auto;
+  padding: 32px;
+  color: var(--ink);
+  background: radial-gradient(ellipse at 50% 0%, #e8efff, transparent 72%), var(--paper);
+}
+.sign-in-card {
+  width: min(420px, 100%);
+  padding: 36px 38px 30px;
+  border-radius: 18px;
+  background: white;
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 40px -14px #1836651c;
+}
+.sign-in-card .brand {
+  margin-bottom: 30px;
+}
+.sign-in-card h1 {
+  margin-bottom: 4px;
+}
+.sign-in-card p:not(.bad) {
+  color: #596980;
+}
+.sign-in-card label {
+  display: block;
+  margin: 24px 0 7px;
+  font-weight: 600;
+}
+.sign-in-card .ant-input {
+  font-size: 14px;
+  min-height: 42px;
+}
+.sign-in-card .bad {
+  margin-top: 6px;
+}
+.sign-in-card .ant-btn {
+  min-height: 42px;
+  margin-top: 18px;
+  font-size: 14px;
+}
+#login-help {
+  display: flex;
+  gap: 8px;
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.8;
+}
+#login-help svg {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.account-menu {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0 2px 15px;
+  border-left: 1px solid var(--line);
+  color: #415576;
+  font-weight: 550;
+}
+.account-menu:hover:not([aria-disabled='true']) {
+  color: var(--blue);
+}
+.account-menu[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.account-menu bdi {
+  max-width: clamp(64px, 8vw, 140px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1120px) {
+  .account-menu {
+    gap: 5px;
+    padding-left: 10px;
+  }
+  .account-menu bdi {
+    max-width: 58px;
+  }
+}

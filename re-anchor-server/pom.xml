@@ -102,4 +102,12 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <id>dev</id>
+      <build>
+        <directory>${project.basedir}/target/dev</directory>
+      </build>
+    </profile>
+  </profiles>
 </project>

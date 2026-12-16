@@ -56,7 +56,14 @@ export class TraceLog {
   private queue = Promise.resolve()
   private warning?: string
 
+  reset() {
+    this.path = undefined
+    this.records = []
+    this.warning = undefined
+  }
   async open(dir: string) {
+    await this.queue
+    this.reset()
     this.path = join(dir, 'ai-calls.json')
     try {
       const entries = JSON.parse(await readFile(this.path, 'utf8'))
@@ -108,10 +115,11 @@ export class TraceLog {
   private save() {
     const file = this.path
     if (!file) return Promise.resolve()
+    const records = this.records
     this.queue = this.queue.then(async () => {
       const temp = file + '.tmp'
       try {
-        await writeFile(temp, JSON.stringify(this.records), { mode: 0o600 })
+        await writeFile(temp, JSON.stringify(records), { mode: 0o600 })
         await rename(temp, file)
         this.warning = undefined
       } catch {

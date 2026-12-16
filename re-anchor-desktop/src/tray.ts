@@ -1,6 +1,6 @@
 import * as electron from 'electron'
 import { join } from 'node:path'
-import { root } from './common'
+import { assets } from './development'
 
 export function showWorkbench(win: electron.BrowserWindow) {
   if (win.isDestroyed()) return
@@ -15,7 +15,7 @@ export function installWindowsTray(
   shell: Pick<typeof electron, 'app' | 'Tray' | 'Menu'> = electron,
 ) {
   const { app, Tray, Menu } = shell
-  const icon = join(root, 're-anchor-web', 'dist', 're-anchor.ico')
+  const icon = join(assets, 're-anchor.ico')
   const tray = new Tray(icon)
   const open = () => showWorkbench(win)
   let quitting = false

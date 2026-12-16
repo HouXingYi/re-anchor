@@ -72,7 +72,22 @@ const targetRequired = 'id ruleId name enabled mask url appearance fingerprint r
 const replacement = { revision: int, ...evidence, appearance: ref('Appearance'), url }
 const caseFields = { id, name, source: values('snapshot', 'healing') }
 const reportFields = { envId: id, sdkVersion: str, results: { ...arr(obj()), minItems: 1 } }
+const nickname = { type: 'string', minLength: 1, maxLength: 32 }
 const schemas = {
+  Login: obj({ name: nickname }, 'name'),
+  User: obj({ id, name: nickname }, 'id name'),
+  Session: obj(
+    { id, name: nickname, token: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
+    'id name token',
+  ),
+  LoggedOut: obj({ ok: { const: true } }, 'ok'),
+  BookmarkInput: obj({ name, url }, 'name url'),
+  Bookmark: obj({ id, name, url, createdAt: date }, 'id name url createdAt'),
+  BookmarkPage: obj(
+    { items: arr(ref('Bookmark')), page: int, size: int, total: int },
+    'items page size total',
+  ),
+  BookmarkMatch: obj({ bookmark: opt(ref('Bookmark')) }, 'bookmark'),
   Health: obj({ status: { const: 'UP' } }, 'status'),
   Capabilities: obj(
     {
@@ -239,9 +254,22 @@ const schemas = {
   ),
 }
 const map = {
+  'POST /login': [
+    'login',
+    'Login',
+    'Session',
+    '首次使用昵称创建账号，同名进入已有账号。昵称不验证身份。会话有效期为 30 天。',
+  ],
+  'GET /me': ['me', null, 'User', '读取当前会话的账号'],
+  'POST /logout': ['logout', null, 'LoggedOut', '注销本次登录，不影响其他客户端'],
   'GET /health': ['apiHealth', null, 'Health', '检查策略数据库是否可用'],
   'GET /capabilities': ['capabilities', null, 'Capabilities', '获取 SDK 与 AI 服务可用性'],
   'GET /environments': ['environments', null, 'Environment[]', '读取浏览器环境'],
+  'GET /bookmarks': ['bookmarks', null, 'BookmarkPage', '分页检索当前账号的常用网站'],
+  'GET /bookmarks/matches/{hash}': ['matchBookmark', null, 'BookmarkMatch', '通过网址摘要查询收藏'],
+  'POST /bookmarks': ['createBookmark', 'BookmarkInput', 'Bookmark', '收藏网页'],
+  'PATCH /bookmarks/{id}': ['updateBookmark', 'BookmarkInput', 'Bookmark', '修改收藏名称和网址'],
+  'DELETE /bookmarks/{id}': ['removeBookmark', null, 'LoggedOut', '移除收藏'],
   'POST /environments': ['createEnvironment', 'Name', 'Environment', '创建独立的浏览器环境'],
   'GET /environments/{id}': ['environment', null, 'Environment', '读取环境及其分区'],
   'PATCH /environments/{id}': ['renameEnvironment', 'Name', 'Environment', '重命名环境'],
@@ -328,10 +356,16 @@ const map = {
 }
 const doc = {
   openapi: '3.1.0',
-  info: { title: 'Re:Anchor · 业务服务', version: '2.0.0' },
+  info: { title: 'Re:Anchor · 业务服务', version: '3.0.0' },
   servers: [{ url: 'http://127.0.0.1:18080' }],
   paths: {},
-  components: { schemas, parameters: {}, responses: {} },
+  security: [{ bearerAuth: [] }],
+  components: {
+    securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } },
+    schemas,
+    parameters: {},
+    responses: {},
+  },
 }
 for (const [name, schema] of [
   ['X-ReAnchor-Client', { const: 're-anchor-electron' }],
@@ -376,6 +410,7 @@ for (const path of Object.keys(discovered.paths).sort()) {
     group[verb] = {
       summary,
       operationId,
+      ...(!isApi || key === 'POST /login' || key === 'GET /health' ? { security: [] } : {}),
       parameters,
       ...(body ? { requestBody: { required: true, content: json(ref(body)) } } : {}),
       responses: {

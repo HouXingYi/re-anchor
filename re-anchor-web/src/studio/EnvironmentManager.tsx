@@ -36,7 +36,9 @@ export function EnvironmentManager({
   }
   return (
     <Sheet title="管理浏览器环境" close={close} locked={pending}>
-      <p className="muted">每个环境独立保存登录状态和访问策略。改名不会影响会话。</p>
+      <p className="muted">
+        每个环境独立保存本机的网站登录状态和账号下的访问策略。改名不会影响会话。
+      </p>
       <div className="env-list">
         {envs.map((item) => (
           <div className="line" key={item.id}>

@@ -39,7 +39,7 @@ public class LabSamples {
     }
 
     ObjectNode annotate(String id, ObjectNode data) {
-        var sample = db.one("select id,name,source,snapshot_json from lab_sample where id=?", identifier(id));
+        var sample = only(catalog.sample(id), "id", "name", "source", "snapshot");
         require("snapshot".equals(sample.path("source").asText()), "自愈样本保留修复时的原始标记");
         require(data.size() == 1 && data.has("expected"), "仅支持调整用例预期");
         var snapshot = (ObjectNode) sample.remove("snapshot");

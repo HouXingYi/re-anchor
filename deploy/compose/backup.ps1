@@ -27,9 +27,16 @@ try {
         throw 'Unable to establish an idle maintenance window.'
     }
     $schema = Get-Scalar 'SELECT version FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1'
-    if ($schema -cne '5') { throw 'This backup tool requires the V5 policy schema.' }
-    $counts = Get-Inventory
-    Invoke-Database ('set -C; mysqldump --protocol=socket -u ra_app --default-character-set=utf8mb4 --single-transaction --quick --hex-blob --max-allowed-packet=64M --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --skip-add-locks re_anchor > ' + $temp) | Out-Null
+    if ($schema -cnotin @('5','6','7')) { throw 'This backup tool requires schema V5, V6 or V7.' }
+    $counts = Get-Inventory $schema
+    $options = 'mysqldump --protocol=socket -u ra_app --default-character-set=utf8mb4 --single-transaction --quick --hex-blob --max-allowed-packet=64M --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --skip-add-locks '
+    $dumpCommand = $options + 're_anchor > ' + $temp
+    if ($schema -in @('6','7')) {
+        # Keep the session table definition but never transfer login sessions.
+        $dumpCommand = $options + '--ignore-table=re_anchor.login_session re_anchor > ' + $temp +
+            ' && ' + $options + '--no-data re_anchor login_session >> ' + $temp
+    }
+    Invoke-Database ('set -C; ' + $dumpCommand) | Out-Null
     $dump = Join-Path $folder 're_anchor.sql'
     Invoke-Engine @('cp',($db + ':' + $temp),$dump) | Out-Null
     $batch = [ordered]@{

@@ -3,7 +3,9 @@ import { Page } from './browser'
 import { BrowserProfile, partition } from './profile'
 import { showSample, labView } from './lab'
 import { compilePolicies } from './policies'
-import { api, Emit, Input, Space } from './common'
+import { address, api, Emit, Input, Space } from './common'
+import { storageScope } from './account'
+import { RecentPages, type RecentPage } from './recent-pages'
 
 type BusinessSpace = 'browse' | 'healing'
 function browserSpace(space: Space): space is BusinessSpace {
@@ -22,6 +24,8 @@ export class WindowPages {
   private lastCheck?: NodeJS.Timeout
   private bounds = { x: 0, y: 0, width: 0, height: 0, visible: false }
   private visible?: WebContentsView
+  private closed = false
+  private recent?: RecentPages
 
   constructor(
     private win: BrowserWindow,
@@ -54,6 +58,39 @@ export class WindowPages {
     if (!page) throw Error('请先打开页面')
     return page
   }
+  location() {
+    const page = this.pages.browse
+    if (page && !page.wc.isDestroyed()) return { env: page.profile.env, url: page.wc.getURL() }
+  }
+  recentPage(env: string) {
+    return (this.recent ??= new RecentPages(storageScope())).read(env)
+  }
+
+  useEnvironment(env: string) {
+    this.bounds.visible = false
+    if (this.pages.browse?.profile.env !== env) {
+      this.pageRequest++
+      this.remove('browse')
+    }
+    this.render()
+  }
+
+  private bookmarkAddress(url: string) {
+    return url === this.origin + '/' ? 'http://127.0.0.1:4173/' : url
+  }
+
+  private remember(env: string, value: RecentPage) {
+    try {
+      const location = {
+        url: address(this.bookmarkAddress(value.url)),
+        title: value.title.slice(0, 160),
+      }
+      const recent = (this.recent ??= new RecentPages(storageScope()))
+      recent.remember(env, location)
+    } catch {
+      // Browser error and internal pages do not represent a resumable location.
+    }
+  }
 
   resize({ x, y, width, height, visible }: Input) {
     if (![x, y, width, height].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 50000))
@@ -62,6 +99,7 @@ export class WindowPages {
     this.render()
   }
   private render() {
+    if (this.closed) return
     const space = this.space
     const view = this.lab ?? (browserSpace(space) ? this.pages[space]?.view : undefined)
     if (this.visible && this.visible !== view) {
@@ -102,20 +140,34 @@ export class WindowPages {
   }
 
   async open(env: string, space: BusinessSpace) {
+    if (this.closed) throw Error('账号已切换')
     const request = ++this.pageRequest
+    if (space === 'browse') this.recent ??= new RecentPages(storageScope())
     const old = this.pages[space]
     if (old?.profile.env === env) return old
+    await api('/environments/' + env)
+    if (request !== this.pageRequest) throw Error('工作区已切换')
     this.remove(space)
     const profile = await this.profile(env)
     if (request !== this.pageRequest || this.space !== space) throw Error('工作区已切换')
     const page = new Page(profile, (type, payload) => {
       if (this.pages[space] !== page) return
+      if (type === 'view.visited') {
+        if (space === 'browse') this.remember(env, payload as RecentPage)
+        return
+      }
       if (type === 'policy.observation') {
         this.record(payload)
         return
       }
-      if (type === 'policy.status' ? space === 'browse' : this.space === space)
-        this.emit(type, payload)
+      if (type === 'policy.status' ? space === 'browse' : this.space === space) {
+        if (type === 'view.changed') {
+          const state = payload as Input
+          this.emit(type, { ...state, bookmarkUrl: this.bookmarkAddress(state.url) })
+        } else {
+          this.emit(type, payload)
+        }
+      }
     })
     try {
       await page.bind(this.origin)
@@ -133,11 +185,15 @@ export class WindowPages {
   }
 
   async clearEnvironment(env: string) {
+    await api('/environments/' + env)
+    if (this.closed) return
     if (this.pages.browse?.profile.env === env) throw Error('请先切换环境')
+    await (this.recent ??= new RecentPages(storageScope())).clear(env)
     if (this.pages.healing?.profile.env === env) this.remove('healing')
     const profile = await this.profiles.get(env)
     this.profiles.delete(env)
     profile?.close()
+    if (this.closed) return
     const storage = partition(env)
     await storage.clearStorageData()
     await storage.clearCache()
@@ -157,7 +213,9 @@ export class WindowPages {
     // Preserve display order across fast modal opens. Navigation and element matching never wait on HTTP.
     this.observationQueue = this.observationQueue
       .then(async () => {
+        if (this.closed) return
         await api('/observations', 'POST', observation)
+        if (this.closed) return
         clearTimeout(this.lastCheck)
         this.lastCheck = setTimeout(() => this.emit('health.changed', {}), 220)
       })
@@ -190,6 +248,13 @@ export class WindowPages {
   }
 
   close() {
+    this.closed = true
+    this.pageRequest++
+    this.refreshId++
+    if (this.visible && !this.win.isDestroyed()) this.win.contentView.removeChildView(this.visible)
+    this.visible = undefined
+    this.remove('browse')
+    this.remove('healing')
     clearTimeout(this.lastCheck)
     this.lab?.webContents.close()
     for (const profile of this.profiles.values())

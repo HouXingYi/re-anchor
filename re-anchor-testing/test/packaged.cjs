@@ -92,6 +92,9 @@ async function check() {
   const launcher = app.process()
   try {
     const ui = await app.firstWindow({ timeout: 16000 })
+    await ui.getByTestId('login-name').fill('便携版验收', { timeout: 12000 })
+    await ui.getByTestId('login-submit').click()
+    await ui.getByTestId('start-fixture').click({ timeout: 12000 })
     await ui.getByTestId('pick').waitFor({ state: 'attached', timeout: 12000 })
     const brand = ui.locator('img[src*="re-anchor"]')
     await brand.waitFor({ state: 'visible' })

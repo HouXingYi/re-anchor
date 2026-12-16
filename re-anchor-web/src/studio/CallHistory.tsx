@@ -209,7 +209,7 @@ function HistorySheet({ close }: { close: () => void }) {
     <Sheet title="AI 调用记录" close={close} width={860}>
       <div className="line">
         <small className="flex">
-          本机最近 100 次分析 · 不记录输入的网页、截图和密钥。模型回复可能包含页面文字。
+          当前账号在本机最近 100 次分析 · 不记录输入的网页、截图和密钥。模型回复可能包含页面文字。
         </small>
         <Button
           size="small"
@@ -220,7 +220,7 @@ function HistorySheet({ close }: { close: () => void }) {
           刷新
         </Button>
         <Popconfirm
-          title="清空本机 AI 调用记录？"
+          title="清空当前账号在本机的 AI 调用记录？"
           description="仅删除本地记录，保留策略和草稿。"
           okText="清空"
           cancelText="取消"

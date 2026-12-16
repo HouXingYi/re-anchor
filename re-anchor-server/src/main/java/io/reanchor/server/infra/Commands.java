@@ -15,15 +15,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * One desktop, one durable admission slot. Each short mutating transaction obtains the
- * same lock before checking its receipt. No remote calls occur inside this section.
+ * Mutations lock the account row before checking the receipt. Independent users can write concurrently.
  */
 @Service
 public class Commands {
     private final Store store;
     private final HttpServletRequest request;
+    private final Sessions sessions;
 
-    public Commands(Store store, HttpServletRequest request) {
+    public Commands(Store store, HttpServletRequest request, Sessions sessions) {
+        this.sessions = sessions;
         this.store = store;
         this.request = request;
     }
@@ -36,16 +37,21 @@ public class Commands {
         var canonical = obj().put("path", request.getRequestURI()).put("query", request.getQueryString());
         canonical.set("body", input);
         var hash = sha(canonical);
-        store.lockWrites();
-        var prior =
-                store.maybe("select * from command_receipt where operation=? and idempotency_key=?", operation, token);
+        var owner = sessions.owner();
+        store.one("select id from app_user where id=? for update", owner);
+        var prior = store.maybe(
+                "select * from command_receipt where owner_id=? and operation=? and idempotency_key=?",
+                owner,
+                operation,
+                token);
         if (prior.isPresent()) {
             check(prior.get().path("requestHash").asText().equals(hex(hash)), "IDEMPOTENCY_CONFLICT", "同一幂等键不能提交不同参数");
             return duplicate((ObjectNode) prior.get().get("response"));
         }
         var result = action.get();
         store.write(
-                "insert into command_receipt(operation,idempotency_key,request_hash,response_json,created_at) values(?,?,?,?,?)",
+                "insert into command_receipt(owner_id,operation,idempotency_key,request_hash,response_json,created_at) values(?,?,?,?,?,?)",
+                owner,
                 operation,
                 token,
                 hash,

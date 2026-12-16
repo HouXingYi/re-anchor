@@ -1,5 +1,9 @@
 # Re:Anchor 协议索引
 
+昵称登录通过专用 IPC 完成。`account.current` 返回当前账号或空值，`account.login` 接受 `{name}` 并返回 `{id,name}`，`account.logout` 注销当前会话，`account.expired` 通知工作台清除账号状态。主进程独立调用 `POST /api/v1/login`、`GET /api/v1/me` 和 `POST /api/v1/logout`，业务请求携带 Bearer 令牌，工作台拿不到令牌。
+
+开发重启时 `view.resume` 返回 `{env,url}` 或空值。`view.recent` 按环境读取本机最后访问的网页，`view.environment` 在切换时释放旧环境的网页。收藏通过 `/api/v1/bookmarks` 保存到当前账号。地址栏使用网址的 SHA-256 摘要查询收藏状态。
+
 | 文件 | 作用 |
 | --- | --- |
 | [policy.d.ts](policy.d.ts) | 工作台、桌面、访问策略和 AI 建议的数据结构。注释中的业务路径相对于 /api/v1 |

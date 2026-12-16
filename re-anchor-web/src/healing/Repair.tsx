@@ -178,7 +178,7 @@ export function Repair({ target, page }: { target: Detail; page: ViewState }) {
         </p>
         {!applies && <p className="note caution">当前网址不在该规则范围内。请回到目标页面。</p>}
         {mode === 'off' && (
-          <div className="note caution">AI 不可用。请检查本机模型服务和密钥，或直接重新采集。</div>
+          <div className="note caution">AI 不可用。请检查服务端模型配置，或直接重新采集。</div>
         )}
         <Button
           type={proposal ? 'default' : 'primary'}

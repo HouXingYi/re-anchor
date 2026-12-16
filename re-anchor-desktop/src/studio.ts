@@ -9,6 +9,8 @@ import { api, exposedPath, id, Input, root, Space } from './common'
 import { taskbarDetails } from './taskbar'
 import { WindowPages } from './window-pages'
 import { scenarios, runLab } from './lab'
+import { account, asUser, signedIn } from './account'
+import { assets, consumeLocation, development, restart } from './development'
 
 const captureCommands = new Set([
   'matcher.preview',
@@ -25,11 +27,21 @@ const captureCommands = new Set([
 const workspaces = new Set<Space>(['browse', 'policies', 'healing', 'testing'])
 const home = 'http://127.0.0.1:4173/'
 
+function resetPreview(method: string, payload: Input) {
+  return (
+    method === 'matcher.clear' ||
+    method === 'capture.cancel' ||
+    (method === 'matcher.block' && payload.enabled === false)
+  )
+}
+
 export class Studio {
   readonly win: BrowserWindow
   private space: Space = 'browse'
-  private readonly pages: WindowPages
-  private readonly ui = join(root, 're-anchor-web', 'dist', 'index.html')
+  private pages: WindowPages
+  private readonly ui = development
+    ? 'http://127.0.0.1:5173/'
+    : pathToFileURL(join(root, 're-anchor-web', 'dist', 'index.html')).href
   private closing = false
 
   constructor(
@@ -45,7 +57,7 @@ export class Studio {
       backgroundColor: '#f5f7fa',
       show: false,
       title: 'Re:Anchor',
-      icon: join(root, 're-anchor-web', 'dist', 're-anchor.png'),
+      icon: join(assets, 're-anchor.png'),
       webPreferences: {
         sandbox: true,
         backgroundThrottling: !hidden,
@@ -58,7 +70,7 @@ export class Studio {
     if (process.platform === 'win32') {
       this.win.setAppDetails(
         taskbarDetails(
-          join(root, 're-anchor-web', 'dist', 're-anchor.ico'),
+          join(assets, 're-anchor.ico'),
           app.getPath('userData'),
           process.execPath,
           app.isPackaged ? undefined : app.getAppPath(),
@@ -75,14 +87,13 @@ export class Studio {
         e.sender !== wc ||
         !e.senderFrame ||
         e.senderFrame !== wc.mainFrame ||
-        e.senderFrame.url.split('#')[0] !== pathToFileURL(this.ui).href
+        e.senderFrame.url.split('#')[0] !== this.ui
       )
         throw Error('无法确认工作台来源')
       return this.dispatch(method, payload || {})
     }
 
-    const send = this.emit.bind(this)
-    this.pages = new WindowPages(this.win, origin, send)
+    this.pages = this.newPages()
     ipcMain.handle('studio:request', handler)
     this.win.on('closed', () => {
       this.closing = true
@@ -91,7 +102,25 @@ export class Studio {
     })
   }
   async start() {
-    await this.win.loadFile(this.ui)
+    await this.win.loadURL(this.ui)
+  }
+  restartClient() {
+    const location = this.pages.location()
+    if (location?.url === this.origin + '/') location.url = home
+    void restart(this.win, location).catch(() =>
+      this.emit('service.error', { message: '无法记录当前页面，请退出后再启动客户端。' }),
+    )
+  }
+  private newPages() {
+    const pages = new WindowPages(this.win, this.origin, (type, payload) => {
+      if (pages === this.pages) this.emit(type, payload)
+    })
+    return pages
+  }
+  private reset() {
+    this.pages.close()
+    this.space = 'browse'
+    this.pages = this.newPages()
   }
   private emit(type: string, payload: unknown) {
     if (!this.closing && !this.win.isDestroyed())
@@ -105,7 +134,38 @@ export class Studio {
   }
 
   async dispatch(method: string, payload: Input) {
+    if (method.startsWith('account.')) {
+      const result = await account(method, payload.name, () => {
+        this.reset()
+        this.emit('account.expired', {})
+      })
+      if (method === 'account.logout') this.reset()
+      return result
+    }
+    // On expiry the native pages close before React unmounts the old workspace.
+    if (
+      !signedIn() &&
+      ((method === 'view.bounds' && payload.visible === false) ||
+        method === 'snapshot.hide' ||
+        method === 'testing.hide' ||
+        resetPreview(method, payload))
+    )
+      return
+    const pages = this.pages
+    return asUser(async () => {
+      const result = await this.action(method, payload)
+      if (pages !== this.pages) throw Error('账号已切换')
+      return result
+    })
+  }
+  private async action(method: string, payload: Input) {
     switch (method) {
+      case 'view.resume':
+        return consumeLocation()
+      case 'view.recent':
+        return this.pages.recentPage(id(payload.envId))
+      case 'view.environment':
+        return this.pages.useEnvironment(id(payload.envId))
       case 'ai.logs':
         return traces.list()
       case 'ai.clear':
@@ -151,17 +211,16 @@ export class Studio {
       case 'testing.ai':
         return runLab(this.origin, payload, method === 'testing.ai')
     }
-    if (
-      method === 'matcher.clear' ||
-      method === 'capture.cancel' ||
-      (method === 'matcher.block' && !payload.enabled)
-    ) {
+    if (resetPreview(method, payload)) {
       return this.pages.resetPreview(method, payload)
     }
     if (this.space !== 'browse' && this.space !== 'healing') throw Error('请先切换至浏览或修复页面')
     if (method === 'view.navigate') {
       const page = await this.pages.open(id(payload.envId), this.space)
-      return page.navigate(payload.url === home ? this.origin + '/' : payload.url)
+      const url = payload.url === home ? this.origin + '/' : payload.url
+      if (payload.reuse === true && url === page.wc.getURL() && !page.wc.isLoadingMainFrame())
+        return page.changed()
+      return page.navigate(url)
     }
     const page = this.pages.current()
     if (method === 'view.back') return page.wc.navigationHistory.goBack()

@@ -1,6 +1,8 @@
 /* Shared variables and primitives precede feature-specific rules and viewport overrides. */
 @import './styles/base.css';
 @import './styles/studio.css';
+@import './styles/account.css';
+@import './styles/bookmarks.css';
 @import './styles/panel.css';
 @import './styles/capture.css';
 @import './styles/cases.css';

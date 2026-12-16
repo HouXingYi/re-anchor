@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client'
-import { App, ConfigProvider } from 'antd'
+import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 
-import { Studio } from './studio/Studio'
+import { AccountGate } from './studio/AccountGate'
 import { connect, fault } from './bridge'
 
 import './styles.css'
@@ -31,9 +31,7 @@ connect()
           },
         }}
       >
-        <App>
-          <Studio />
-        </App>
+        <AccountGate />
       </ConfigProvider>,
     ),
   )

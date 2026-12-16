@@ -8,17 +8,20 @@ import {
   Maximize2,
   Minimize2,
   RotateCw,
+  House,
+  Star,
 } from 'lucide-react'
 
 import { useAction, useStudio } from '../shared/hooks'
 import { invoke, standalone } from '../bridge'
 
-import { validURL, defaultURL } from './navigation'
+import { validURL } from './navigation'
 import { Viewport } from './Viewport'
 
 export interface ViewState {
   url: string
   title?: string
+  bookmarkUrl?: string
   loading?: boolean
   canGoBack?: boolean
   canGoForward?: boolean
@@ -29,11 +32,15 @@ export function Browser({
   collapsed,
   toggle,
   blocked,
+  start,
+  bookmark,
 }: {
   page: ViewState
   collapsed: boolean
   toggle: () => void
   blocked: boolean
+  start?: { label: string; open: () => void }
+  bookmark?: { saved: boolean; unavailable: boolean; pending: boolean; toggle: () => void }
 }) {
   const { env, busy } = useStudio()
   // Focus alone must not freeze the address after an in-page link or redirect.
@@ -48,6 +55,17 @@ export function Browser({
   return (
     <section className="browser">
       <div className="toolbar">
+        {start && (
+          <Button
+            type="text"
+            disabled={busy || blocked}
+            title={start.label}
+            aria-label={start.label}
+            data-testid="browser-home"
+            icon={<House size={16} />}
+            onClick={start.open}
+          />
+        )}
         <>
           {(
             [
@@ -97,16 +115,19 @@ export function Browser({
             ) : null
           }
         />
-        {!standalone && (
+        {!standalone && bookmark && (
           <Button
             type="text"
-            className="fixture-link"
-            disabled={busy}
-            onClick={() =>
-              perform(() => invoke('view.navigate', { envId: env.id, url: defaultURL }))
-            }
+            className={'bookmark-toggle' + (bookmark.saved ? ' saved' : '')}
+            disabled={busy || bookmark.unavailable}
+            loading={bookmark.pending}
+            title={bookmark.saved ? '管理当前网页收藏' : '将当前网址收藏到常用网站'}
+            aria-label={bookmark.saved ? '已收藏，管理收藏' : '收藏当前网页'}
+            data-testid="bookmark-toggle"
+            icon={<Star size={17} fill={bookmark.saved ? 'currentColor' : 'none'} />}
+            onClick={bookmark.toggle}
           >
-            履约示例
+            {bookmark.saved ? '已收藏' : '收藏'}
           </Button>
         )}
         <Button

@@ -29,6 +29,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ra_app
       RA_DB_PASSWORD_FILE: /run/secrets/db_app
       RA_AGENT_URL: http://agent:8000
+      RA_ALLOWED_HOSTS: "${RA_ALLOWED_HOSTS:-}"
     secrets: [db_app]
     networks: [data, services]
     ports: ["127.0.0.1:18080:8080"]

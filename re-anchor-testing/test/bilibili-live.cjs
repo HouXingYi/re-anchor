@@ -7,7 +7,7 @@ const { buildSync } = require('esbuild')
 const { api, sleep, until } = require('../../re-anchor-desktop/dist/common')
 const { startFixtures } = require('../../re-anchor-desktop/dist/lab')
 const { Studio } = require('../../re-anchor-desktop/dist/studio')
-const { traces } = require('../../re-anchor-desktop/dist/ai-traces')
+const { account } = require('../../re-anchor-desktop/dist/account')
 const cases = require('./bilibili.cases.json')
 
 const urls = {
@@ -104,10 +104,11 @@ async function main() {
   const ids = process.argv.slice(2)
   if (ids.some((id) => !cases.some((c) => c.id === id))) throw Error('未知用例编号')
   const selected = cases.filter((c) => !ids.length || ids.includes(c.id))
-  if (process.env.RA_ALLOW_TEST_DATA !== '1' || (await api('/capabilities')).mode !== 'external')
+  if (process.env.RA_ALLOW_TEST_DATA !== '1') throw Error('需要隔离测试环境')
+  await account('account.login', '采集验收', () => {})
+  if ((await api('/capabilities')).mode !== 'external')
     throw Error('需要隔离的测试工作台和外部 Kimi 服务')
   console.log('将向 Kimi 提交公开页面截图和候选元素，用例数', selected.length)
-  await traces.open(app.getPath('userData'))
   const site = await startFixtures(0)
   const studio = new Studio(site.origin, true)
   const { win } = studio

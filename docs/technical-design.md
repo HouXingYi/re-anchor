@@ -1,6 +1,6 @@
 # Re:Anchor 技术设计
 
-适用范围为单机工作台、内置扩展、匹配 SDK 0.3.0 和 V5 数据模型。本文记录现行代码的运行方式、写入边界和故障处理。配套资料包括[产品需求](product-requirements.md)、[PRD](prd.md)、[交互原型](prototype/index.html)、[匹配引擎详细设计](technical-design/matcher.md)、[接口契约](../contracts/README.md)及[验证记录](implementation-status.md)。
+适用范围为独立桌面客户端、集中式服务端、内置扩展、匹配 SDK 0.3.0 和 V6 数据模型。本文记录现行代码的运行方式、写入边界和故障处理。配套资料包括[产品需求](product-requirements.md)、[PRD](prd.md)、[交互原型](prototype/index.html)、[匹配引擎详细设计](technical-design/matcher.md)、[接口契约](../contracts/README.md)及[验证记录](implementation-status.md)。
 
 ## 1. 设计决策
 
@@ -25,7 +25,7 @@ flowchart LR
     SW <-->|"文档路由"| C["各 frame 的内容脚本"]
     W --- C
     C --- M["本地匹配 SDK"]
-    E -->|"仅回环 HTTP"| J["Spring Boot"]
+    E -->|"回环 HTTP 或远程 HTTPS"| J["Spring Boot"]
     J --> DB[("MySQL 8.4")]
     J -->|"显式分析"| PY["Python Agent"]
     PY --> K["Kimi"]
@@ -51,6 +51,9 @@ flowchart LR
 
 ```mermaid
 erDiagram
+    app_user ||--o{ login_session : opens
+    app_user ||--o{ environment : owns
+    app_user ||--o{ command_receipt : scopes
     environment ||--o{ access_policy : owns
     access_policy ||--o{ url_rule : groups
     url_rule ||--o{ protected_target : applies
@@ -61,7 +64,7 @@ erDiagram
     environment ||--o{ lab_report : compares
 ```
 
-以 [Flyway V5](../re-anchor-server/src/main/resources/db/migration/V5__policies.sql) 为准。V1 至 V4 仅为旧安装保留校验历史。升级首次执行 V5 会删除旧业务表、环境记录和旧幂等回执，之后重启不清空新数据。环境表与命令回执表沿用原结构。不要在已运行的 V5 数据库上手工重复执行迁移文件。
+[Flyway V6](../re-anchor-server/src/main/resources/db/migration/V6__accounts.sql) 在 V5 上新增账号、会话以及环境和幂等回执的所有者，原数据归「本地用户」。V1 至 V4 仅为旧安装保留校验历史。升级首次执行 V5 会删除旧业务表、环境记录和旧幂等回执，之后重启不清空新数据。环境表与命令回执表沿用原结构。不要在已运行的 V5 数据库上手工重复执行迁移文件。
 
 | 记录 | 关键字段和约束 |
 | --- | --- |
@@ -73,9 +76,15 @@ erDiagram
 | healing_todo | 目标唯一，保留原因和触发窗口。忽略或连续恢复后移除 |
 | lab_sample | 环境、名称、来源、独立的目标指纹、屏蔽模式及快照。自愈样本还有 before 和分析报告 |
 | lab_report | 环境、SDK 版本、时间和结果集合。按独立预期比较两份历史报告 |
-| command_receipt / policy_write_lock | 短事务写入通过本地幂等键防止重复提交，锁不覆盖模型等待和网页操作 |
+| command_receipt / app_user | 短事务锁定账号行，按账号、操作和幂等键防止重复提交，锁不覆盖模型等待和网页操作 |
 
 删除策略或网址时级联删除对应目标和关联统计，独立样本及历史报告仍保留。删除环境时清理其下的数据。详情读取与摘要分离，避免浏览时搬运截图。环境、策略、网址和目标的 ID 均由服务产生。
+
+### 3.1 昵称和会话
+
+客户端主进程按[部署说明](development-and-deployment.md)确定服务地址，在当前进程内固定。登录页只通过专用 IPC 获取账号 ID 和显示昵称。桌面主进程使用系统加密存储保留会话，启动时向服务端验证。不同服务与账号使用独立的本机 AI 记录和浏览器分区。默认本机服务的历史账号沿用旧目录。退出或会话失效会销毁原生视图、断开旧工作台与扩展的连接，再回到登录页。
+
+服务端规范化昵称后用唯一键防止重复注册。每次登录生成一个有效期 30 天的会话，数据库仅存令牌摘要。后端根据会话确定账号，通过环境及所属关系校验目标、统计、修复、报告等读写操作。昵称未绑定个人身份，了解昵称即可登录。模型、数据库和可访问的 HTTPS 入口由服务端部署者维护。
 
 ## 4. 一份草稿，两个输入源
 
@@ -153,7 +162,7 @@ flowchart LR
 
 [Python 调用回执](../re-anchor-agent/app/trace.py)从请求钩子、外部 HTTP 响应及最终回答中取得可用元数据。分析服务用可选响应头 `X-RA-Trace` 传递 Base64URL 编码的 JSON，最多 5120 个字符。[Java](../re-anchor-server/src/main/java/io/reanchor/server/ai/AgentClient.java) 在映射状态码前检查并透传，缺失时不能推断请求已经成功、未计费或一定没发出。请求体、网页截图、密钥、思维内容及外部错误正文不入记录。最终结构化回答过长或包含受限字段时省略。
 
-[桌面端](../re-anchor-desktop/src/ai-traces.ts) 用本地请求编号关联 `ai.review` 的验证结果。仅工作台主文档能通过 `ai.logs` 和 `ai.clear` 读取或清空记录。Electron 用户数据目录的 `ai-calls.json` 按开始时间保留最近 100 条，跨本机浏览器环境共享，持久化失败时退回内存。供应商请求 ID 和回答 ID 独立记录，只有外部响应码可证明收到 HTTP 响应。费用以服务商为准。
+[桌面端](../re-anchor-desktop/src/ai-traces.ts) 用本地请求编号关联 `ai.review` 的验证结果。仅工作台主文档能通过 `ai.logs` 和 `ai.clear` 读取或清空记录。Electron 用户数据目录的 `ai-calls.json` 按开始时间保留最近 100 条，同一服务和账号的本机浏览器环境共享，持久化失败时退回内存。供应商请求 ID 和回答 ID 独立记录，只有外部响应码可证明收到 HTTP 响应。费用以服务商为准。
 
 ## 7. 实验室与验证
 
@@ -170,7 +179,7 @@ POST /api/v1/cases 支持脱离正式目标保存独立现场，允许缺少指�
 
 ## 8. 启动与排错
 
-使用[本地启动说明](../README.md)准备 Podman、Node、JDK 和 Python。工作台默认在回环地址访问服务，业务请求携带客户端标识和请求 ID。写请求附幂等键。后端没有多用户鉴权，服务不应暴露给公共网络。现有浏览器分区与新建的环境 ID 相互独立。
+使用[本地启动说明](../README.md)准备 Podman、Node、JDK 和 Python。工作台默认在回环地址访问服务，业务请求携带客户端标识和请求 ID。写请求附幂等键。后端按登录会话核对资源所有者，知道昵称即可登录，集中部署只适合互信内网。现有浏览器分区与新建的环境 ID 相互独立。
 
 | 症状 | 先检查 |
 | --- | --- |
@@ -178,6 +187,6 @@ POST /api/v1/cases 支持脱离正式目标保存独立现场，允许缺少指�
 | 有弹窗但健康度为空 | 上级区域是否唯一可见、是否被父级覆盖、是否选择不统计、目标是否空集合 |
 | 修复不能保存 | 原网址规则、目标与预览是否一致、模型是否仍追问、目标修订号是否过期 |
 | 实验室与真实页面结果不同 | 是否为局部根、静态资源缺失、结构被截断、真实页面接口返回或脚本改变了内容 |
-| AI 不可用 | 检查本机 Agent 的 /health 与模式、密钥文件、请求大小和模型接口响应。不要在日志复制完整图像或凭据 |
+| AI 不可用 | 检查服务端 Agent 的 /health 与模式、密钥文件、请求大小和模型接口响应。不要在日志复制完整图像或凭据 |
 
 验证脚本和已知边界见[实施状态](implementation-status.md)。

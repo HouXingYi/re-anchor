@@ -10,7 +10,6 @@ import { Page } from './browser'
 
 export async function workbenchTest() {
   assert.equal(process.env.RA_ALLOW_TEST_DATA, '1')
-  assert.equal((await api('/capabilities')).mode, 'fixture')
   const site = await startFixtures(0)
   const studio = new Studio(site.origin, true)
   const win = studio.win,
@@ -51,6 +50,48 @@ export async function workbenchTest() {
     win.setIgnoreMouseEvents(true)
     win.showInactive()
     await studio.start()
+    const login = async (name: string, start = 'start-fixture') => {
+      await until(
+        async () =>
+          await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
+      )
+      await run(`(()=>{const box=document.querySelector('[data-testid=login-name]')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(box,${JSON.stringify(name)})
+        box.dispatchEvent(new Event('input',{bubbles:true}))
+      })()`)
+      await press('login-submit')
+      await until(
+        async () =>
+          await run("document.querySelector('[data-testid=start-page]')?.offsetWidth||undefined"),
+      )
+      assert.equal(win.contentView.children.length, 0)
+      await press(start)
+      await until(
+        async () =>
+          await run("document.querySelector('[data-testid=pick]')?.offsetWidth||undefined"),
+      )
+    }
+    const logout = async () => {
+      await press('account-menu')
+      await press('logout-confirm')
+      await until(
+        async () =>
+          await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
+      )
+      assert.equal(win.contentView.children.length, 0)
+      assert.equal(await studio.dispatch('account.current', {}), null)
+      await assert.rejects(studio.dispatch('ai.logs', {}), /请先登录/)
+    }
+    await until(
+      async () =>
+        await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
+    )
+    await shot('login')
+    await login('  StudioA  ')
+    const firstUser = await studio.dispatch('account.current', {})
+    assert.equal(firstUser.name, 'StudioA')
+    assert.equal(firstUser.token, undefined)
+    assert.equal((await api('/capabilities')).mode, 'fixture')
     const view = await until(
       () =>
         win.contentView.children.find((c) => c instanceof WebContentsView) as
@@ -60,6 +101,30 @@ export async function workbenchTest() {
     const guest = view.webContents
     await until(() => (guest.getURL() === site.origin + '/' && !guest.isLoading()) || undefined)
     assert.equal(await guest.executeJavaScript('typeof window.reAnchor'), 'undefined')
+    await press('bookmark-toggle')
+    await until(
+      async () =>
+        await run(
+          "document.querySelector('[data-testid=bookmark-toggle]')?.textContent?.includes('已收藏')||undefined",
+        ),
+    )
+    await press('browser-home')
+    await until(
+      async () =>
+        await run(
+          "document.querySelector('.bookmark-tiles')?.textContent?.includes('127.0.0.1')||undefined",
+        ),
+    )
+    await shot('start')
+    await press('all-bookmarks')
+    await until(
+      async () =>
+        await run("document.querySelector('.bookmark-rows')?.children.length===2||undefined"),
+    )
+    await shot('bookmarks')
+    await press('bookmark-library-home')
+    await press('start-recent')
+    await until(() => view.getVisible() || undefined)
     await shot('browse')
     const ask = async (text: string) => {
       await until(
@@ -348,6 +413,54 @@ export async function workbenchTest() {
       )
     }
     assert.equal(records.filter((r: Input) => r.operation === 'blind').length, 1)
+    await guest.executeJavaScript("localStorage.setItem('account-test', 'private')")
+    await logout()
+    await login('StudioB')
+    assert.equal((await api('/bookmarks')).total, 1)
+    const secondGuest = (win.contentView.children[0] as WebContentsView).webContents
+    await until(
+      () => (secondGuest.getURL() === site.origin + '/' && !secondGuest.isLoading()) || undefined,
+    )
+    assert.equal(await secondGuest.executeJavaScript("localStorage.getItem('account-test')"), null)
+    assert.equal((await studio.dispatch('ai.logs', {})).records.length, 0)
+    assert.notEqual((await api('/environments'))[0].id, env.id)
+    await assert.rejects(listing())
+    await assert.rejects(api('/targets/' + target.id))
+    await assert.rejects(studio.dispatch('environment.clear', { envId: env.id }))
+    await assert.rejects(
+      studio.dispatch('view.navigate', { envId: env.id, url: site.origin + '/' }),
+    )
+    await logout()
+    await login('studioa', 'start-recent')
+    assert.equal((await api('/bookmarks')).total, 2)
+    assert.deepEqual(await studio.dispatch('account.current', {}), firstUser)
+    assert.equal((await listing()).targets.length, 3)
+    assert.equal((await studio.dispatch('ai.logs', {})).records.length, records.length)
+    const restored = (win.contentView.children[0] as WebContentsView).webContents
+    await until(
+      () => (restored.getURL() === site.origin + '/' && !restored.isLoading()) || undefined,
+    )
+    assert.equal(
+      await restored.executeJavaScript("localStorage.getItem('account-test')"),
+      'private',
+    )
+    // Simulate a revoked server session while the workbench is already mounted.
+    try {
+      globalThis.fetch = async () => Response.json({ code: 'LOGIN_REQUIRED' }, { status: 401 })
+      await assert.rejects(studio.dispatch('api', { path: '/environments' }), /登录已失效/)
+      await until(
+        async () =>
+          await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
+      )
+      assert.equal(win.contentView.children.length, 0)
+      assert.equal(await studio.dispatch('account.current', {}), null)
+      await studio.dispatch('view.bounds', { visible: false })
+      await assert.rejects(studio.dispatch('view.bounds', { visible: true }), /请先登录/)
+      await assert.rejects(studio.dispatch('api', { path: '/environments' }), /请先登录/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+    console.log('昵称登录、退出、跨账号拒绝、网站存储和 AI 记录隔离通过')
     console.log('错误网址未写入草稿，调用记录和本地验证已核对')
     console.log('整组保存及逐个快照核验通过')
     console.log('无点选对话、修改、撤销重做、十二个归档样例、模拟模型及冻结标注通过')

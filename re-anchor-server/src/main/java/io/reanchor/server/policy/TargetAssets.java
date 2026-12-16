@@ -25,7 +25,7 @@ public class TargetAssets {
     ObjectNode create(ObjectNode data) {
         validateCapture(data);
         var rule = key(data, "ruleId");
-        db.one("select id from url_rule where id=?", rule);
+        catalog.rule(rule);
         var id = id();
         db.write(
                 """
@@ -47,19 +47,8 @@ public class TargetAssets {
         return catalog.target(id);
     }
 
-    ObjectNode detail(String id) {
-        var data = db.one(
-                """
-            select t.*,s.snapshot_json,s.report_json from protected_target t
-            join target_snapshot s on t.id=s.target_id where t.id=?
-            """,
-                id);
-        if (!data.hasNonNull("report")) data.remove("report");
-        return data;
-    }
-
     ObjectNode replace(String id, ObjectNode data, boolean healing) {
-        var old = detail(id);
+        var old = catalog.detail(id);
         Problem.revision(
                 number(data, "revision", 1, Integer.MAX_VALUE),
                 old.path("revision").asInt());
@@ -90,7 +79,7 @@ public class TargetAssets {
     }
 
     ObjectNode sample(String id) {
-        var current = detail(id);
+        var current = catalog.detail(id);
         return samples.archive(current, current, null, null);
     }
 

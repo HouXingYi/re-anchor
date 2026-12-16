@@ -1,7 +1,7 @@
 import type { TraceEntry } from '../../contracts/policy'
 import { decodeTrace, traces } from './ai-traces'
 import { modelFailure } from './model-failure'
-import { randomUUID } from 'node:crypto'
+import { send } from './account'
 import { join } from 'node:path'
 export const appId = 'io.reanchor.desktop'
 export const root = join(__dirname, '..', '..')
@@ -26,6 +26,7 @@ const allowedResources = new Set([
   'health',
   'capabilities',
   'environments',
+  'bookmarks',
   'studio',
   'policies',
   'rules',
@@ -73,10 +74,10 @@ export async function api(
   } catch (e) {
     if (entry) {
       const reason = !response
-        ? '未收到本机服务的响应'
+        ? '未收到业务服务的响应'
         : response.ok
-          ? '本机服务的响应无法解析'
-          : '本机分析请求失败（HTTP ' + response.status + '）'
+          ? '业务服务的响应无法解析'
+          : '分析请求失败（HTTP ' + response.status + '）'
       const receipt = decodeTrace(response?.headers.get('x-ra-trace') ?? null)
       const explanation = modelFailure(receipt, code)
       await traces.finish(entry, receipt, explanation ?? reason)
@@ -84,23 +85,6 @@ export async function api(
     }
     throw e
   }
-}
-async function send(path: string, method: string, body: unknown, requestId?: string) {
-  const port = Number(process.env.RA_API_PORT || 18080)
-  return fetch('http://127.0.0.1:' + port + '/api/v1' + path, {
-    method,
-    redirect: 'error',
-    signal: AbortSignal.timeout(path === '/analyze' ? 95000 : 15000),
-    headers: {
-      'X-ReAnchor-Client': 're-anchor-electron',
-      'X-Request-Id': requestId ?? randomUUID(),
-      'Content-Type': 'application/json',
-      'Idempotency-Key': randomUUID(),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch(() => {
-    throw Error('无法连接本机业务服务，请检查端口 ' + port)
-  })
 }
 
 export async function until<T>(

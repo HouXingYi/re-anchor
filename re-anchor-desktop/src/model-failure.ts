@@ -48,12 +48,12 @@ export function modelFailure(call: ModelCall | undefined, code?: string) {
     case 'AI_TIMEOUT':
       return '等待 ' + model + ' 的回复超时。'
     case 'AI_DISABLED':
-      return '模型未启用，请检查本地密钥配置。'
+      return '模型未启用，请检查服务端密钥配置。'
     case 'INVALID_INPUT':
       return '本次请求未通过本地检查，尚未发送给模型。'
     case 'INVALID_EVIDENCE':
       return call?.attempted ? model + ' 的建议未通过本地检查。' : '页面信息未通过本地检查。'
     case 'AI_UNAVAILABLE':
-      return '本地 AI 分析服务没有正常响应，请检查服务是否已启动。'
+      return 'AI 分析服务没有正常响应，请检查服务是否已启动。'
   }
 }

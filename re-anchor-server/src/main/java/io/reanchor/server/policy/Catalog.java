@@ -6,7 +6,9 @@ import static io.reanchor.server.infra.Problem.require;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.reanchor.server.infra.Problem;
+import io.reanchor.server.infra.Sessions;
 import io.reanchor.server.infra.Store;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -15,8 +17,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class Catalog {
     private final Store db;
+    private final Sessions sessions;
 
-    public Catalog(Store db) {
+    public Catalog(Store db, Sessions sessions) {
+        this.sessions = sessions;
         this.db = db;
     }
 
@@ -56,7 +60,10 @@ public class Catalog {
     }
 
     void environment(String id) {
-        db.one("select id from environment where id=? and state='ACTIVE'", identifier(id));
+        db.one(
+                "select id from environment where id=? and state='ACTIVE' and owner_id=?",
+                identifier(id),
+                sessions.owner());
     }
 
     ObjectNode createPolicy(ObjectNode body) {
@@ -72,7 +79,13 @@ public class Catalog {
     }
 
     ObjectNode policy(String id) {
-        return db.one("select * from access_policy where id=?", id);
+        return db.one(
+                """
+                select p.* from access_policy p join environment e on p.env_id=e.id
+                where p.id=? and e.owner_id=?
+                """,
+                id,
+                sessions.owner());
     }
 
     ObjectNode editPolicy(String id, ObjectNode body) {
@@ -95,7 +108,13 @@ public class Catalog {
     }
 
     ObjectNode rule(String id) {
-        return db.one("select * from url_rule where id=?", id);
+        return db.one(
+                """
+                select r.* from url_rule r join access_policy p on r.policy_id=p.id
+                join environment e on p.env_id=e.id where r.id=? and e.owner_id=?
+                """,
+                id,
+                sessions.owner());
     }
 
     ObjectNode editRule(String id, ObjectNode body) {
@@ -118,8 +137,47 @@ public class Catalog {
         return rule(id);
     }
 
+    private static final String TARGET_OWNER =
+            """
+                join url_rule r on t.rule_id=r.id
+                join access_policy p on r.policy_id=p.id join environment e on p.env_id=e.id
+                where t.id=? and e.owner_id=?
+                """;
+
     ObjectNode target(String id) {
-        return db.one("select * from protected_target where id=?", id);
+        return db.one("select t.* from protected_target t " + TARGET_OWNER, id, sessions.owner());
+    }
+
+    ObjectNode detail(String id) {
+        var data = db.one(
+                """
+                select t.*,s.snapshot_json,s.report_json from protected_target t
+                join target_snapshot s on t.id=s.target_id
+                """
+                        + TARGET_OWNER,
+                id,
+                sessions.owner());
+        if (!data.hasNonNull("report")) data.remove("report");
+        return data;
+    }
+
+    private static final String OWNED_SAMPLE =
+            """
+                from lab_sample s join environment e on s.env_id=e.id
+                where s.id=? and e.owner_id=?
+                """;
+
+    ObjectNode sample(String id) {
+        return db.one("select s.* " + OWNED_SAMPLE, id, sessions.owner());
+    }
+
+    Optional<ObjectNode> observed(String id, int revision) {
+        return db.maybe(
+                "select t.id,t.revision,t.appearance_json from protected_target t " + TARGET_OWNER
+                        + " and t.revision=? and t.enabled=true and p.enabled=true for update",
+                id,
+                sessions.owner(),
+                revision);
     }
 
     ObjectNode editTarget(String id, ObjectNode body) {
@@ -149,10 +207,21 @@ public class Catalog {
     }
 
     ObjectNode remove(String table, String id) {
-        require(
-                Set.of("access_policy", "url_rule", "protected_target", "healing_todo", "lab_sample")
-                        .contains(table),
-                "资源不存在");
+        switch (table) {
+            case "access_policy" -> policy(id);
+            case "url_rule" -> rule(id);
+            case "protected_target" -> target(id);
+            case "healing_todo" -> db.one(
+                    """
+                    select d.id from healing_todo d join protected_target t on d.target_id=t.id
+                    join url_rule r on t.rule_id=r.id join access_policy p on r.policy_id=p.id
+                    join environment e on p.env_id=e.id where d.id=? and e.owner_id=?
+                    """,
+                    id,
+                    sessions.owner());
+            case "lab_sample" -> db.one("select s.id " + OWNED_SAMPLE, id, sessions.owner());
+            default -> throw Problem.missing();
+        }
         if (db.write("delete from " + table + " where id=?", identifier(id)) != 1) throw Problem.missing();
         return obj().put("id", id);
     }

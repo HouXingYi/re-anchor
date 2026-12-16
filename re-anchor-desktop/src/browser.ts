@@ -4,7 +4,7 @@ import type { Route } from '../../contracts/relay'
 import { address, Emit, Input, until, sleep } from './common'
 import { installNavigation } from './navigation'
 import { cropArea, type ActiveTarget } from './policies'
-import { BrowserProfile, log, partition, sandbox } from './profile'
+import { BrowserProfile, log, sandbox } from './profile'
 
 const pageEvents = new Set([
   'capture.picked',
@@ -39,7 +39,7 @@ export class Page {
     this.view = new WebContentsView({
       webPreferences: {
         ...sandbox,
-        session: partition(profile.env),
+        session: profile.session,
         backgroundThrottling: false,
       },
     })
@@ -56,10 +56,18 @@ export class Page {
     this.wc.on('did-stop-loading', () => this.changed())
     this.wc.on('page-title-updated', () => this.changed())
     this.wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
-      if (isMainFrame) this.changed()
+      if (isMainFrame) {
+        this.changed()
+        this.visited()
+      }
     })
     this.wc.on('did-navigate', () => this.changed())
+    this.wc.on('did-finish-load', () => this.visited())
     this.wc.on('console-message', ({ message }) => log('网页', message))
+  }
+  private visited() {
+    if (!this.wc.isDestroyed())
+      this.emit('view.visited', { url: this.wc.getURL(), title: this.wc.getTitle() })
   }
   changed() {
     if (this.wc.isDestroyed()) return

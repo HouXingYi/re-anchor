@@ -30,7 +30,7 @@ class PolicyMigrationTest {
             values('stuck','old','legacy',1,'client',1,'manual','RUNNING',false,current_timestamp,'{}')
             """);
         db.update("update browser_control set active_run='stuck' where id=1");
-        var current = migrations.target("latest").load();
+        var current = migrations.target("5").load();
         current.migrate();
         assertThat(db.queryForObject("select count(*) from environment", Integer.class))
                 .isZero();
@@ -52,7 +52,19 @@ class PolicyMigrationTest {
                     .isZero();
         db.update("insert into environment values('new','new','partition','ACTIVE')");
         db.update("insert into access_policy(id,env_id,name) values('policy','new','Policy')");
-        assertThat(current.migrate().migrationsExecuted).isZero();
+        db.update(
+                "insert into command_receipt values('operation',?,?, '{}',current_timestamp)",
+                new byte[16],
+                new byte[32]);
+        var latest = migrations.target("latest").load();
+        latest.migrate();
+        assertThat(db.queryForObject("select owner_id from environment where id='new'", String.class))
+                .isEqualTo("local");
+        assertThat(db.queryForObject("select owner_id from command_receipt", String.class))
+                .isEqualTo("local");
+        assertThat(db.queryForObject("select name from bookmark where owner_id='local'", String.class))
+                .isEqualTo("B 站 · 科普视频");
+        assertThat(latest.migrate().migrationsExecuted).isZero();
         assertThat(db.queryForObject("select count(*) from access_policy", Integer.class))
                 .isEqualTo(1);
     }

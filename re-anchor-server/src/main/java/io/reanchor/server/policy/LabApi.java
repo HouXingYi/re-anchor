@@ -36,7 +36,7 @@ public class LabApi {
 
     @GetMapping("/cases/{id}")
     public ObjectNode detail(@PathVariable String id) {
-        var item = db.one("select * from lab_sample where id=?", id);
+        var item = catalog.sample(id);
         if (item.path("fingerprint").isEmpty()) item.remove("fingerprint");
         if (!item.hasNonNull("before")) item.remove("before");
         if (!item.hasNonNull("report")) item.remove("report");

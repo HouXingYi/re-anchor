@@ -5,8 +5,10 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -16,7 +18,14 @@ public class HttpBoundary extends OncePerRequestFilter {
     public static final int MAX_REQUEST_BYTES = 16 * 1024 * 1024;
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
     static final String REQUEST_ID = "X-Request-Id";
-    private static final Set<String> HOSTS = Set.of("localhost", "127.0.0.1", "[::1]", "::1");
+    private final Set<String> hosts = new HashSet<>(Set.of("localhost", "127.0.0.1", "[::1]", "::1"));
+
+    @Value("${RA_ALLOWED_HOSTS:}")
+    void allowHosts(String names) {
+        for (String item : names.split(",")) {
+            if (!item.isBlank()) hosts.add(item.strip().toLowerCase(Locale.ROOT));
+        }
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -26,10 +35,10 @@ public class HttpBoundary extends OncePerRequestFilter {
         if (!validTrace) trace = Json.id();
         response.setHeader(REQUEST_ID, trace);
         response.setHeader("Cache-Control", "no-store");
-        if (!HOSTS.contains(request.getServerName().toLowerCase(Locale.ROOT))
+        if (!hosts.contains(request.getServerName().toLowerCase(Locale.ROOT))
                 || request.getHeader("Origin") != null
                 || request.getHeader("Sec-Fetch-Site") != null) {
-            reject(response, 403, "ORIGIN_DENIED", "仅接受本机主进程请求");
+            reject(response, 403, "ORIGIN_DENIED", "请求来源或服务主机未获允许");
             return;
         }
         if (request.getRequestURI().startsWith("/api/") && !accepted(request, response, validTrace)) return;

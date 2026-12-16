@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, session } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { id, Input, root, until } from './common'
+import { storageScope } from './account'
 
 import type { Outbound, Route } from '../../contracts/relay'
 type DocumentRoute = Extract<Outbound, { kind: 'hello' }>
@@ -25,7 +26,8 @@ export const sandbox = {
   webSecurity: true,
 }
 const routeKey = (message: Route) => message.tab + '/' + message.frame
-export const partition = (env: string) => session.fromPartition('persist:ra-' + id(env))
+export const partition = (env: string) =>
+  session.fromPartition('persist:ra-' + (storageScope() ? storageScope() + '-' : '') + id(env))
 export const log = (...values: unknown[]) => {
   if (process.argv.includes('--ra-smoke')) console.log(...values)
 }
@@ -36,7 +38,7 @@ export class BrowserProfile {
   readonly routes = new Map<string, DocumentRoute>()
   private pending = new Map<string, PendingRequest>()
   private views = new Set<ConnectedPage>()
-  private session: Electron.Session
+  readonly session: Electron.Session
   constructor(readonly env: string) {
     this.session = partition(env)
     this.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false))

@@ -4,21 +4,18 @@ import static io.reanchor.server.infra.Json.obj;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.reanchor.server.infra.Commands;
-import io.reanchor.server.infra.Store;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1")
 public class PolicyApi {
-    private final Store db;
     private final Commands commands;
     private final Catalog catalog;
     private final TargetAssets assets;
     private final CaptureBatch captures;
 
-    public PolicyApi(Store db, Commands commands, Catalog catalog, TargetAssets assets, CaptureBatch captures) {
-        this.db = db;
+    public PolicyApi(Commands commands, Catalog catalog, TargetAssets assets, CaptureBatch captures) {
         this.commands = commands;
         this.catalog = catalog;
         this.assets = assets;
@@ -73,7 +70,7 @@ public class PolicyApi {
 
     @GetMapping("/targets/{id}")
     public ObjectNode detail(@PathVariable String id) {
-        return assets.detail(id);
+        return catalog.detail(id);
     }
 
     @PatchMapping("/targets/{id}")
