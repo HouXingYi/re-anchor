@@ -26,13 +26,22 @@ export function shortlist(items: DiscoveredElement[], intent: string) {
         .some((region) => region && query.includes(region.toLocaleLowerCase()))
     )
       return 2
-    return item.rect.y >= 0 && item.rect.y < 1000 ? 1 : 0
+    if (item.rect.y < 0 || item.rect.y >= 1000) return 0
+    return item.kind === 'region' ? 1.5 : 1
   }
   const ranked = items
     .map((item) => ({ item, rank: priority(item) }))
     .sort((a, b) => b.rank - a.rank)
-  const selected = new Set(ranked.slice(0, elementLimit).map((entry) => entry.item))
-  return items.filter((item) => selected.has(item))
+  const selected = new Set(ranked.slice(0, elementLimit).map((entry) => entry.item.id))
+  // 单文档与跨框架预算都可能滤掉父级，退到最近的保留区域，绝不发送悬空编号。
+  const parents = new Map(items.map((item) => [item.id, item.parentId]))
+  return items
+    .filter((item) => selected.has(item.id))
+    .map((item) => {
+      let id = item.parentId
+      while (id && !selected.has(id)) id = parents.get(id)
+      return id === item.parentId ? item : { ...item, parentId: id }
+    })
 }
 // 仅用于扩展内路由。文档重载后旧编号必须失效。
 export const documentPrefix = (epoch: string) =>
@@ -47,6 +56,7 @@ export type Guard = Pick<Target, 'id' | 'revision' | 'mask' | 'appearance' | 'en
   fingerprint: FingerprintV1
 }
 export interface Payload {
+  explore?: boolean
   id?: string
   groups?: ElementGroup[]
   intent?: string
@@ -78,6 +88,7 @@ export const controlMethods = new Set([
   'capture.discover',
   'capture.resolve',
   'capture.layer',
+  'capture.hint',
   'matcher.previewGroup',
   'capture.pick',
   'capture.stop',

@@ -21,6 +21,8 @@ class Rect(BaseModel):
 
 class Element(BaseModel):
     id: NodeId
+    kind: Literal["region"] | None = None
+    parentId: NodeId | None = None
     role: str = Field(max_length=32)
     name: str = Field(max_length=180)
     region: str = Field(max_length=100)
@@ -55,6 +57,15 @@ class Message(BaseModel):
     content: str = Field(max_length=4096)
 
 
+class Correction(BaseModel):
+    """A bounded explanation of the previous attempt, with no previous node IDs."""
+
+    reason: Literal["unverified", "stale", "structure", "incomplete"]
+    failedGroups: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        max_length=MAX_TARGETS
+    )
+
+
 class ConfigureInput(BaseModel):
     operation: Literal["configure"]
     intent: str = Field(min_length=1, max_length=4096)
@@ -64,12 +75,25 @@ class ConfigureInput(BaseModel):
     candidates: list = Field(default_factory=list, max_length=0)
     draft: Draft | None = None
     history: list[Message] = Field(default_factory=list, max_length=12)
+    correction: Correction | None = None
     truncated: bool = False
 
     @model_validator(mode="after")
     def validate_evidence(self):
-        if not self.intent.strip() or len({e.id for e in self.elements}) != len(self.elements):
+        by_id = {element.id: element for element in self.elements}
+        if not self.intent.strip() or len(by_id) != len(self.elements):
             raise ValueError("ambiguous evidence")
+        # Parents can occur after their descendants in the shortlist.
+        checked: set[str] = set()
+        for node in self.elements:
+            path: set[str] = set()
+            while node.parentId and node.id not in checked:
+                parent = by_id.get(node.parentId)
+                if not parent or parent.kind != "region" or node.id in path:
+                    raise ValueError("invalid region hierarchy")
+                path.add(node.id)
+                node = parent
+            checked.update(path)
         return self
 
 
@@ -78,10 +102,16 @@ class Group(BaseModel):
     ids: list[NodeId] = Field(min_length=1, max_length=MAX_ELEMENTS)
 
 
+class Choice(BaseModel):
+    id: NodeId
+    label: str = Field(min_length=1, max_length=80)
+
+
 class Advice(BaseModel):
     status: Literal["found", "absent", "clarify", "update"]
     reason: str = Field(min_length=1, max_length=4096)
     question: str | None = None
+    choices: list[Choice] = Field(default_factory=list, max_length=3)
     groups: list[Group] = Field(default_factory=list, max_length=MAX_TARGETS)
     action: Literal["append", "replace", "update", "remove"] | None = None
     indices: list[int] = Field(default_factory=list, max_length=MAX_TARGETS)
@@ -94,14 +124,49 @@ class ConfigureResult(Advice):
     source: Literal["fixture", "external"]
 
 
+def _clarification(data: ConfigureInput, advice: Advice, source: str) -> ConfigureResult:
+    available = {element.id for element in data.elements}
+
+    def includes_id(text: str) -> bool:
+        return text in available or any(node in text for node in available if len(node) >= 8)
+
+    choices: list[Choice] = []
+    for item in advice.choices:
+        label = " ".join(item.label.split())
+        if item.id not in available or not label or includes_id(label):
+            continue
+        if any(c.id == item.id or c.label == label for c in choices):
+            continue
+        choices.append(Choice(id=item.id, label=label))
+
+    # Discard all edits even if the provider returned changes alongside a question.
+    question = (advice.question or "").strip()
+    reason = advice.reason
+    if includes_id(reason) or advice.status not in ("clarify", "absent"):
+        reason = "需要先确认要屏蔽的目标。"
+    if not question or includes_id(question):
+        question = "你想屏蔽哪一个？" if len(choices) >= 2 else "你想屏蔽哪个区域或控件？"
+    return ConfigureResult(
+        status="clarify",
+        reason=reason,
+        question=question,
+        choices=choices if len(choices) >= 2 else [],
+        source=source,
+    )
+
+
 def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> ConfigureResult:
     """Check model references against this turn. No identifiers come from history or saved cases."""
-    if advice.status in ("clarify", "absent") or advice.question:
-        # Never apply partial edits while the model is asking for clarification.
+    if advice.status == "clarify" or advice.question or advice.choices:
+        return _clarification(data, advice, source)
+    if advice.status == "absent":
+        return ConfigureResult(status="absent", reason=advice.reason, source=source)
+
+    if data.correction and advice.status != "found":
         return ConfigureResult(
-            status="clarify" if advice.question else advice.status,
-            reason=advice.reason,
-            question=advice.question or None,
+            status="clarify",
+            reason="重新查找时仍未确认目标，已保留原草稿。",
+            question="你要屏蔽哪个区域或控件？",
             source=source,
         )
 

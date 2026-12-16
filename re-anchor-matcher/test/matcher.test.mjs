@@ -35,6 +35,32 @@ const fp = {
   },
 }
 let browser, script
+test('布局后代检查排除无布局框的控件，透明控件仍参与判断，编译器收集相关属性', async (t) => {
+  const rule = { kind: 'layoutDescendant', css: 'input[type=file][data-upload]' }
+  const config = { ...fp, target: { ...fp.target, exclude: [rule] } }
+  assert.ok(matcher.compile(config).attributes.includes('data-upload'))
+  assert.throws(() =>
+    matcher.compile({ ...fp, target: { ...fp.target, exclude: [{ ...rule, css: '' }] } }),
+  )
+  const page = await fixture(t, '<div hidden><input type="file" data-upload></div>', config)
+  const results = await page.evaluate((feature) => {
+    const box = document.querySelector('div')
+    const input = box.firstElementChild
+    const check = () => sdk.matchesFeature(document.body, feature, document)
+    const hidden = check()
+    box.hidden = false
+    input.style.display = 'none'
+    const removed = check()
+    input.style.display = ''
+    input.setAttribute('aria-hidden', 'true')
+    input.style.opacity = '0'
+    const transparent = check()
+    input.removeAttribute('data-upload')
+    return [hidden, removed, transparent, check()]
+  }, rule)
+  assert.deepEqual(results, [false, false, true, false])
+})
+
 test('四种匹配模式共用行边界，位置随换序移动，条件排除缺失与歧义值', async (t) => {
   const page = await fixture(t)
   const results = await page.evaluate(async () => {

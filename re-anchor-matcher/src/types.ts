@@ -1,7 +1,7 @@
 export type Feature =
   | { kind: 'role' | 'name' | 'text' | 'tag'; equals: string }
   | { kind: 'attribute'; name: string; equals: string }
-  | { kind: 'ancestor' | 'self' | 'descendant' | 'adjacent'; css: string }
+  | { kind: 'ancestor' | 'self' | 'descendant' | 'layoutDescendant' | 'adjacent'; css: string }
   | { kind: 'visible'; equals: boolean }
   | { kind: 'any' | 'all'; conditions: Feature[] }
   | { kind: 'not'; condition: Feature }
@@ -14,6 +14,14 @@ export type RowField = {
   attribute?: string
 }
 export type RowCondition = RowField & { and?: RowField[] }
+export type LayoutGroup = {
+  anchorCss: string
+  side: 'left' | 'right'
+  rows: number
+  columns: number
+  row?: number
+  column?: number
+}
 export type RootHop =
   | { kind: 'openShadow'; host: { css: string } }
   | { kind: 'frame'; host: { css: string }; origin: string; pathHint?: string }
@@ -31,6 +39,7 @@ export type FingerprintV1 = {
   identity?: { kind: 'unitKeyEquals'; key: string; expected: string }
   target: {
     cardinality: 'one' | 'onePerUnit' | 'many'
+    layoutGroup?: LayoutGroup
     css: string[]
     must: Feature[]
     exclude: Feature[]

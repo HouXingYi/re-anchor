@@ -37,6 +37,12 @@ const advice: ConfigResult = {
 const all = '^https://site[.]example/video/[0-9]+(?:[?#].*)?$'
 
 describe('手动与对话共用一份配置', () => {
+  it('新目标默认遮罩，重新点选保留原方式，明确指定的方式优先', () => {
+    expect(first.targets[0].mask).toBe('overlay')
+    const explicit = applyAdvice(empty, { ...advice, mask: 'transparent' })
+    expect(explicit.targets.map((entry) => entry.mask)).toEqual(['transparent', 'transparent'])
+    expect(pickedEntry(pick('重新点选'), explicit.targets[0]).mask).toBe('transparent')
+  })
   it('只询问解释时保持原对象，不制造撤销记录', () => {
     expect(applyAdvice(first, { ...advice, status: 'update', action: 'update', picks: [] })).toBe(
       first,
@@ -50,13 +56,13 @@ describe('手动与对话共用一份配置', () => {
   })
   it('无点选时可由 AI 建稿，手动改动同步进入下一轮上下文', () => {
     const created = applyAdvice(empty, advice)
-    const next = changeEntry(created, { name: '工具栏投币', mask: 'overlay' })
+    const next = changeEntry(created, { name: '工具栏投币', mask: 'transparent' })
     expect(forAssistant(next)).toMatchObject({
       activeIndex: 0,
       pattern: empty.route.pattern,
       targets: [
-        { name: '工具栏投币', mask: 'overlay' },
-        { name: '收藏', mask: 'transparent' },
+        { name: '工具栏投币', mask: 'transparent' },
+        { name: '收藏', mask: 'overlay' },
       ],
     })
     expect(advice.picks[0].name).toBe('投币')
@@ -85,7 +91,7 @@ describe('手动与对话共用一份配置', () => {
       indices: [2],
       mask: 'blur',
     })
-    expect(next.targets.map((e) => e.mask)).toEqual(['transparent', 'transparent', 'blur'])
+    expect(next.targets.map((e) => e.mask)).toEqual(['overlay', 'overlay', 'blur'])
     expect(next.targets[2].pick).toBe(three.targets[2].pick)
     expect(next.targets[1]).toBe(three.targets[1])
     const remove = applyAdvice(next, {

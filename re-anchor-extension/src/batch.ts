@@ -1,3 +1,4 @@
+import type { ResolutionIssue } from '../../contracts/policy'
 import type { FingerprintV1 } from '@re-anchor/matcher'
 import { address, findFrame, peers, scopeOf, type Peer } from './routes'
 import {
@@ -17,7 +18,7 @@ type Discovered = {
   frames: { epoch: string; x: number; y: number }[]
   truncated: boolean
 }
-type Resolved = { picks: ElementGroup[]; unresolved: string[] }
+type Resolved = { picks: ElementGroup[]; unresolved: string[]; issues?: ResolutionIssue[] }
 
 function inTab(from: Peer) {
   return [...peers.values()].filter((peer) => peer.tab === from.tab && scopeOf(peer))
@@ -28,12 +29,12 @@ function owner(from: Peer, id: string) {
   return found.length === 1 ? found[0] : undefined
 }
 
-async function discover(from: Peer, request: Request, intent = '') {
+async function discover(from: Peer, request: Request, intent = '', explore = false) {
   const documents = inTab(from).sort((a, b) => a.frame - b.frame)
   const pages = await Promise.all(
     documents.map(async (peer) => {
       try {
-        const result = await request<Discovered>(peer, 'capture.discover', { intent })
+        const result = await request<Discovered>(peer, 'capture.discover', { intent, explore })
         if (!scopeOf(peer)) throw Error('DOCUMENT_GONE')
         return result
       } catch (error) {
@@ -103,10 +104,13 @@ async function resolve(from: Peer, groups: ElementGroup[], intent: string, reque
   const picks = results.flatMap((result) => result.picks)
   if (picks.length > targetLimit) throw Error('TOO_MANY_TARGETS')
   const accepted = new Set(picks.flatMap((pick) => pick.ids))
+  const issues = results.flatMap((result) => result.issues ?? [])
   const incomplete = new Set<string>()
   for (const group of groups) {
     if (group.ids.every((id) => accepted.has(id))) continue
     unresolved.add(group.name)
+    if (!issues.some((issue) => issue.name === group.name))
+      issues.push({ name: group.name, code: 'stale' })
     for (const id of group.ids) incomplete.add(id)
   }
   return {
@@ -114,6 +118,7 @@ async function resolve(from: Peer, groups: ElementGroup[], intent: string, reque
       .filter((pick) => !pick.ids.some((id) => incomplete.has(id)))
       .sort((a, b) => order.get(a.ids[0])! - order.get(b.ids[0])!),
     unresolved: [...unresolved],
+    ...(issues.length && { issues }),
   }
 }
 
@@ -156,6 +161,7 @@ export const batchMethods = new Set([
   'capture.discover',
   'capture.resolve',
   'capture.layer',
+  'capture.hint',
   'matcher.previewGroup',
 ])
 
@@ -164,9 +170,10 @@ export async function dispatchBatch(from: Peer, command: Command, request: Reque
   const { payload = {}, method } = command
   switch (method) {
     case 'capture.discover':
-      return discover(from, request, payload.intent)
+      return discover(from, request, payload.intent, payload.explore)
     case 'capture.resolve':
       return resolve(from, payload.groups ?? [], payload.intent ?? '', request)
+    case 'capture.hint':
     case 'capture.layer': {
       const peer = owner(from, payload.id ?? '')
       if (!peer) throw Error('STALE_ELEMENT')

@@ -89,7 +89,18 @@ export type Analysis = {
 // testing.list as existing fixture[], testing.run({id:string,source:'fixture'|'snapshot'|'healing',fingerprint?:FP}) => TestResult as before & {sdkVersion,details?:any}
 // testing.ai({id}) => TestResult with {analysis}, testing.show({id,source}) shows fixture or highlights current stored snapshot; testing.hide. snapshot.show({snapshot}) shows inert in view bounds; snapshot.hide restores previous page
 
+export type ResolutionIssue = {
+  name: string
+  code: 'stale' | 'sensitive' | 'surface' | 'limit' | 'unverified'
+}
+
+export type Correction = {
+  reason: 'unverified' | 'stale' | 'structure' | 'incomplete'
+  failedGroups: string[]
+}
+
 export type ConfigInput = {
+  correction?: Correction
   intent: string
   url: string
   draft?: {
@@ -100,6 +111,8 @@ export type ConfigInput = {
   history?: { role: 'user' | 'assistant'; content: string }[]
 }
 export type IndexedElement = {
+  kind?: 'region'
+  parentId?: string
   id: string
   role: string
   name: string
@@ -108,7 +121,9 @@ export type IndexedElement = {
   rect: { x: number; y: number; width: number; height: number }
 }
 export type TargetGroup = { name: string; ids: string[] }
+export type TargetChoice = { id: string; label: string }
 export type Advice = {
+  choices?: TargetChoice[]
   traceId?: string // Assigned only by the desktop transport.
   status: 'found' | 'absent' | 'clarify' | 'update'
   groups: TargetGroup[]
@@ -199,6 +214,8 @@ export type ModelCall = {
   inputTokens?: number
   outputTokens?: number
   httpStatus?: number
+  connectionRetries?: 0 | 1
+  networkError?: 'connect_timeout' | 'connect' | 'tls' | 'proxy' | 'dns' | 'read_timeout' | 'read' | 'write' | 'protocol' | 'pool_timeout' | 'other'
   elapsedMs: number
   content?: string
   truncated?: boolean

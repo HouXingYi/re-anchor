@@ -18,6 +18,7 @@
     "check:kimi": "uv run --directory re-anchor-agent --frozen python -X utf8 -m app.check_kimi",
     "check:server": "node deploy/verify-server.mjs",
     "check:local": "node deploy/local.mjs --check",
+    "check:bilibili": "node deploy/local.mjs --check-bilibili",
     "package:win": "pnpm build && node deploy/package-desktop.mjs",
     "db:start": "node deploy/database.mjs start",
     "db:stop": "node deploy/database.mjs stop",

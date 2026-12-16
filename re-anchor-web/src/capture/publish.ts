@@ -1,6 +1,7 @@
 import { api, invoke } from '../bridge'
 import { saveCase } from '../cases/saveCase'
 import type { CaptureBatch, Policy, Rule, Snapshot, Target } from '../contracts'
+import { defaultMask } from '../shared/rules'
 import { routePayload, toTarget, type Board } from './board'
 import { draftProblem } from './plan'
 import { verifiedSnapshots } from './verification'
@@ -66,7 +67,7 @@ export async function sample(
         0,
         160,
       ),
-      mask: entry?.mask || 'transparent',
+      mask: entry?.mask ?? defaultMask,
       snapshot,
       fingerprint,
     },

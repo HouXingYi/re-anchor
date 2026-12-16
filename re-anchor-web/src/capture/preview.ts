@@ -3,6 +3,8 @@ import { invoke } from '../bridge'
 import { canPublish, recheckEvidence } from './evidence'
 
 export function reason(report: Evidence) {
+  if (report.reasonCode === 'LAYOUT_CHANGED')
+    return '卡片数量或排列已变化。请等页面加载完，或按当前布局重新描述目标。'
   if (report.reasonCode === 'INVALID_SELECTOR') return '选择器无效，请检查 CSS 或换一个候选。'
   if (report.conflicts?.length || report.reasonCode?.includes('AMBIGUOUS'))
     return '有多个相似目标，请选择其他候选或向 AI 说明要屏蔽哪一项。'

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Eye, EyeOff, Redo2, Scan, Undo2 } from 'lucide-
 import { fault, invoke, stopPreview } from '../bridge'
 import type { Destination, PickedTarget } from '../contracts'
 import { useWire, useAction, useStudio } from '../shared/hooks'
-import { captureConflict, masks, modes } from '../shared/rules'
+import { captureConflict, masks, matchLabel } from '../shared/rules'
 import type { ViewState } from '../studio/Browser'
 import { Conversation, useAssistant } from './Analyze'
 import {
@@ -13,6 +13,7 @@ import {
   initialBoard,
   pickedEntry,
   step,
+  toTarget,
   type Board,
   type History,
 } from './board'
@@ -258,7 +259,7 @@ function Session({
               {targets.length > 1 && ' 等 ' + targets.length + ' 个目标'}
             </strong>
             <small>
-              {modes[entry.fields.mode]} · {masks[entry.mask]} · {route.ruleName}
+              {matchLabel(toTarget(entry).fingerprint)} · {masks[entry.mask]} · {route.ruleName}
             </small>
           </button>
           {preview}

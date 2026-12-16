@@ -14,6 +14,7 @@ const captureCommands = new Set([
   'matcher.preview',
   'matcher.previewGroup',
   'capture.layer',
+  'capture.hint',
   'matcher.clear',
   'matcher.propose',
   'capture.pick',
@@ -166,6 +167,14 @@ export class Studio {
     if (method === 'view.back') return page.wc.navigationHistory.goBack()
     if (method === 'view.forward') return page.wc.navigationHistory.goForward()
     if (method === 'view.reload') return page.wc.reload()
+    if (method === 'capture.choose' && this.space === 'browse') {
+      if (payload.url !== page.wc.getURL()) throw Error('页面已变化，请重新描述目标。')
+      const name = String(payload.label).trim().slice(0, 80)
+      return page.command('capture.resolve', {
+        groups: [{ name, ids: [id(payload.id)] }],
+        intent: name,
+      })
+    }
     if (method === 'capture.assist' && this.space === 'browse')
       return assist(
         page,

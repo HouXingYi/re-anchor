@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { emptyListing, type ConfigResult, type PickedTarget } from '../contracts'
 import { commit, initialBoard, pickedEntry, step, type Board, type History } from './board'
 import { inspectAdvice, reviewTargets } from './advice'
+import { correctedSelection, previewFailure, selectionFailure } from './correction'
 
 const url = 'https://www.example.com/video/BV1FtUpznEQM/?track=web&p=2'
 const intent = '所有的视频都屏蔽这个'
@@ -30,6 +31,61 @@ function prepare(result = advice, board: Board = draft, instruction = intent) {
   return review
 }
 
+describe('区域选择与本地核对', () => {
+  const found: ConfigResult = { ...advice, status: 'found', action: 'append', unresolved: ['栏目'] }
+  it('选项只用于澄清，忽略夹带的修改', () => {
+    const choices = [
+      { id: 'a', label: '账号菜单' },
+      { id: 'b', label: '分类标签' },
+    ]
+    const result = inspectAdvice(
+      draft,
+      { ...found, status: 'clarify', question: '哪一排？', choices, mask: 'blur' },
+      url,
+      intent,
+    )
+    expect(result).toEqual({
+      verdict: 'skipped',
+      reason: '需要补充说明。',
+      content: '哪一排？',
+      choices,
+    })
+  })
+  it('只对可修正的定位失败提出重试，不改用户明确选择', () => {
+    const stale: ConfigResult = { ...found, issues: [{ name: '栏目', code: 'stale' }] }
+    expect(inspectAdvice(empty, stale, url, intent)).toMatchObject({
+      correction: { reason: 'stale', failedGroups: ['栏目'] },
+    })
+    expect(inspectAdvice(empty, { ...stale, pattern: '[' }, url, intent)).not.toHaveProperty(
+      'correction',
+    )
+    expect(selectionFailure({ ...stale, source: 'choice' })).toBeUndefined()
+    for (const code of ['sensitive', 'limit', 'surface'] as const)
+      expect(selectionFailure({ ...found, issues: [{ name: '栏目', code }] })).toBeUndefined()
+    expect(selectionFailure({ ...stale, picks: [entry('其他')] })).toBeUndefined()
+    const proposal = prepare({ ...found, unresolved: [], picks: [entry('新导航')] })
+    expect(previewFailure(proposal, 0)).toBeUndefined()
+    expect(previewFailure(proposal, 1)).toEqual({ reason: 'incomplete', failedGroups: ['新导航'] })
+  })
+  it('纠错不能额外改网址与屏蔽方式，仍未识别整组就停下追问', () => {
+    const next: ConfigResult = {
+      ...found,
+      picks: [entry('栏目')],
+      unresolved: [],
+      mask: 'blur',
+      pattern: '.*',
+    }
+    expect(correctedSelection({ ...found, mask: 'overlay' }, next)).toMatchObject({
+      mask: 'overlay',
+      pattern: video,
+    })
+    expect(correctedSelection(found, { ...next, action: 'replace', indices: [0] }).status).toBe(
+      'clarify',
+    )
+    expect(correctedSelection(found, { ...next, fragmented: '栏目' }).status).toBe('clarify')
+  })
+})
+
 describe('应用 AI 建议前检查网址与目标', () => {
   it.each([
     ['^https://www(?!xxx)question我误入了无意义字符串，需重写', '没有匹配当前页面'],
@@ -50,7 +106,7 @@ describe('应用 AI 建议前检查网址与目标', () => {
     expect(review.reason).not.toContain('track=')
     expect(review.accepted).toBeUndefined()
     expect(draft.route.pattern).toBe(empty.route.pattern)
-    expect(draft.targets[0].mask).toBe('transparent')
+    expect(draft.targets[0].mask).toBe('overlay')
     expect(step(original, false).present).toBe(original.future[0])
   })
   it('明确要求所有网站时，允许跨站范围，不能误读否定句', () => {

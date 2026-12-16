@@ -1,5 +1,6 @@
 import { dequal } from 'dequal/lite'
-import type { ConfigResult } from '../contracts'
+import type { ConfigResult, Correction, TargetChoice } from '../contracts'
+import { resolutionMessage, selectionFailure } from './correction'
 import { fault } from '../bridge'
 import { testPattern } from '../shared/rules'
 import { applyAdvice, type Board } from './board'
@@ -12,6 +13,9 @@ export type Outcome = {
   content: string
   note?: string
   failed?: boolean
+  correction?: Correction
+  choices?: TargetChoice[]
+  directChoice?: boolean
   accepted?: Board
 }
 
@@ -52,7 +56,8 @@ function unresolved(result: ConfigResult) {
   return result.unresolved.length
     ? '未加入草稿的目标有' +
         result.unresolved.map((n) => '「' + n + '」').join('、') +
-        '。请展开对应区域再点选，或补充描述。'
+        '。' +
+        resolutionMessage(result)
     : ''
 }
 
@@ -65,6 +70,15 @@ export function inspectAdvice(
 ): Proposal | Outcome {
   if (result.status === 'clarify' || result.status === 'absent') {
     const reason = result.status === 'clarify' ? '需要补充说明。' : '当前页面未找到目标。'
+    if (result.status === 'clarify' && result.choices && result.choices.length >= 2) {
+      return {
+        verdict: 'skipped',
+        reason,
+        content: result.question || '你想屏蔽哪一处？',
+        choices: result.choices,
+        directChoice: result.directChoice,
+      }
+    }
     return {
       verdict: 'skipped',
       reason,
@@ -79,11 +93,11 @@ export function inspectAdvice(
     if (problem) return rejected(problem)
   }
   if (result.status === 'found' && !result.picks.length) {
-    const reason = '没有生成可验证的目标。'
-    return rejected(
-      reason,
-      unresolved(result) || reason + '请先展开目标所在区域，再点选或重新描述。',
-    )
+    const reason = result.issues?.length ? resolutionMessage(result) : '没有生成可验证的目标。'
+    return {
+      ...rejected(reason, unresolved(result) || reason + '请点选目标，或补充描述。'),
+      correction: selectionFailure(result),
+    }
   }
   let next
   try {

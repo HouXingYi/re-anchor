@@ -6,6 +6,7 @@ import { api, root, sleep, until, type Input } from './common'
 import { startFixtures, runLab } from './lab'
 import { click } from './smoke'
 import { Studio } from './studio'
+import { Page } from './browser'
 
 export async function workbenchTest() {
   assert.equal(process.env.RA_ALLOW_TEST_DATA, '1')
@@ -82,6 +83,9 @@ export async function workbenchTest() {
       )
     await ask('屏蔽待发货和北岸直营店')
     assert.match(await proof(), /2 项/)
+    const selectedMask = () =>
+      run("document.querySelector('.cap-masks input:checked')?.closest('label')?.textContent")
+    assert.equal(await selectedMask(), '遮罩')
     // Reproduce a model that claims success but mixes prose into the generated regex.
     const originalPattern = await run(`document.querySelector('[aria-label="完整网址正则"]').value`)
     const originalFetch = globalThis.fetch
@@ -157,10 +161,51 @@ export async function workbenchTest() {
     const env = (await api('/environments'))[0]
     const listing = () => api('/studio?envId=' + env.id)
     assert.equal((await listing()).targets.length, 0)
+    // The first lookup goes stale before resolution. Require a fresh index and
+    // only one undo entry. Two consecutive failures must stop without edits.
+    const command = Page.prototype.command
+    const lookups: string[] = []
+    const explorations: boolean[] = []
+    try {
+      Page.prototype.command = async function (method, payload = {}) {
+        if (method === 'capture.discover') explorations.push(!!payload.explore)
+        if (method === 'capture.resolve') {
+          const [{ name, ids }] = payload.groups
+          lookups.push(ids[0])
+          if (lookups.length !== 2)
+            return { picks: [], unresolved: [name], issues: [{ name, code: 'stale' }] }
+        }
+        return command.call(this, method, payload)
+      }
+      await ask('屏蔽待发货和北岸直营店')
+      assert.match(await proof(), /2 项/)
+      assert.deepEqual(explorations, [false, true])
+      assert.notEqual(lookups[0], lookups[1])
+      await press('undo')
+      await until(
+        async () => await run("!document.querySelector('[data-testid=proof]')||undefined"),
+      )
+      await ask('屏蔽待发货和北岸直营店')
+      await until(
+        async () =>
+          await run(
+            "document.querySelector('.cap-messages').innerText.includes('页面内容已更新')||undefined",
+          ),
+      )
+      assert.deepEqual(explorations, [false, true, false, true])
+      assert.equal(lookups.length, 4)
+      assert.equal(await run("!!document.querySelector('[data-testid=proof]')"), false)
+      await run(
+        "Array.from(document.querySelectorAll('button')).find(b=>['放弃草稿','清空对话'].includes(b.textContent)).click()",
+      )
+    } finally {
+      Page.prototype.command = command
+    }
     await press('pick')
     await sleep(250)
     await click({ wc: guest }, '[data-act="pending"]')
     await proof()
+    assert.equal(await selectedMask(), '遮罩')
     await shot('confirm')
     // Preview is local to the draft. Its exit stays available in the collapsed view.
     await press('mask-preview')
@@ -189,6 +234,7 @@ export async function workbenchTest() {
     }
     await press('save-target')
     const target = await until(async () => (await listing()).targets[0])
+    assert.equal(target.mask, 'overlay')
     await until(async () => await run(`document.body.innerText.includes('已保存「')||undefined`))
     await go('访问策略')
     await shot('policies')

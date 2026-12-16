@@ -1,4 +1,5 @@
 import type { Appearance, FP, Mode, Mask, Rule, Listing, Destination, Target } from '../contracts'
+export const defaultMask: Mask = 'overlay'
 export const masks: Record<Mask, string> = {
   transparent: '透明屏蔽',
   overlay: '遮罩屏蔽',
@@ -17,6 +18,14 @@ export const appearances: Record<Appearance['kind'], string> = {
 }
 export const modeOf = (fp: FP): Mode =>
   fp.mode ?? (fp.target?.cardinality === 'one' ? 'specific' : 'many')
+export function matchLabel(fp: FP) {
+  const grid = fp.target?.layoutGroup
+  if (!grid) return modes[modeOf(fp)]
+  const side = grid.side === 'right' ? '大图右侧' : '大图左侧'
+  const position =
+    (grid.row ? '第 ' + grid.row + ' 行' : '') + (grid.column ? '第 ' + grid.column + ' 列' : '')
+  return side + ' · ' + (position || grid.rows + ' 行 × ' + grid.columns + ' 列整块')
+}
 export function testPattern(pattern: string, url: string) {
   if (!pattern.trim()) return { matches: false, error: '请填写网址正则' }
   if (pattern.length > 4096) return { matches: false, error: '正则最多 4096 个字符' }

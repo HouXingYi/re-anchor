@@ -300,6 +300,41 @@
   margin-top: 6px;
   font-size: 12px;
 }
+.cap-choices {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cap-choices button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #c9d9f5;
+  border-radius: 8px;
+  text-align: left;
+  background: white;
+  padding: 8px 10px;
+  color: #193d77;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cap-choices button span {
+  text-align: center;
+  border-radius: 6px;
+  color: #2354d9;
+  background: #edf3ff;
+}
+.cap-choices button:hover,
+.cap-choices button:focus-visible {
+  border-color: #2354d9;
+  background: #f2f6ff;
+  color: #153ecb;
+}
+.cap-choices small {
+  font-size: 12px;
+  color: #526c92;
+}
 .cap-user {
   align-self: flex-end;
   background: #e7efff;

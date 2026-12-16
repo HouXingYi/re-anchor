@@ -540,7 +540,7 @@
         sdkVersion: '示例 B',
       }
     }
-    if (method === 'matcher.block') masked = args.enabled ? args.mode : null
+    if (method === 'matcher.block') masked = args.enabled ? (args.mode ?? 'overlay') : null
     if (method === 'matcher.clear') {
       highlight = []
       masked = null

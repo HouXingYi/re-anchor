@@ -129,6 +129,7 @@ function createValidator() {
       case 'self':
       case 'ancestor':
       case 'descendant':
+      case 'layoutDescendant':
       case 'adjacent':
         shape(f, [...fields, 'css'])
         css(f.css)
@@ -198,7 +199,25 @@ function validateScope(
 }
 
 function validateTarget(target: FingerprintV1['target'], { css, feature }: Validator) {
-  shape(target, ['cardinality', 'css', 'must', 'exclude', 'signals'])
+  shape(target, ['cardinality', 'css', 'must', 'exclude', 'signals', 'layoutGroup'])
+  if (target.layoutGroup !== undefined) {
+    const group = target.layoutGroup
+    shape(group, ['anchorCss', 'side', 'rows', 'columns', 'row', 'column'])
+    css(group.anchorCss)
+    assert(target.cardinality === 'many', 'layoutGroup.cardinality')
+    assert(group.side === 'left' || group.side === 'right', 'layoutGroup.side')
+    for (const size of [group.rows, group.columns])
+      assert(Number.isInteger(size) && size >= 2 && size <= 6, 'layoutGroup.size')
+    for (const [position, size] of [
+      [group.row, group.rows],
+      [group.column, group.columns],
+    ] as const)
+      if (position !== undefined)
+        assert(
+          Number.isInteger(position) && position >= 1 && position <= size,
+          'layoutGroup.position',
+        )
+  }
   assert(['one', 'many', 'onePerUnit'].includes(target.cardinality), 'target.cardinality')
   list(target.css, 12)
   assert(target.css.length, 'target.css')
@@ -244,6 +263,8 @@ function validateCoverage(
 
 function validateSelection(fp: FingerprintV1, { css, attribute }: Validator) {
   const { mode, position, condition } = fp
+  if (fp.target?.layoutGroup)
+    assert(fp.region && !fp.units && (!mode || mode === 'many'), 'layoutGroup.scope')
   if (mode !== undefined)
     assert(['specific', 'position', 'many', 'condition'].includes(mode), 'mode')
   if (mode === 'position' || position !== undefined)

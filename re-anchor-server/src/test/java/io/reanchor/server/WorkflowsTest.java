@@ -440,6 +440,86 @@ class WorkflowsTest {
         assertThat(listing().path("targets")).isEmpty();
     }
 
+    private ObjectNode layoutCapture() {
+        var data = capture(".feed > .card").put("name", "大图右侧的卡片");
+        var fp = data.withObject("/fingerprint").put("intent", "屏蔽大图右侧六张卡片");
+        fp.putObject("region").put("css", ".feed").put("cardinality", "one");
+        var cards = fp.withObject("/target").put("cardinality", "many");
+        cards.putArray("signals");
+        cards.putObject("layoutGroup")
+                .put("anchorCss", ".hero")
+                .put("side", "right")
+                .put("rows", 2)
+                .put("columns", 3);
+        var snapshot = data.withObject("/snapshot");
+        var expected = snapshot.putArray("expected");
+        var html = new StringBuilder("<div class='feed'><aside class='hero'></aside>");
+        for (int i = 1; i <= 6; i++) {
+            expected.add("n" + i);
+            html.append("<div class='card' data-ra-id='n").append(i).append("'></div>");
+        }
+        snapshot.put("html", html.append("</div>").toString());
+        return data;
+    }
+
+    @Test
+    void savesLayoutSelectionsWithoutChangingTheGridSize() throws Exception {
+        var data = layoutCapture();
+        var group = data.withObject("/fingerprint/target/layoutGroup");
+        var expected = data.withArray("/snapshot/expected");
+        group.put("row", 2);
+        expected.removeAll().add("n4").add("n5").add("n6");
+        assertThat(post("/targets", data).at("/fingerprint/target/layoutGroup")).isEqualTo(group);
+        group.remove("row");
+        group.put("column", 3);
+        expected.removeAll().add("n3").add("n6");
+        assertThat(post("/targets", data).at("/fingerprint/target/layoutGroup")).isEqualTo(group);
+        group.put("row", 2);
+        expected.removeAll().add("n6");
+        assertThat(post("/targets", data).at("/fingerprint/target/layoutGroup")).isEqualTo(group);
+
+        group.put("row", 3);
+        send("POST", "/targets", data, id(), 422);
+        group.put("row", 0);
+        send("POST", "/targets", data, id(), 422);
+        group.put("row", 1).put("column", 4);
+        send("POST", "/targets", data, id(), 422);
+        group.put("column", 1.5);
+        send("POST", "/targets", data, id(), 422);
+    }
+
+    @Test
+    void savesOneLayoutGroupAndRejectsInvalidBoundaries() throws Exception {
+        var data = layoutCapture();
+        var fp = data.withObject("/fingerprint");
+        var cards = fp.withObject("/target");
+        var group = cards.withObject("/layoutGroup");
+        var saved = post("/targets", data);
+        var detail = get("/targets/" + key(saved, "id"));
+        assertThat(detail.at("/fingerprint/target/layoutGroup")).isEqualTo(group);
+        assertThat(detail.at("/snapshot/expected")).hasSize(6);
+
+        fp.put("mode", "many");
+        post("/targets", data);
+        fp.put("mode", "specific");
+        send("POST", "/targets", data, id(), 422);
+        fp.remove("mode");
+        group.put("rows", 1);
+        send("POST", "/targets", data, id(), 422);
+        group.put("rows", 2).put("columns", 7);
+        send("POST", "/targets", data, id(), 422);
+        group.put("columns", 3).put("side", "above");
+        send("POST", "/targets", data, id(), 422);
+        group.put("side", "left").put("anchorCss", " ");
+        send("POST", "/targets", data, id(), 422);
+        group.put("anchorCss", ".hero");
+        cards.put("cardinality", "one");
+        send("POST", "/targets", data, id(), 422);
+        cards.put("cardinality", "many");
+        fp.remove("region");
+        send("POST", "/targets", data, id(), 422);
+    }
+
     @Test
     void rejectsInvalidCapturesAndPatterns() throws Exception {
         var data = capture(".bad");

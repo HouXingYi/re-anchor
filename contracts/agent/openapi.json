@@ -283,6 +283,28 @@
         ],
         "title": "Candidate"
       },
+      "Choice": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 48,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "Choice"
+      },
       "Comparison": {
         "properties": {
           "css": {
@@ -438,6 +460,16 @@
             "maxItems": 12,
             "title": "History"
           },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Correction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "truncated": {
             "type": "boolean",
             "title": "Truncated",
@@ -482,6 +514,14 @@
               }
             ],
             "title": "Question"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/Choice"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Choices"
           },
           "groups": {
             "items": {
@@ -571,6 +611,37 @@
         ],
         "title": "ConfigureResult"
       },
+      "Correction": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "unverified",
+              "stale",
+              "structure",
+              "incomplete"
+            ],
+            "title": "Reason"
+          },
+          "failedGroups": {
+            "items": {
+              "type": "string",
+              "maxLength": 120,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Failedgroups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "failedGroups"
+        ],
+        "title": "Correction",
+        "description": "A bounded explanation of the previous attempt, with no previous node IDs."
+      },
       "Draft": {
         "properties": {
           "pattern": {
@@ -640,6 +711,31 @@
             "maxLength": 48,
             "minLength": 1,
             "title": "Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "region"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 48,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
           },
           "role": {
             "type": "string",

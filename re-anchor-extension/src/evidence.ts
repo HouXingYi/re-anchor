@@ -1,6 +1,7 @@
 import {
   accessibleName,
   compile,
+  layoutBounds,
   sdkVersion,
   type DomRoot,
   type FingerprintV1,
@@ -22,7 +23,7 @@ const forbidden =
 const encoder = new TextEncoder()
 
 // 仅在显式采集或发起修复时执行，不向业务页面注入标识，不复制可执行属性、URL 参数、脚本及表单值。
-function freeze(root: DomRoot, expectedNodes: Element[]) {
+function freeze(root: DomRoot, expectedNodes: Element[], layoutParent?: Element | null) {
   const doc = document.implementation.createHTMLDocument('')
   const selected = new Set(expectedNodes)
   const matched: string[] = []
@@ -103,6 +104,25 @@ function freeze(root: DomRoot, expectedNodes: Element[]) {
       copy.style.width = style.width
       copy.style.height = style.height
     }
+    // 网格跨行以及响应式样式不会随页面快照保留。只冻结该组的直接同级布局，
+    // 让实验室在不同宽度下仍能核对同一批卡位。
+    if (layoutParent && (layoutParent === source || source.parentElement === layoutParent)) {
+      const rect = source.getBoundingClientRect()
+      const area = layoutParent.getBoundingClientRect()
+      copy.style.boxSizing = 'border-box'
+      copy.style.width = rect.width + 'px'
+      copy.style.height = rect.height + 'px'
+      copy.style.margin = '0'
+      if (source === layoutParent) {
+        copy.style.position = 'relative'
+        copy.style.display = 'block'
+      } else {
+        copy.style.position = 'absolute'
+        copy.style.left = rect.left - area.left + 'px'
+        copy.style.top = rect.top - area.top + 'px'
+        copy.style.overflow = 'hidden'
+      }
+    }
     remaining -= encoder.encode(copy.outerHTML).length
     for (const child of source.childNodes) {
       if (remaining < 256 || count >= 24000) {
@@ -157,9 +177,15 @@ export function snapshot(
       ? result.targets.map((ref) => adapter.resolve(ref)).filter((el): el is Element => !!el)
       : []
   const selected = targets.find((el) => el === clicked) ?? targets[0] ?? clicked
-  const box = selected?.getBoundingClientRect()
+  const layout = fp?.target.layoutGroup
+  const box = layout ? layoutBounds(targets) : selected?.getBoundingClientRect()
   const rect = box && { x: box.left, y: box.top, width: box.width, height: box.height }
-  return { ...freeze(root, targets), url: location.href, rect, sdkVersion }
+  return {
+    ...freeze(root, targets, layout && targets[0]?.parentElement),
+    url: location.href,
+    rect,
+    sdkVersion,
+  }
 }
 
 function readableLabel(el: Element) {

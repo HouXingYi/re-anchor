@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from app.check_kimi import verify
 from app.config import ModelConfig
 from app.main import app
+from app.transport import ProviderClient
 
 
 @pytest.fixture
@@ -108,7 +109,6 @@ def test_fixture_and_disabled(secret, monkeypatch):
 def stub_kimi(secret, monkeypatch, result, *, transport=None):
     secret.write_text("local-model-test")
     calls = []
-    client_class = httpx.AsyncClient
 
     def reply(request):
         calls.append(request)
@@ -131,9 +131,9 @@ def stub_kimi(secret, monkeypatch, result, *, transport=None):
         )
 
     def client(**options):
-        return client_class(**options, transport=httpx.MockTransport(transport or reply))
+        return ProviderClient(**options, transport=httpx.MockTransport(transport or reply))
 
-    monkeypatch.setattr("app.provider.AsyncClient", client)
+    monkeypatch.setattr("app.provider.ProviderClient", client)
     return calls
 
 
@@ -241,6 +241,7 @@ def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, mon
     meta = json.loads(parts[0]["text"])
     for key in ("draft", "history", "elements", "intent", "url"):
         assert meta[key] == data[key]
+    assert "correction" not in meta
     assert "known-answer" not in str(body)
     assert "data-ra-id" not in str(parts)
     assert "fingerprint" not in meta
@@ -248,6 +249,86 @@ def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, mon
         data["snapshot"]["viewport"]
     ]
     assert "internal-only" not in response.text
+
+
+def test_configure_choice_schema_and_visible_labels(secret, monkeypatch):
+    result = {
+        "status": "clarify",
+        "reason": "顶部有两排可选内容。",
+        "question": "想屏蔽哪一排？",
+        "choices": [
+            {"id": "element_1", "label": "搜索框和登录按钮那一排"},
+            {"id": "element_2", "label": "全部、推荐等分类那一排"},
+        ],
+    }
+    calls = stub_kimi(secret, monkeypatch, result)
+    data = evidence() | {
+        "operation": "configure",
+        "intent": "屏蔽顶部导航",
+        "elements": [
+            {
+                "id": item["id"],
+                "kind": "region",
+                "name": name,
+                "role": role,
+                "region": "",
+                "context": item["label"],
+                "rect": {"x": 0, "y": i * 56, "width": 900, "height": 56},
+            }
+            for i, (item, name, role) in enumerate(
+                zip(result["choices"], ["页眉", "分类栏"], ["banner", "tablist"], strict=True)
+            )
+        ],
+    }
+    reply = TestClient(app).post("/analyze", json=data).json()
+    assert reply["choices"] == result["choices"]
+    assert reply["status"] == "clarify" and not reply["groups"]
+    assert len(calls) == 1
+    schema = json.loads(calls[0].content)["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["choices"]["maxItems"] == 3
+
+
+def test_configure_correction_only_uses_current_regions_and_one_model_call(secret, monkeypatch):
+    result = {
+        "status": "found",
+        "reason": "选中了工具栏",
+        "action": "append",
+        "groups": [{"name": "工具栏", "ids": ["bar"]}],
+    }
+    calls = stub_kimi(secret, monkeypatch, result)
+    top = {
+        "id": "bar",
+        "role": "toolbar",
+        "name": "工具栏",
+        "kind": "region",
+        "context": "新建、打印",
+        "region": "",
+        "rect": {"x": 0, "y": 0, "width": 900, "height": 48},
+    }
+    child = {
+        "id": "print",
+        "parentId": "bar",
+        "role": "button",
+        "name": "打印",
+        "context": "",
+        "region": "工具栏",
+        "rect": {"x": 200, "y": 8, "width": 50, "height": 32},
+    }
+    data = evidence() | {
+        "operation": "configure",
+        "intent": "屏蔽工具栏",
+        "elements": [child, top],
+        "correction": {"reason": "stale", "failedGroups": ["工具栏"]},
+    }
+    response = TestClient(app).post("/analyze", json=data)
+    assert response.status_code == 200, response.text
+    assert response.json()["groups"] == result["groups"]
+    assert len(calls) == 1
+    body = json.loads(calls[0].content)
+    meta = json.loads(body["messages"][-1]["content"][0]["text"])
+    assert meta["elements"] == [child, top]
+    assert meta["correction"] == data["correction"]
+    assert "data-ra-id" not in str(body)
 
 
 def test_configure_stale_page_ids_are_rejected_without_retry(secret, monkeypatch):
@@ -317,7 +398,10 @@ def test_http_error_includes_provider_status_and_id_without_body(secret, monkeyp
 
 
 def test_transport_failure_is_not_a_provider_receipt(secret, monkeypatch):
+    attempts = []
+
     def disconnect(request):
+        attempts.append(request.method)
         raise httpx.ConnectError("internal-only", request=request)
 
     stub_kimi(secret, monkeypatch, {}, transport=disconnect)
@@ -325,6 +409,9 @@ def test_transport_failure_is_not_a_provider_receipt(secret, monkeypatch):
     assert response.status_code == 503
     info = receipt(response)
     assert info["attempted"] and info["errorCode"] == "PROVIDER_NETWORK"
+    # No trace of a failed connection handshake. Don't replay an ambiguous POST.
+    assert attempts == ["POST"] and info["connectionRetries"] == 0
+    assert info["networkError"] == "connect"
     assert "httpStatus" not in info and "requestId" not in info
 
 

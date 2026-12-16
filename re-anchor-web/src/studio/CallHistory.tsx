@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { App, Button, Popconfirm } from 'antd'
 import { Clipboard, History, RefreshCw } from 'lucide-react'
-import type { TraceEntry, TraceList } from '../contracts'
+import type { ModelCall, TraceEntry, TraceList } from '../contracts'
 import { invoke, fault, clipboard } from '../bridge'
 import { Sheet } from '../shared/components'
 import { useStudio } from '../shared/hooks'
@@ -25,6 +25,19 @@ const failures: Record<string, string> = {
   CONTEXT_TOO_LARGE: '页面信息过大',
 }
 const verdicts = { accepted: '验证通过', rejected: '验证失败', skipped: '未应用' }
+const networkLabels: Record<NonNullable<ModelCall['networkError']>, string> = {
+  connect_timeout: '建立连接超时',
+  connect: '无法建立连接',
+  tls: '加密连接失败',
+  proxy: '代理连接失败',
+  dns: '无法解析域名',
+  read_timeout: '等待回复超时',
+  read: '接收回复时断开',
+  write: '发送时断开',
+  protocol: '响应不完整',
+  pool_timeout: '等待可用连接超时',
+  other: '网络错误',
+}
 export function callStatus(row: TraceEntry) {
   const call = row.modelCall
   if (row.status === 'pending') return '等待响应'
@@ -91,6 +104,18 @@ function CallDetails({ row }: { row: TraceEntry }) {
           {row.durationMs == null ? '—' : row.durationMs + ' ms'}
           {call?.attempted ? '（其中分析服务 ' + call.elapsedMs + ' ms）' : ''}
         </dd>
+        {call?.connectionRetries === 1 && (
+          <>
+            <dt>连接</dt>
+            <dd>发送前重连了 1 次</dd>
+          </>
+        )}
+        {call?.networkError && (
+          <>
+            <dt>网络诊断</dt>
+            <dd>{networkLabels[call.networkError]}</dd>
+          </>
+        )}
         <dt>Token</dt>
         <dd>
           输入 {call?.inputTokens ?? '—'}　输出 {call?.outputTokens ?? '—'}

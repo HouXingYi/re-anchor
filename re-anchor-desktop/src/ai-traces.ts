@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ModelCall, TraceEntry, TraceList, Review } from '../../contracts/policy'
+import { networkReason } from './model-failure'
 
 const operations = new Set(['configure', 'capture', 'repair', 'test', 'blind'])
 const maxRecords = 100
@@ -31,6 +32,11 @@ export function decodeTrace(header: string | null): ModelCall | undefined {
       attempted: info.attempted,
       elapsedMs: number(info.elapsedMs) ?? 0,
       httpStatus: number(info.httpStatus),
+      connectionRetries:
+        info.connectionRetries === 0 || info.connectionRetries === 1
+          ? info.connectionRetries
+          : undefined,
+      networkError: networkReason(info.networkError),
       requestId: clean(info.requestId),
       completionId: clean(info.completionId),
       inputTokens: number(info.inputTokens),

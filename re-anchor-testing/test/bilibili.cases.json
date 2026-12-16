@@ -1,0 +1,194 @@
+[
+  {
+    "id": "six",
+    "intent": "屏蔽首页推荐的六个视频，即轮播图右边的六个为一整块去屏蔽掉",
+    "expected": "grid",
+    "page": "home"
+  },
+  {
+    "id": "first",
+    "intent": "只要轮播图右边，第一排左起第一个视频的整张卡片，标题封面一起，其他不要挡",
+    "expected": ".recommended-swipe + .feed-card",
+    "page": "home"
+  },
+  {
+    "id": "slide",
+    "intent": "别让首页左边自动切换的大图显示，右边小视频不要动",
+    "expected": ".recommended-swipe,.recommended-swipe-body,.recommended-swipe-core,.carousel",
+    "page": "home"
+  },
+  {
+    "id": "magnify",
+    "intent": "搜索框右边那个放大镜不要了，只要图标，保留输入框",
+    "expected": ".nav-search-btn",
+    "page": "home"
+  },
+  {
+    "id": "row",
+    "intent": "轮播图旁的推荐，只盖住下面一排三个视频，上排照常显示",
+    "expected": "row",
+    "page": "home"
+  },
+  {
+    "id": "col",
+    "intent": "屏蔽大图右边推荐区正中间的那一列，两张都要",
+    "expected": "col",
+    "page": "home"
+  },
+  {
+    "id": "corner",
+    "intent": "首页左边轮播大图右边那组小视频，只留第一排不动，第二排最右边那张帮我屏蔽掉",
+    "expected": "corner",
+    "page": "home"
+  },
+  {
+    "id": "negative",
+    "intent": "轮播图右边整块除了广告都不要显示，不能把广告一起挡住",
+    "expected": "exclude",
+    "page": "home"
+  },
+  {
+    "id": "six2",
+    "intent": "把左边大图旁边那两排三列的推荐都挡起来，包括里面的广告。左边和下面留着",
+    "expected": "grid",
+    "page": "home"
+  },
+  {
+    "id": "toponly",
+    "intent": "我说的是最上面搜索框、右上角登录那一整行，下面的频道留着",
+    "expected": ".bili-header__bar",
+    "page": "home"
+  },
+  {
+    "id": "homepopular",
+    "intent": "只挡首页左边那个火苗热门入口，旁边的动态要留着",
+    "expected": ".channel-icons a:nth-of-type(2)",
+    "page": "home"
+  },
+  {
+    "id": "top",
+    "intent": "屏蔽顶部导航",
+    "expected": "clarify",
+    "page": "home"
+  },
+  {
+    "id": "game",
+    "intent": "把最上面直播旁边的游戏中心去掉",
+    "expected": ".bili-header__menu a[href*=game]",
+    "page": "home"
+  },
+  {
+    "id": "categories",
+    "intent": "屏蔽横幅下面从动态热门到右边专栏课堂的整块频道导航",
+    "expected": ".bili-header__channel",
+    "page": "home"
+  },
+  {
+    "id": "pair",
+    "intent": "只屏蔽左边动态和热门两个入口，其他频道保留",
+    "expected": [".channel-icons a:nth-of-type(1)", ".channel-icons a:nth-of-type(2)"],
+    "page": "home"
+  },
+  {
+    "id": "wrong",
+    "intent": "仅屏蔽轮播图右边的十六个卡位，必须是十六个",
+    "expected": "reject",
+    "page": "home"
+  },
+  {
+    "id": "search",
+    "intent": "不想看到最上面的搜索输入框，其他保留",
+    "expected": "input.nav-search-input",
+    "page": "home"
+  },
+  {
+    "id": "missing",
+    "intent": "把购物车里的结算按钮挡住",
+    "expected": "reject",
+    "page": "home"
+  },
+  {
+    "id": "refresh",
+    "intent": "把右边竖着写的换一换按钮给我盖住",
+    "expected": "button.roll-btn",
+    "page": "home"
+  },
+  {
+    "id": "title",
+    "intent": "把播放器正上面那行大标题挡住，播放量和日期不要动",
+    "expected": "h1.video-title",
+    "page": "play"
+  },
+  {
+    "id": "follow",
+    "intent": "右侧UP主名字下面那个蓝色的关注按钮帮我遮住",
+    "expected": ".follow-btn",
+    "page": "play"
+  },
+  {
+    "id": "uploader",
+    "intent": "右边作者头像名字关注按钮这一整块，不要把弹幕列表遮住",
+    "expected": ".up-info-container",
+    "page": "play"
+  },
+  {
+    "id": "tools",
+    "intent": "把点赞投币收藏分享这一组四个一起遮住，不要影响右边的举报笔记",
+    "expected": ".video-toolbar-left",
+    "page": "play"
+  },
+  {
+    "id": "share",
+    "intent": "投币收藏都别动，拦住旁边那个转发的弯箭头",
+    "expected": ".video-share",
+    "page": "play"
+  },
+  {
+    "id": "coin",
+    "intent": "点赞和收藏中间那个，不想再点到了",
+    "expected": ".video-coin",
+    "page": "play"
+  },
+  {
+    "id": "full",
+    "intent": "挡住播放器右下角全屏的按钮，不是网页全屏哦",
+    "expected": ".bpx-player-ctrl-full",
+    "page": "play"
+  },
+  {
+    "id": "coin2",
+    "intent": "别挡投币，我只要把它左边那个赞遮住",
+    "expected": ".video-like",
+    "page": "play"
+  },
+  {
+    "id": "topsearch",
+    "intent": "只要导航栏中间那个可以打字的地方",
+    "expected": "input.nav-search-input",
+    "page": "play"
+  },
+  {
+    "id": "like",
+    "intent": "视频底下大拇指那个按钮不要了",
+    "expected": ".video-like",
+    "page": "play"
+  },
+  {
+    "id": "coinfav",
+    "intent": "就屏蔽投币和收藏，点赞跟分享留着",
+    "expected": [".video-coin", ".video-fav"],
+    "page": "play"
+  },
+  {
+    "id": "message",
+    "intent": "只屏蔽发消息的那个入口",
+    "expected": "a[href*=message]",
+    "page": "play"
+  },
+  {
+    "id": "hot",
+    "intent": "把番剧热播榜这个模块整块屏蔽，含标题和里面的卡片，别遮住下一个模块",
+    "expected": "#home_v3_module_page_switch",
+    "page": "anime"
+  }
+]

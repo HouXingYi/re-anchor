@@ -3,6 +3,7 @@ import { walkRoots } from './dom.js'
 import { resolveArea, resolveUnits } from './scope.js'
 import { decide, type Rank } from './scoring.js'
 import { conditionMatches } from './selection.js'
+import { resolveLayoutGroup } from './layout.js'
 import type { RowCache } from './row-cache.js'
 import type {
   Decision,
@@ -108,12 +109,23 @@ export function evaluate(input: Evaluation) {
   if ('decision' in areaResult) return finish(areaResult.decision, areaResult.reasonCode)
   const { area } = areaResult
   if (mode !== 'live') result.verification = evidence
+  const layout = plan.bundle.target.layoutGroup
+  const members = layout && resolveLayoutGroup(area as Element, layout)
+  if (layout && !members) return finish('mismatch', 'LAYOUT_CHANGED')
   const reusable = cache?.enter(area) ? cache : undefined
   const units = resolveUnits(area, plan.bundle, evidence, reference, eventTarget)
   if ('decision' in units) return finish(units.decision, units.reasonCode)
 
   const budget = eventTarget ? EVENT_SEARCH_LIMIT : QUERY_SEARCH_LIMIT
-  const rankRow = candidateSearch(plan.bundle, area, units.rows, raw, evidence, budget)
+  // 先缩小到相邻网格，再逐张核对 CSS 和硬条件。不能只拦住剩下几张。
+  const candidates = members
+    ? new Set(
+        members.filter((el) =>
+          raw ? raw.has(el) : plan.bundle.target.css.some((css) => el.matches(css)),
+        ),
+      )
+    : raw
+  const rankRow = candidateSearch(plan.bundle, area, units.rows, candidates, evidence, budget)
   let ambiguous = false
   let fallbackUsed = false
   for (const [boundary, key] of units.rows) {
@@ -142,6 +154,8 @@ export function evaluate(input: Evaluation) {
       if (!ranked.length) return finish('empty', 'NO_ELIGIBLE_ITEMS')
     }
     const row = decideRow(ranked, key, input, result)
+    if (members && row.winners.length !== members.length)
+      return finish('mismatch', 'LAYOUT_CHANGED')
     ambiguous ||= row.ambiguous
     if (row.winners.length && key) evidence.coveredUnits.push(key)
     for (const winner of row.winners) {

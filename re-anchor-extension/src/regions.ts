@@ -1,34 +1,78 @@
 import {
+  matchesFeature,
   roleOf,
   resolveRegion,
   visible,
   type DomRoot,
+  type Feature,
   type FingerprintV1,
   type LocalRootAdapter,
 } from '@re-anchor/matcher'
-import { simpleClass, stableId, shadowPath } from './anchors'
-import { interactive, isSensitive, isPageSurface } from './controls'
+import { attr, simpleClass, stableId, shadowPath } from './anchors'
+import { interactive, isSensitive, isPageSurface, safeText } from './controls'
 import { agrees, type Candidate } from './strategies'
 import { moduleHeading, belongsToHeading } from './headings'
+import { landmarkSelector, navigationSelector as navigation } from './landmarks'
 
-const navigation = 'nav,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=toolbar]'
-const containers = navigation + ',div,section,header,footer,aside,ul,ol,article,[role=region]'
+const containers = landmarkSelector + ',div,ul,ol'
 const link = ':is(a[href],[role=link])'
-const entry = link + ',button,[role=button],[role=menuitem],[role=tab]'
-const privateInputs =
-  'input[type=password],input[type=file],[autocomplete*=password],[autocomplete=one-time-code],[autocomplete^="cc-"]'
+const legacyEntry = link + ',button,[role=button],[role=menuitem],[role=tab]'
+const standardEntry =
+  ':is(' +
+  interactive +
+  ',[role=checkbox],[role=switch],[onclick],[data-action],[data-command],[tabindex="0"]):not(input[type=file],input[type=hidden],[hidden])'
+const entry = standardEntry + ',div[title]:has(svg),span[title]:has(svg)'
+// 采集和实时匹配使用同一条保护条件。只有不占布局的文件输入框可以忽略。
+export const protectedControls: Feature = {
+  kind: 'any',
+  conditions: [
+    {
+      kind: 'descendant',
+      css: 'input[type=password],[autocomplete*=password],[autocomplete=one-time-code],[autocomplete^="cc-"]',
+    },
+    { kind: 'layoutDescendant', css: 'input[type=file]' },
+  ],
+}
 const privateId =
   /secret|private|token|signature|password|credential|cookie|auth|access[-_]?key|session/i
+
+// 排除单张 slide、可移动轨道和普通滑杆。轮播标识还要有多幅媒体，或媒体与切换控件。
+const carouselRoot = /(?:^|[\s_-])(?:carousel|swiper|slideshow|slider|rotator)(?:$|\s)/i
+const carouselRole = /^(?:carousel|slideshow|轮播图?|幻灯片)$/i
+export function isCarousel(el: Element) {
+  const role = el.getAttribute('aria-roledescription') || ''
+  if (carouselRole.test(role)) return true
+  if (
+    !carouselRoot.test([el.localName, el.id, el.className].join(' ')) ||
+    el.matches('[role=slider]')
+  )
+    return false
+  const media = el.querySelectorAll('img,video,[role=img]')
+  return media.length > 1 || (media.length === 1 && !!el.querySelector('button,[role=button]'))
+}
 
 function localSelectors(el: Element) {
   const tag = CSS.escape(el.localName)
   const options: string[] = []
+  const role = el.getAttribute('role')
+  if (role && /^[a-z-]+$/.test(role) && el.matches(landmarkSelector))
+    options.push(tag + '[role="' + role + '"]')
+  if (stableId(el.id) && !privateId.test(el.id)) options.push('#' + CSS.escape(el.id))
+  const label = el.getAttribute('aria-label')
+  const description = el.getAttribute('aria-roledescription')
+  if (description && carouselRole.test(description))
+    options.push(tag + attr('aria-roledescription', description))
+  if (
+    label &&
+    label.length <= 64 &&
+    !privateId.test(label) &&
+    safeText(label) === label &&
+    !isCarousel(el)
+  )
+    options.push(tag + attr('aria-label', label))
+  if (el.localName.includes('-') && !privateId.test(tag)) options.push(tag)
   const cls = simpleClass(el)
   if (cls && !privateId.test(cls)) options.push(tag + '.' + CSS.escape(cls))
-  if (stableId(el.id) && !privateId.test(el.id)) options.push('#' + CSS.escape(el.id))
-  const role = el.getAttribute('role')
-  if (role && /^(navigation|menu|menubar|tablist|toolbar|region)$/.test(role))
-    options.push(tag + '[role="' + role + '"]')
   if (el.matches('nav,section,header,footer,aside,ul,ol,article')) options.push(tag)
   return options
 }
@@ -39,38 +83,76 @@ function regionSelector(el: Element) {
   const options = localSelectors(el)
   const unique = (css: string) => root.querySelectorAll(css).length === 1 && el.matches(css)
   for (const css of options) if (unique(css)) return { css, unique: true }
-  const css = options[0] || CSS.escape(el.localName)
+  // 无角色、无稳定 id 的标签栏也能通过一组同级标签定位，禁止借用标签文案或顺序。
+  if (el.querySelector(':scope > [role=tab] ~ [role=tab]')) {
+    const tabs = CSS.escape(el.localName) + ':has(> [role=tab] ~ [role=tab])'
+    if (unique(tabs)) return { css: tabs, unique: true }
+    options.push(tabs)
+  }
+  if (!options.length) options.push(CSS.escape(el.localName))
   for (
     let parent = el.parentElement, depth = 0;
     parent && depth < 3 && !parent.matches('html,body');
     parent = parent.parentElement, depth++
   ) {
     for (const ancestor of localSelectors(parent)) {
-      const scoped = ancestor + ' ' + css
-      if (unique(scoped)) return { css: scoped, unique: true }
+      for (const selector of options) {
+        const scoped = ancestor + ' ' + selector
+        if (unique(scoped)) return { css: scoped, unique: true }
+      }
     }
   }
-  return { css, unique: false }
+  return { css: options[0], unique: false }
 }
 
 export function isAreaRule(fp: FingerprintV1) {
   return (
     fp.target.cardinality === 'one' &&
-    fp.target.must.some((f) => f.kind === 'descendant' && f.css === entry)
+    fp.target.must.some(
+      (f) => f.kind === 'descendant' && [entry, standardEntry, legacyEntry].includes(f.css),
+    )
   )
 }
 
 export function isAreaContainer(el: Element) {
-  return !el.matches(interactive) && el.matches(containers) && !!el.querySelector(entry)
+  return (
+    !el.matches(interactive) &&
+    (el.matches(containers) || el.localName.includes('-')) &&
+    !!el.querySelector(entry)
+  )
+}
+
+/** 手点空白时优先选同尺寸的语义栏，不能把工具栏内的一小组按钮扩成整个栏。 */
+function equivalentLandmark(clicked: Element) {
+  const parent = clicked.parentElement?.closest(navigation)
+  if (!parent || !visible(parent) || isPageSurface(parent)) return
+  const inner = clicked.getBoundingClientRect()
+  const outer = parent.getBoundingClientRect()
+  if (
+    Math.abs(inner.x - outer.x) > 1 ||
+    Math.abs(inner.y - outer.y) > 1 ||
+    Math.abs(inner.width - outer.width) > 1 ||
+    Math.abs(inner.height - outer.height) > 1
+  )
+    return
+  for (const control of parent.querySelectorAll(entry))
+    if (!clicked.contains(control) && visible(control)) return
+  return parent
 }
 
 /** 标题栏本身常只带一个“更多”链接。优先选择同时含标题与内容的本级模块。 */
-export function areaAt(clicked: Element) {
+export function areaAt(clicked: Element, exact = false) {
   if (clicked.matches(interactive)) return
   const isContainer = isAreaContainer(clicked)
+  if (isContainer && (clicked.matches(navigation) || isCarousel(clicked)))
+    return { el: clicked, heading: undefined }
+  if (isContainer && !exact) {
+    const landmark = equivalentLandmark(clicked)
+    if (landmark) return { el: landmark, heading: undefined }
+  }
   for (
     let el: Element | null = clicked, depth = 0;
-    el && depth <= 5 && !el.matches('html,body,main');
+    el && depth <= (exact ? 0 : 5) && !el.matches('html,body,main');
     el = el.parentElement, depth++
   ) {
     if (!isAreaContainer(el)) continue
@@ -85,32 +167,39 @@ export function areaAt(clicked: Element) {
   if (isContainer) return { el: clicked, heading: undefined }
 }
 
+/** 发现与回查使用同一标题。轮播当前图片的标题会随时间变化，不作为区域身份。 */
+export function regionLabel(el: Element) {
+  if (isCarousel(el)) return '轮播图'
+  if (
+    !el.matches(landmarkSelector) ||
+    (el.matches('article,section,[role=region],[role=group]') && !el.hasAttribute('aria-label'))
+  )
+    return areaAt(el, true)?.heading?.equals
+}
+
 /** 用户点选时提供整区和区内链接两种范围。 */
-export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
-  const selected = areaAt(clicked)
+export function pickArea(clicked: Element, adapter: LocalRootAdapter, exact = false) {
+  const selected = areaAt(clicked, exact)
   if (!selected) return
   const { el, heading } = selected
   if (isPageSurface(el)) throw Error('OBSCURED_TARGET')
-  if (isSensitive(el) || el.querySelector(privateInputs)) throw Error('SENSITIVE_CONTROL')
+  if (isSensitive(el) || matchesFeature(el, protectedControls, el)) throw Error('SENSITIVE_CONTROL')
   const controls = [...el.querySelectorAll(entry)].filter(visible)
   if (controls.some(isSensitive)) throw Error('SENSITIVE_CONTROL')
-  if (controls.length < 2 && !el.matches(navigation)) return
+  if (controls.length < 2 && !el.matches(navigation) && !isCarousel(el)) return
   const links = controls.filter((node) => node.matches(link) && roleOf(node) === 'link')
   const { css, unique } = regionSelector(el)
   const region = { css, cardinality: 'one' as const, ...(heading && { heading }) }
   const matched = resolveRegion(el.getRootNode() as DomRoot, region)
   const resolved = 'area' in matched && matched.area === el && (unique || !!heading)
-  const name = heading
-    ? '内容模块'
-    : links.length >= 2 || el.matches(navigation)
-      ? '导航区域'
-      : '控件区域'
+  const name = areaName(el, !!heading, links.length)
   const area: FingerprintV1 = {
     schemaVersion: 1,
     enginePolicy: 'dom-v1',
     intent: '定位整个' + name,
     scope: { origin: location.origin, pathPrefix: location.pathname, roots: shadowPath(el) },
-    ...(heading && { region }),
+    // 整块也是它自己的验证边界。其他分区的加载状态不阻塞已就绪的导航或分类栏。
+    region,
     target: {
       cardinality: 'one',
       css: [css],
@@ -119,7 +208,7 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
         { kind: 'role', equals: roleOf(el) },
         { kind: 'visible', equals: true },
         { kind: 'descendant', css: entry },
-        { kind: 'not', condition: { kind: 'descendant', css: privateInputs } },
+        { kind: 'not', condition: protectedControls },
       ],
       signals: [
         { kind: 'self', css, weight: 3 },
@@ -128,7 +217,7 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
       exclude: [],
     },
     verify: {
-      ready: heading ? 'regionVisible' : 'documentReady',
+      ready: 'regionVisible',
       coverage: 'target',
       empty: 'reject',
     },
@@ -148,7 +237,6 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
       const group: FingerprintV1 = {
         ...area,
         intent: '定位' + name + '内的可见链接',
-        region,
         target: {
           cardinality: 'many',
           css: [css + ' ' + link],
@@ -163,7 +251,6 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
           ],
           exclude: [],
         },
-        verify: { ...area.verify, ready: 'regionVisible' },
       }
       const visibleLinks: Candidate = {
         name: '区域内的可见链接',
@@ -194,4 +281,14 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter) {
       ? '选中了' + name + '，其中有' + links.length + '个可见链接。'
       : '选中了' + name + '，当前结构不足以唯一定位，请补充范围或点选具体入口。',
   }
+}
+
+function areaName(el: Element, heading: boolean, links: number) {
+  if (isCarousel(el)) return '轮播图'
+  if (heading) return '内容模块'
+  if (el.matches('[role=tablist]') || el.querySelector(':scope > [role=tab] ~ [role=tab]'))
+    return '分类标签栏'
+  if (el.matches('[role=toolbar]')) return '工具栏'
+  if (el.matches('[role=search]')) return '搜索区域'
+  return links >= 2 || el.matches(navigation) ? '导航区域' : '控件区域'
 }

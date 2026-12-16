@@ -4,6 +4,7 @@ import type {
   Analysis,
   FP,
   Listing,
+  ResolutionIssue,
   SavedCase,
   Snapshot,
   Target,
@@ -21,7 +22,13 @@ export interface Candidate {
   count?: number
   explanation?: string
 }
-export type ConfigResult = Omit<Advice, 'groups'> & { picks: PickedTarget[]; unresolved: string[] }
+export type ConfigResult = Omit<Advice, 'groups'> & {
+  picks: PickedTarget[]
+  unresolved: string[]
+  issues?: ResolutionIssue[]
+  fragmented?: string
+  directChoice?: boolean
+}
 export interface PickedTarget {
   name?: string
   ids?: string[]

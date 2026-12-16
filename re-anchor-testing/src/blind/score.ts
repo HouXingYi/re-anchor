@@ -4,9 +4,11 @@ import { resolveGroups } from '../../../re-anchor-extension/src/resolve-groups'
 import type { TargetGroup } from '../../../contracts/policy'
 
 let nodes: Map<string, Element>
+let layouts: ReturnType<typeof indexElements>['groups']
 function indexBlind() {
   const index = indexElements(document)
   nodes = index.nodes
+  layouts = index.groups
   return { elements: index.elements, truncated: index.truncated }
 }
 
@@ -31,7 +33,7 @@ async function scoreBlind({ expected, groups, instruction, separate, combine }: 
   const expectedGroups = separate ? truth.map((id) => [id]) : combine ? [truth] : keys
   const actual = groups.flatMap((g) => g.ids)
   const adapter = createDOMAdapter(document)
-  const { picks, unresolved } = resolveGroups(groups, instruction, nodes, adapter)
+  const { picks, unresolved } = resolveGroups(groups, instruction, nodes, adapter, layouts)
   const rematched: string[][] = []
   for (const pick of picks) {
     const result = await matcher.query(matcher.compile(pick.fingerprint), adapter, 'verify')

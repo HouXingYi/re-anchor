@@ -4,7 +4,7 @@ import { ChevronDown, Fingerprint, Globe2, MousePointerClick, Sparkles } from 'l
 import type { Detail, Rule, Target } from '../contracts'
 import { api } from '../bridge'
 import { useAction, useStudio } from '../shared/hooks'
-import { health, masks, modeOf, modes } from '../shared/rules'
+import { health, masks, matchLabel } from '../shared/rules'
 import type { EditorState } from './Editor'
 import { Remove, Toggle } from './PolicyControls'
 
@@ -17,7 +17,7 @@ type RowActions = {
 function TargetRow({ target, policyEnabled, edit, inspect }: RowActions & { target: Target }) {
   const { perform, pending } = useAction()
   const { switchTo } = useStudio()
-  const mode = modes[modeOf(target.fingerprint)]
+  const mode = matchLabel(target.fingerprint)
   const mask = masks[target.mask]
   function load(heal = false) {
     void perform(async () => {

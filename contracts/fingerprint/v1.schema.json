@@ -78,7 +78,8 @@
                 "ancestor",
                 "adjacent",
                 "self",
-                "descendant"
+                "descendant",
+                "layoutDescendant"
               ]
             },
             "css": {
@@ -225,7 +226,8 @@
                 "ancestor",
                 "adjacent",
                 "self",
-                "descendant"
+                "descendant",
+                "layoutDescendant"
               ]
             },
             "css": {
@@ -336,6 +338,18 @@
     {
       "if": { "required": ["mode"], "properties": { "mode": { "const": "condition" } } },
       "then": { "required": ["condition"] }
+    },
+    {
+      "if": { "properties": { "target": { "required": ["layoutGroup"] } } },
+      "then": {
+        "required": ["region"],
+        "properties": {
+          "mode": { "const": "many" },
+          "units": false,
+          "target": { "properties": { "cardinality": { "const": "many" } } },
+          "verify": { "properties": { "coverage": { "const": "target" } } }
+        }
+      }
     }
   ],
   "properties": {
@@ -584,6 +598,30 @@
             "one",
             "many",
             "onePerUnit"
+          ]
+        },
+        "layoutGroup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["anchorCss", "side", "rows", "columns"],
+          "properties": {
+            "anchorCss": { "type": "string", "maxLength": 2048, "pattern": "\\S" },
+            "side": { "enum": ["left", "right"] },
+            "rows": { "type": "integer", "minimum": 2, "maximum": 6 },
+            "columns": { "type": "integer", "minimum": 2, "maximum": 6 },
+            "row": { "type": "integer", "minimum": 1, "maximum": 6 },
+            "column": { "type": "integer", "minimum": 1, "maximum": 6 }
+          },
+          "$comment": "The selected row and column are 1-based and cannot exceed the grid dimensions.",
+          "allOf": [
+            { "if": { "properties": { "rows": { "const": 2 } } }, "then": { "properties": { "row": { "maximum": 2 } } } },
+            { "if": { "properties": { "rows": { "const": 3 } } }, "then": { "properties": { "row": { "maximum": 3 } } } },
+            { "if": { "properties": { "rows": { "const": 4 } } }, "then": { "properties": { "row": { "maximum": 4 } } } },
+            { "if": { "properties": { "rows": { "const": 5 } } }, "then": { "properties": { "row": { "maximum": 5 } } } },
+            { "if": { "properties": { "columns": { "const": 2 } } }, "then": { "properties": { "column": { "maximum": 2 } } } },
+            { "if": { "properties": { "columns": { "const": 3 } } }, "then": { "properties": { "column": { "maximum": 3 } } } },
+            { "if": { "properties": { "columns": { "const": 4 } } }, "then": { "properties": { "column": { "maximum": 4 } } } },
+            { "if": { "properties": { "columns": { "const": 5 } } }, "then": { "properties": { "column": { "maximum": 5 } } } }
           ]
         },
         "css": {

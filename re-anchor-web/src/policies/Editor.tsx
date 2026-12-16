@@ -3,7 +3,7 @@ import { Button, Input } from 'antd'
 import type { Policy, Rule, Target, Appearance } from '../contracts'
 import { Sheet } from '../shared/components'
 import { AppearanceField, PatternField, MaskField } from '../shared/Controls'
-import { testPattern } from '../shared/rules'
+import { defaultMask, testPattern } from '../shared/rules'
 import { api } from '../bridge'
 import { useAction, useStudio } from '../shared/hooks'
 
@@ -26,7 +26,7 @@ export function Editor({
   const [name, rename] = useState(state.item?.name || '')
   const [pattern, edit] = useState(state.kind === 'rules' ? state.item?.pattern || '' : '')
   const target = state.kind === 'targets' ? state.item : undefined
-  const [mask, setMask] = useState(target?.mask ?? 'transparent')
+  const [mask, setMask] = useState(target?.mask ?? defaultMask)
   const [appearance, setAppearance] = useState<Appearance>(target?.appearance ?? { kind: 'none' })
   const rule = state.kind === 'rules' ? state.item : undefined
   const example = rule && data.targets.find((t) => t.ruleId === rule.id)?.url

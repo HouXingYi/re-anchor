@@ -3,7 +3,7 @@ import { FlaskConical, MousePointerClick } from 'lucide-react'
 import type { Detail } from '../contracts'
 import { Sheet } from '../shared/components'
 import { Images } from '../shared/FrozenView'
-import { appearances, health, masks, modes, modeOf, parentOf, time } from '../shared/rules'
+import { appearances, health, masks, matchLabel, parentOf, time } from '../shared/rules'
 import { useAction, useStudio } from '../shared/hooks'
 import { api } from '../bridge'
 import { AnalysisCard } from '../healing/AnalysisCard'
@@ -35,7 +35,7 @@ export function TargetInfo({
         <dt>采集网址</dt>
         <dd>{target.url}</dd>
         <dt>匹配范围</dt>
-        <dd>{modes[modeOf(fp)]}</dd>
+        <dd>{matchLabel(fp)}</dd>
         <dt>出现条件</dt>
         <dd>
           {appearances[target.appearance.kind]} {target.appearance.css}

@@ -103,6 +103,17 @@ function testFeature(
       )
     case 'descendant':
       return !!el.querySelector(rule.css)
+    case 'layoutDescendant':
+      // 只排除没有布局框的后代。透明或 aria-hidden 的控件仍可能响应用户输入。
+      for (const child of el.querySelectorAll(rule.css)) {
+        if (
+          child.ownerDocument.defaultView
+            ? child.getClientRects().length > 0
+            : !child.closest('[hidden]')
+        )
+          return true
+      }
+      return false
     case 'visible':
       return visible(el) === rule.equals
     case 'self':

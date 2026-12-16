@@ -1,7 +1,7 @@
 import { Input, InputNumber, Select } from 'antd'
 import { Plus, Trash2 } from 'lucide-react'
 import type { Candidate, Condition, Mode } from '../contracts'
-import { modes, modeOf } from '../shared/rules'
+import { modes, modeOf, matchLabel } from '../shared/rules'
 import { SettingDetails } from './SettingDetails'
 import type { Draft } from './plan'
 import { AppearanceField } from '../shared/Controls'
@@ -89,6 +89,8 @@ function Conditions({ value, set }: { value: Condition; set: (value: Condition) 
 }
 
 export function Options({ draft, update, choices }: Props) {
+  const fp = choices[draft.index].fingerprint
+  const grouped = fp.target.layoutGroup && draft.css.trim() === fp.target.css[0]
   function selectCandidate(index: number, mode?: Mode) {
     const fp = choices[index].fingerprint
     update({
@@ -103,22 +105,26 @@ export function Options({ draft, update, choices }: Props) {
     <>
       <label className="cap-row">
         匹配范围
-        <Select
-          aria-label="匹配范围"
-          value={draft.mode}
-          options={Object.entries(modes).map(([value, label]) => ({ value, label }))}
-          onChange={(mode) => {
-            const next = choices.findIndex(
-              (c) => modeOf(c.fingerprint) === (mode === 'specific' ? 'specific' : 'many'),
-            )
-            if (
-              next >= 0 &&
-              modeOf(choices[draft.index].fingerprint) !== modeOf(choices[next].fingerprint)
-            )
-              selectCandidate(next, mode)
-            else update({ mode })
-          }}
-        />
+        {grouped ? (
+          <span>{matchLabel(fp)}</span>
+        ) : (
+          <Select
+            aria-label="匹配范围"
+            value={draft.mode}
+            options={Object.entries(modes).map(([value, label]) => ({ value, label }))}
+            onChange={(mode) => {
+              const next = choices.findIndex(
+                (c) => modeOf(c.fingerprint) === (mode === 'specific' ? 'specific' : 'many'),
+              )
+              if (
+                next >= 0 &&
+                modeOf(choices[draft.index].fingerprint) !== modeOf(choices[next].fingerprint)
+              )
+                selectCandidate(next, mode)
+              else update({ mode })
+            }}
+          />
+        )}
       </label>
       {draft.mode === 'position' && (
         <label className="cap-row">
@@ -167,7 +173,13 @@ export function Options({ draft, update, choices }: Props) {
             className="code"
             autoSize={{ minRows: 1, maxRows: 5 }}
             value={draft.css}
-            onChange={(e) => update({ css: e.target.value })}
+            onChange={(e) =>
+              update({
+                css: e.target.value,
+                ...(fp.target.layoutGroup &&
+                  e.target.value.trim() === fp.target.css[0] && { mode: 'many' as const }),
+              })
+            }
           />
           <small>
             {draft.css !== choices[draft.index].fingerprint.target.css[0]

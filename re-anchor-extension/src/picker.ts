@@ -4,6 +4,7 @@ import { generate } from './locator'
 import { clickable, isPageSurface, isSensitive } from './controls'
 import { headingSelector, pointedHeading } from './headings'
 import { pageElements } from './discovery'
+import { currentCards, type CardGroup } from './card-groups'
 import { resolveGroups } from './resolve-groups'
 import { semanticCandidate } from './semantic'
 import { enrich } from './strategies'
@@ -77,8 +78,7 @@ function pickControl(el: Element, adapter: LocalRootAdapter) {
 }
 
 function capture(el: Element, scope: Scope, adapter: LocalRootAdapter) {
-  const region = areaAt(el)
-  const result = (region?.el === el && pickArea(el, adapter)) || pickControl(el, adapter)
+  const result = pickArea(el, adapter, true) ?? pickControl(el, adapter)
   applyFrameScope(scope, [result.fingerprint, ...result.candidates.map((c) => c.fingerprint)])
   return result
 }
@@ -87,7 +87,7 @@ export function picker(
   epoch: string,
   send: Send,
   scope: () => Scope | undefined,
-  hover: (el?: Element) => void,
+  hover: (el?: Element | Element[]) => void,
   adapter: LocalRootAdapter,
   blocked: (el: Element) => boolean,
 ) {
@@ -141,19 +141,22 @@ export function picker(
   }
   function resolve(groups: ElementGroup[], intent: string) {
     const nodes = new Map<string, Element>()
+    const layouts = new Map<string, CardGroup>()
     for (const { ids } of groups)
       for (const id of ids) {
+        const layout = indexed.group(id)
+        if (layout) layouts.set(id, layout)
         const node = indexed.lookup(id, true)
         if (node) nodes.set(id, node)
       }
-    const result = resolveGroups(groups, intent, nodes, adapter)
+    const result = resolveGroups(groups, intent, nodes, adapter, layouts, blocked)
     const current = binding()
     const picks = result.picks.map((pick) => {
-      const first = nodes.get(pick.ids[0])!
+      const first = nodes.get(pick.ids[0])
       applyFrameScope(current, [pick.fingerprint, ...pick.candidates.map((c) => c.fingerprint)])
-      return { ...pick, ...levels(first) }
+      return first ? { ...pick, ...levels(first) } : pick
     })
-    return { picks, unresolved: result.unresolved }
+    return { ...result, picks }
   }
   addEventListener(
     'pointermove',
@@ -233,6 +236,17 @@ export function picker(
   }
   return {
     discover: indexed.discover,
+    hint(id?: string) {
+      if (picking) return
+      const layout = id && indexed.group(id)
+      const node = layout
+        ? currentCards(layout, blocked)
+        : id
+          ? indexed.lookup(id, true)
+          : undefined
+      hover(node)
+      if (id && !node) throw Error('STALE_ELEMENT')
+    },
     resolve,
     layer,
     pick() {

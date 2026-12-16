@@ -109,6 +109,177 @@ def test_scope_and_region_are_independent(client):
     assert re.fullmatch(reply["pattern"], "https://www.bilibili.com/video/av321")
 
 
+def page_sections(intent="屏蔽顶部导航"):
+    data = example(intent, "全站工具", "登录", "分类标签栏", "侧边菜单", "登录")
+    data["url"] = data["snapshot"]["url"] = "https://catalog.example.org/"
+    header, sign_in, tabs, sidebar, other = data["elements"]
+    header.update(kind="region", role="banner", rect={"x": 0, "y": 0, "width": 930, "height": 56})
+    sign_in.update(parentId="0", region="全站工具")
+    tabs.update(kind="region", role="tablist", rect={"x": 140, "y": 56, "width": 790, "height": 40})
+    sidebar.update(
+        kind="region", role="navigation", rect={"x": 0, "y": 56, "width": 140, "height": 744}
+    )
+    other.update(parentId="3", region="侧边菜单")
+    return data
+
+
+def test_region_and_child_are_separate_choices(client):
+    def choose(intent, node_id):
+        data = page_sections(intent)
+        for correction in [None, {"reason": "structure", "failedGroups": ["导航区域"]}]:
+            response = client.post("/analyze", json=data | {"correction": correction})
+            assert response.status_code == 200, response.text
+            groups = response.json()["groups"]
+            assert [group["ids"] for group in groups] == [[node_id]]
+
+    choose("屏蔽页眉", "0")
+    choose("屏蔽顶部导航里的登录按钮", "1")
+    choose("屏蔽侧边菜单里的登录", "4")
+    choose("屏蔽分类标签栏", "2")
+    choose("屏蔽分类栏", "2")
+
+
+@pytest.mark.parametrize(
+    ("intent", "expected"),
+    [
+        ("屏蔽首页推荐的六个视频，即轮播图右边的六个为一整块去屏蔽掉", "1"),
+        ("屏蔽大图左侧的 4 张卡片", "2"),
+        ("屏蔽轮播图左边的六个视频", None),
+        ("屏蔽轮播图右边的五个视频", None),
+        ("屏蔽轮播图右边六个视频的标题", None),
+        ("屏蔽轮播图右边的六个视频，排除广告", None),
+    ],
+)
+def test_card_block_uses_one_region_with_the_requested_side_and_count(client, intent, expected):
+    data = example(intent, "轮播图", "左侧大图右边的 6 张卡片", "右侧大图左边的 4 张卡片", "视频")
+    data["url"] = data["snapshot"]["url"] = "https://catalog.example.org/"
+    hero, right, left, video = data["elements"]
+    hero.update(kind="region", role="region")
+    right.update(kind="region", role="group", context="组合区域 · 大图右侧 · 2 行 × 3 列")
+    left.update(kind="region", role="group", context="组合区域 · 大图左侧 · 2 行 × 2 列")
+    video.update(role="link", parentId="1")
+    reply = client.post("/analyze", json=data).json()
+    if expected is None:
+        assert reply["status"] in ("absent", "clarify") and not reply["groups"]
+    else:
+        assert reply["status"] == "found"
+        assert [group["ids"] for group in reply["groups"]] == [[expected]]
+
+
+def test_missing_child_cannot_widen_to_whole_parent_or_sibling(client):
+    for intent in ["屏蔽顶部导航里的打印按钮", "屏蔽顶部导航里的登录"]:
+        data = page_sections(intent)
+        data["elements"] = [node for node in data["elements"] if node["id"] != "1"]
+        reply = client.post("/analyze", json=data).json()
+        assert reply["status"] in ("absent", "clarify") and not reply["groups"]
+
+
+def test_whole_bar_can_use_generic_role_or_name_without_linking_to_specific_sites(client):
+    data = page_sections()
+    data["elements"][0].update(
+        role="div", name="顶部导航栏", context="顶部 · 3 个控件 · 导航、登录"
+    )
+    data["elements"][1].update(name="导航")
+    del data["elements"][2]
+    reply = client.post("/analyze", json=data).json()
+    assert [group["ids"] for group in reply["groups"]] == [["0"]]
+    assert not reply["choices"]
+
+
+@pytest.mark.parametrize("role", ["div", "banner"])
+def test_top_rows_need_a_choice_then_resolve_against_current_ids(client, role):
+    data = page_sections()
+    data["elements"][0].update(
+        role=role, name="顶部导航栏", context="顶部 · 3 个控件 · 返回、搜索、登录"
+    )
+    data["elements"][2].update(context="顶部 · 分类标签 · 2 个控件 · 全部、推荐")
+    data["elements"][3].update(name="导航")
+    # Nested wrappers and the side menu must not become extra options.
+    data["elements"].append(data["elements"][0] | {"id": "inner", "parentId": "0"})
+    for description, wanted in [("屏蔽顶部第二排", "2"), ("屏蔽搜索框和登录按钮那一排", "0")]:
+        explicit = client.post("/analyze", json=data | {"intent": description}).json()
+        assert [group["ids"] for group in explicit["groups"]] == [[wanted]]
+    reply = client.post("/analyze", json=data).json()
+    assert reply["status"] == "clarify" and reply["question"]
+    assert not reply["groups"] and "action" not in reply
+    assert [item["id"] for item in reply["choices"]] == ["0", "2"]
+    assert "搜索" in reply["choices"][0]["label"]
+    assert "推荐" in reply["choices"][1]["label"]
+    data["history"] = [
+        {"role": "user", "content": data["intent"]},
+        {"role": "assistant", "content": reply["question"]},
+    ]
+    data["elements"][2]["id"] = "fresh"
+    for answer, wanted in [
+        ("下面那排", "fresh"),
+        ("第二个", "fresh"),
+        (reply["choices"][1]["label"], "fresh"),
+        ("上面那一排", "0"),
+    ]:
+        selected = client.post("/analyze", json=data | {"intent": answer}).json()
+        assert selected["status"] == "found" and not selected["choices"]
+        assert [group["ids"] for group in selected["groups"]] == [[wanted]]
+    del data["elements"][2]
+    missing = client.post("/analyze", json=data | {"intent": "下面那排"}).json()
+    assert not missing["groups"]
+
+
+def test_clarification_discards_edits_unknown_or_duplicate_choices_and_identifiers():
+    config = ConfigureInput.model_validate(page_sections())
+    first = {"id": "0", "label": "搜索那排"}
+    second = {"id": "2", "label": "分类那排"}
+
+    def validate(items):
+        advice = Advice.model_validate(
+            {
+                "status": "found",
+                "action": "append",
+                "reason": "选中了第一排",
+                "groups": [{"ids": ["0"], "name": "页眉"}],
+                "mask": "overlay",
+                "pattern": ".*",
+                "choices": items,
+            }
+        )
+        result = validate_advice(config, advice, "external")
+        assert result.status == "clarify" and result.question
+        assert not result.groups and not result.action and not result.pattern and not result.mask
+        return [item.model_dump() for item in result.choices]
+
+    assert validate([first, first, second]) == [first, second]
+    assert validate([first, second | {"id": "previous"}, second]) == [first, second]
+    for bad in [first, second | {"label": "   "}, second | {"label": "2"}, first | {"id": "2"}]:
+        assert validate([first, bad]) == []
+
+
+def test_request_with_invalid_region_graph_is_rejected(client):
+    data = page_sections()
+    for child, parent in [(1, "missing"), (0, "0"), (4, "1")]:
+        nodes = data["elements"].copy()
+        nodes[child] = nodes[child] | {"parentId": parent}
+        assert client.post("/analyze", json=data | {"elements": nodes}).status_code == 422
+    data["elements"][0]["parentId"] = "2"
+    data["elements"][2]["parentId"] = "0"
+    assert client.post("/analyze", json=data).status_code == 422
+
+
+def test_correction_is_bounded_and_cannot_change_to_an_unrelated_edit(client):
+    data = page_sections()
+    for correction in [
+        {"reason": "unverified", "failedGroups": ["A"] * 33},
+        {"reason": "structure", "failedGroups": ["B" * 121]},
+        {"reason": "unknown", "failedGroups": []},
+    ]:
+        assert client.post("/analyze", json=data | {"correction": correction}).status_code == 422
+    config = ConfigureInput.model_validate(
+        with_draft("屏蔽导航") | {"correction": {"reason": "incomplete", "failedGroups": ["导航"]}}
+    )
+    answer = validate_advice(
+        config, Advice(status="update", reason="删除当前目标", action="remove"), "external"
+    )
+    assert answer.status == "clarify" and not answer.groups and answer.action is None
+
+
 def test_configure_rejects_bad_input_without_echoing_page_data(client):
     evidence = with_draft("do-not-echo")
     bad_inputs = [

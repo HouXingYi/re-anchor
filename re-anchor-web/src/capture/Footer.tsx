@@ -79,7 +79,11 @@ export function Footer({
                   ) : (
                     <>
                       <CircleCheck size={15} />
-                      当前页已高亮 {verification.count} 项
+                      {targets.length === 1 && verification.valid.fingerprints[0].target.layoutGroup
+                        ? verification.count === 1
+                          ? '已高亮 1 张卡片'
+                          : '已高亮整块区域 · ' + verification.count + ' 张卡片'
+                        : '当前页已高亮 ' + verification.count + ' 项'}
                     </>
                   )}
                   {targets.length > 1 &&

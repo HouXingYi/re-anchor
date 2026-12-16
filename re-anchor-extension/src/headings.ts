@@ -34,7 +34,12 @@ function segment(el: Element) {
 export function moduleHeading(area: Element) {
   const possible = []
   for (const node of area.querySelectorAll(marker)) {
-    if (!node.matches(headingSelector) && node.querySelector(marker)) continue
+    // 描述副标题也常带有 title 字样，不能把单张卡片的文案当作整个分区的标题。
+    if (
+      !node.matches(headingSelector) &&
+      (node.querySelector(marker) || /sub[-_]?title/i.test(node.getAttribute('class') || ''))
+    )
+      continue
     const equals = headingText(node)
     if (!equals || !visible(node)) continue
     const path: string[] = []

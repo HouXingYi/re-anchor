@@ -1,4 +1,18 @@
+import { layoutBounds } from '@re-anchor/matcher'
 import type { Mask } from '../../contracts/policy'
+
+type Shape = Element | Element[]
+
+// 同一元素只绘制一次。部分重叠的第二组保留尚未覆盖的单个元素。
+function shapes(nodes: Iterable<Element>, groups: Element[][]) {
+  const result = new Set<Shape>(nodes)
+  for (const group of groups) {
+    if (group.length < 2 || !group.every((node) => result.has(node))) continue
+    for (const node of group) result.delete(node)
+    result.add(group)
+  }
+  return result
+}
 
 // 业务节点不增删 class、样式、监听器或 disabled 属性。效果及轮廓均在闭合组件内绘制。
 export function overlay() {
@@ -9,8 +23,9 @@ export function overlay() {
     'all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;overflow:hidden!important'
   const shadow = host.attachShadow({ mode: 'closed' })
   let protectedNodes = new Map<Element, Mask>()
-  let preview: Element[] = []
-  let hover: Element | undefined
+  let protectedShapes: Set<Shape> | undefined
+  let preview = new Set<Shape>()
+  let hover: Shape | undefined
   let queued = false
   const resize = new ResizeObserver(update)
   const effects: Record<Mask, string> = {
@@ -22,9 +37,20 @@ export function overlay() {
   function paint() {
     queued = false
     const boxes: HTMLDivElement[] = []
-    function draw(el: Element, style: string, label = false) {
-      if (!el.isConnected || el === host) return
-      const { left, top, width, height, bottom, right } = el.getBoundingClientRect()
+    function draw(shape: Shape, style: string, label = false) {
+      let bounds
+      if (Array.isArray(shape)) {
+        // 滚动及响应式换行会改变边界。无法确认连续矩形时退回逐项绘制。
+        bounds = layoutBounds(shape)
+        if (!bounds) {
+          for (const node of shape) draw(node, style, label)
+          return
+        }
+      } else {
+        if (!shape.isConnected || shape === host) return
+        bounds = shape.getBoundingClientRect()
+      }
+      const { left, top, width, height, bottom, right } = bounds
       if (!width || !height || left > innerWidth || top > innerHeight || bottom < 0 || right < 0)
         return
       const box = document.createElement('div')
@@ -40,27 +66,30 @@ export function overlay() {
         box.textContent = width > 115 ? '此区域已被限制' : '已限制'
       boxes.push(box)
     }
-    for (const [el, mask] of protectedNodes)
-      if (mask !== 'transparent') draw(el, effects[mask], mask === 'overlay')
+    for (const shape of protectedShapes ?? protectedNodes.keys()) {
+      const mask = protectedNodes.get(Array.isArray(shape) ? shape[0] : shape)!
+      if (mask !== 'transparent') draw(shape, effects[mask], mask === 'overlay')
+    }
     // 轮廓全部向外绘制，小图标的像素也不被覆盖。白色双边线隔开深浅背景。
     for (const node of preview)
       draw(node, 'box-shadow:0 0 0 1px white,0 0 0 4px #ef4900,0 0 0 5px white')
     if (hover) draw(hover, 'box-shadow:0 0 0 1px white,0 0 0 4px #0757ff,0 0 0 5px white')
     shadow.replaceChildren(...boxes)
-    if (preview.length || protectedNodes.size || hover) {
+    if (preview.size || protectedNodes.size || hover) {
       if (!host.isConnected) document.documentElement?.append(host)
     } else host.remove()
   }
   function update() {
-    if (!queued && (host.isConnected || protectedNodes.size || preview.length || hover)) {
+    if (!queued && (host.isConnected || protectedNodes.size || preview.size || hover)) {
       queued = true
       requestAnimationFrame(paint)
     }
   }
-  function watch(nodes: Map<Element, Mask>) {
+  function watch(nodes: Map<Element, Mask>, groups: Element[][] = []) {
     for (const node of protectedNodes.keys()) if (!nodes.has(node)) resize.unobserve(node)
     for (const node of nodes.keys()) if (!protectedNodes.has(node)) resize.observe(node)
     protectedNodes = nodes
+    protectedShapes = groups.length ? shapes(nodes.keys(), groups) : undefined
     update()
   }
   for (const event of ['scroll', 'resize', 'transitionend', 'animationend'])
@@ -69,11 +98,11 @@ export function overlay() {
     host,
     update,
     watch,
-    preview(nodes: Element[]) {
-      preview = nodes
+    preview(nodes: Element[], groups: Element[][] = []) {
+      preview = shapes(nodes, groups)
       update()
     },
-    hover(node?: Element) {
+    hover(node?: Shape) {
       hover = node
       update()
     },

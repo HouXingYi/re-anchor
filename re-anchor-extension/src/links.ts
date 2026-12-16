@@ -7,10 +7,11 @@ import {
 } from '@re-anchor/matcher'
 import { simpleClass, stableId } from './anchors'
 import { safeText } from './controls'
+import { navigationSelector } from './landmarks'
 import type { Candidate } from './strategies'
 
 const landmark =
-  'nav,header,footer,main,section,aside,ul,ol,[role=navigation],[role=feed],[role=list]'
+  navigationSelector + ',header,footer,main,section,aside,ul,ol,[role=feed],[role=list]'
 const media = 'img,picture,video,canvas'
 
 function coverTitle(value?: string | null) {
@@ -85,7 +86,7 @@ function nearestRegion(element: Element) {
   }
 }
 
-function linkFamily(element: Element, area?: string) {
+export function linkShape(element: Element) {
   const tag = CSS.escape(element.localName)
   const base = element.matches('a[href]') ? 'a[href]' : tag + '[role="link"]'
   const className = simpleClass(element)
@@ -96,7 +97,11 @@ function linkFamily(element: Element, area?: string) {
   if (visual) family += ':has(' + media + ')'
   else if (heading) family = CSS.escape(heading.localName) + ' ' + family
   else family += ':not(:has(' + media + '))'
+  return { family, visual, structured: Boolean(heading || visual || className) }
+}
 
+function linkFamily(element: Element, area?: string) {
+  const shape = linkShape(element)
   // 同一个卡片中的封面与标题经常跳转到同一地址。用控件结构与局部容器区分，
   // 不依赖列表顺序、播放计数和鼠标悬停时出现的文案。
   let card: string | undefined
@@ -118,7 +123,7 @@ function linkFamily(element: Element, area?: string) {
       break
     }
   }
-  return { family, card, visual, structured: Boolean(card || heading || visual || className) }
+  return { ...shape, card, structured: Boolean(card || shape.structured) }
 }
 
 function setTarget(element: Element, fp: FingerprintV1, css: string, label?: string) {

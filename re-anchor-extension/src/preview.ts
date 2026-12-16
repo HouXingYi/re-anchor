@@ -1,5 +1,6 @@
 import {
   compile,
+  layoutSize,
   type DomRoot,
   type FingerprintV1,
   type LocalRootAdapter,
@@ -79,6 +80,9 @@ export function previewSession(
     monitor.observe(root, { subtree: true, childList: true, attributes: true, characterData: true })
   watch(document)
   addEventListener('popstate', schedule)
+  addEventListener('resize', () => {
+    if (active.some(({ plan }) => plan.bundle.target.layoutGroup)) schedule()
+  })
   if ('navigation' in window && window.navigation instanceof EventTarget) {
     window.navigation.addEventListener('currententrychange', schedule)
   }
@@ -106,8 +110,17 @@ export function previewSession(
     )
       revision++
     clear()
-    for (const { plan, signature } of evaluations) {
+    const groups: Element[][] = []
+    for (const { plan, signature, nodes, report } of evaluations) {
       active.push({ plan, mode, signature })
+      const group = plan.bundle.target.layoutGroup
+      if (
+        mode === 'verify' &&
+        group &&
+        report.decision === 'matched' &&
+        nodes.length === layoutSize(group)
+      )
+        groups.push(nodes)
       if (!plan.bundle.scope.roots.length) continue
       try {
         localRoot(plan.bundle.scope, watch)
@@ -115,7 +128,10 @@ export function previewSession(
         /* SDK 在预览结果中报告不可用根。 */
       }
     }
-    display.preview([...new Set(evaluations.flatMap((entry) => entry.nodes))])
+    display.preview(
+      evaluations.flatMap((entry) => entry.nodes),
+      groups,
+    )
     return { results: evaluations.map(({ report }) => ({ ...report, contextRevision: revision })) }
   }
 

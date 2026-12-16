@@ -59,9 +59,12 @@ function run(command: Command) {
     return authenticationRequired(command.method)
   switch (command.method) {
     case 'capture.discover':
-      return { ...selection.discover(payload.intent), frames: frameViews() }
+      return { ...selection.discover(payload.intent, payload.explore), frames: frameViews() }
     case 'capture.resolve':
       return selection.resolve(payload.groups ?? [], payload.intent ?? '')
+    case 'capture.hint':
+      selection.hint(payload.enabled ? payload.id : undefined)
+      break
     case 'capture.layer':
       return selection.layer(payload.id ?? '')
     case 'matcher.previewGroup': {

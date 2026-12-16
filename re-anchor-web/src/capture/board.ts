@@ -9,7 +9,7 @@ import type {
   Rule,
   Target,
 } from '../contracts'
-import { exactPattern, suggestDestination, testPattern } from '../shared/rules'
+import { defaultMask, exactPattern, suggestDestination, testPattern } from '../shared/rules'
 import { candidatesOf, makeDraft, toFingerprint, type Draft } from './plan'
 
 export type Entry = {
@@ -101,7 +101,7 @@ export function pickedEntry(pick: PickedTarget, previous?: Entry): Entry {
     id: previous?.id,
     revision: previous?.revision,
     name: (pick.name || fields.intent || '屏蔽目标').slice(0, 160),
-    mask: previous?.mask || 'transparent',
+    mask: previous?.mask ?? defaultMask,
     pick,
     fields,
   }

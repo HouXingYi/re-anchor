@@ -11,6 +11,7 @@ const names: Record<string, string> = {
   self: '自身',
   adjacent: '相邻',
   descendant: '后代',
+  layoutDescendant: '有布局框的后代',
   visible: '可见',
 }
 

@@ -1,5 +1,6 @@
 import type { TraceEntry } from '../../contracts/policy'
 import { decodeTrace, traces } from './ai-traces'
+import { modelFailure } from './model-failure'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 export const appId = 'io.reanchor.desktop'
@@ -56,10 +57,12 @@ export async function api(
   const entry =
     path === '/analyze' ? (trace ?? traces.begin((body as Input)?.operation)) : undefined
   let response: Response | undefined
+  let code: string | undefined
   try {
     response = await send(path, method, body, entry?.id)
     const data = await response.text()
     const result = data ? JSON.parse(data) : null
+    code = result?.code
     if (!response.ok)
       throw Error(result?.message || result?.code || '服务请求失败 ' + response.status)
     if (entry) {
@@ -74,7 +77,10 @@ export async function api(
         : response.ok
           ? '本机服务的响应无法解析'
           : '本机分析请求失败（HTTP ' + response.status + '）'
-      await traces.finish(entry, decodeTrace(response?.headers.get('x-ra-trace') ?? null), reason)
+      const receipt = decodeTrace(response?.headers.get('x-ra-trace') ?? null)
+      const explanation = modelFailure(receipt, code)
+      await traces.finish(entry, receipt, explanation ?? reason)
+      if (explanation) throw Error(explanation)
     }
     throw e
   }

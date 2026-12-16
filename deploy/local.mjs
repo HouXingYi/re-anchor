@@ -16,7 +16,8 @@ import { startDatabase } from './lib/podman.mjs'
 import { availablePort, LocalProcesses, waitForService } from './lib/processes.mjs'
 
 const checkPackage = process.argv.includes('--check-package')
-const isolated = checkPackage || process.argv.includes('--check')
+const checkBilibili = process.argv.includes('--check-bilibili')
+const isolated = checkBilibili || checkPackage || process.argv.includes('--check')
 const local = isolated ? mkdtempSync(join(tmpdir(), 'ra-verify-')) : join(root, '.local', 'app')
 const processes = new LocalProcesses()
 const python = join(
@@ -26,13 +27,14 @@ const python = join(
 )
 
 function startAgent(port) {
-  const config = isolated
-    ? { RA_MODEL_MODE: 'fixture', RA_MODEL_PROVIDER: 'kimi', RA_MODEL_ID: 'kimi-k3.1-pro' }
-    : {
-        RA_MODEL_MODE: process.env.RA_MODEL_MODE || 'auto',
-        RA_MODEL_PROVIDER: 'kimi',
-        RA_MODEL_KEY_FILE: kimiKeyFile,
-      }
+  const config =
+    isolated && !checkBilibili
+      ? { RA_MODEL_MODE: 'fixture', RA_MODEL_PROVIDER: 'kimi', RA_MODEL_ID: 'kimi-k3.1-pro' }
+      : {
+          RA_MODEL_MODE: process.env.RA_MODEL_MODE || 'auto',
+          RA_MODEL_PROVIDER: 'kimi',
+          RA_MODEL_KEY_FILE: kimiKeyFile,
+        }
   return processes.start(
     python,
     [
@@ -72,6 +74,15 @@ async function runDesktop(serverPort) {
     )
   }
   const electron = createRequire(join(desktopDirectory, 'package.json'))('electron')
+  if (checkBilibili) {
+    const ids = process.argv.slice(process.argv.indexOf('--check-bilibili') + 1)
+    return processes.run(
+      electron,
+      [join(root, 're-anchor-testing', 'test', 'bilibili-live.cjs'), ...ids],
+      desktopDirectory,
+      env,
+    )
+  }
   if (!isolated) return processes.run(electron, ['.'], desktopDirectory, env, true)
   for (const suite of ['--ra-integration', '--ra-ui']) {
     await processes.run(electron, ['.', '--ra-smoke', suite], desktopDirectory, env)
@@ -107,7 +118,7 @@ async function main() {
     return
   }
   mkdirSync(local, { recursive: true })
-  if (!isolated) prepareKeyFile()
+  if (!isolated || checkBilibili) prepareKeyFile()
   const agentPort = await availablePort(isolated ? 0 : 18001)
   const database = await startDatabase({ isolated })
   try {

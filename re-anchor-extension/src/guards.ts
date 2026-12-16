@@ -1,4 +1,10 @@
-import { compile, type FingerprintV1, type LocalRootAdapter, type Plan } from '@re-anchor/matcher'
+import {
+  compile,
+  layoutSize,
+  type FingerprintV1,
+  type LocalRootAdapter,
+  type Plan,
+} from '@re-anchor/matcher'
 import type { Mask } from '../../contracts/policy'
 import type { Guard } from './wire'
 import { opportunityTracker, type Sample } from './opportunity'
@@ -57,14 +63,24 @@ export function policyGuards(
     masks = coveredByFrame ? new Map() : coalesce(states)
     const ids: string[] = []
     const inputs: Sample[] = []
+    const groups: Element[][] = []
     for (const state of states) {
+      // 合并的只有画面。父级覆盖或更强的屏蔽方式抢占任一成员时，仍逐个绘制。
+      const group = state.plan.bundle.target.layoutGroup
+      if (
+        group &&
+        state.result?.decision === 'matched' &&
+        state.nodes.length === layoutSize(group) &&
+        state.nodes.every((node) => masks.get(node) === state.guard.mask)
+      )
+        groups.push(state.nodes)
       if (state.guard.id === previewId) continue
       state.hit = state.nodes.some((n) => masks.has(n))
       state.covered = coveredByFrame || (!state.hit && state.nodes.length > 0)
       if (state.hit) ids.push(state.guard.id)
       inputs.push(state)
     }
-    display.watch(masks)
+    display.watch(masks, groups)
     refreshFrames()
     sample(inputs, visit)
     const status = JSON.stringify(ids)
@@ -133,7 +149,7 @@ export function policyGuards(
     schedule()
   }
 
-  function preview(fingerprint?: FingerprintV1, mode: Mask = 'transparent') {
+  function preview(fingerprint?: FingerprintV1, mode: Mask = 'overlay') {
     remove(previewId)
     schedule()
     if (fingerprint)

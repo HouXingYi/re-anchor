@@ -508,6 +508,155 @@ test('点选导航空白处可核实整块和区内可见链接，重绘重排�
   assert.notEqual((await call('matcher.preview', whole)).decision, 'matched')
 })
 
+test('手点与对话定位同一自定义页眉，隐藏上传器不进入快照，敏感控件会阻止整区匹配', async (t) => {
+  const { pick, page, call } = await board(
+    t,
+    '<site-bar role="banner" style="display:block"><div class="layout" style="padding:18px">' +
+      '<a href="/">首页</a><input type="search"><button>查找</button><a href="/signin">登录</a>' +
+      '<input type="file" id="upload-probe" style="display:none"></div></site-bar>' +
+      '<div class="layout"><a href="/">首页</a></div>',
+  )
+  const clicked = await pick('.layout', padding)
+  const [css] = clicked.fingerprint.target.css
+  assert.equal(css, 'site-bar[role="banner"]')
+  const { elements } = await call('capture.discover')
+  const banner = elements.find((e) => e.role === 'banner')
+  const resolve = () => call('capture.resolve', { groups: [{ name: '页眉', ids: [banner.id] }] })
+  const result = await resolve()
+  assert.deepEqual(result.unresolved, [])
+  assert.equal(result.picks.length, 1)
+  const [choice] = result.picks
+  assert.deepEqual(choice.fingerprint.target.css, [css])
+  assert.equal((await call('matcher.preview', choice)).count, 1)
+  assert.doesNotMatch((await call('capture.snapshot', choice)).html, /upload-probe/)
+  const upload = page.locator('#upload-probe')
+  await upload.evaluate((input) => {
+    input.style.display = ''
+    input.hidden = true
+  })
+  assert.equal((await call('matcher.preview', choice)).count, 1)
+  await upload.evaluate((input) => {
+    input.hidden = false
+    input.style.opacity = '0'
+  })
+  const rejected = async () => {
+    assert.notEqual((await call('matcher.preview', choice)).decision, 'matched')
+    assert.deepEqual(await resolve(), {
+      picks: [],
+      unresolved: ['页眉'],
+      issues: [{ name: '页眉', code: 'sensitive' }],
+    })
+  }
+  await rejected()
+  await upload.evaluate((input) => {
+    input.hidden = true
+    input.type = 'password'
+  })
+  await rejected()
+  for (const token of ['one-time-code', 'cc-number']) {
+    await upload.evaluate((input, value) => {
+      input.type = 'text'
+      input.autocomplete = value
+    }, token)
+    await rejected()
+  }
+})
+
+test('上下两排分别定位，新增标签仍命中整条分类栏，不扩大到上方导航或单个标签', async (t) => {
+  const { page, call, pick } = await board(
+    t,
+    '<div role="toolbar"><button>设置</button><button>登录</button></div>' +
+      '<category-list role="tablist" style="display:block;padding:12px">' +
+      '<topic-tag role="tab">全部</topic-tag><topic-tag role="tab">游戏</topic-tag>' +
+      '</category-list><main aria-busy="true">异步加载中</main>',
+  )
+  const { elements } = await call('capture.discover')
+  for (const role of ['toolbar', 'tablist']) {
+    const region = elements.find((e) => e.role === role && e.kind === 'region')
+    const { picks, unresolved } = await call('capture.resolve', {
+      groups: [{ name: '整行', ids: [region.id] }],
+    })
+    assert.deepEqual(unresolved, [])
+    assert.equal(picks.length, 1)
+    const [css] = picks[0].fingerprint.target.css
+    assert.equal(await page.locator(css).getAttribute('role'), role)
+    if (role === 'tablist') {
+      const manual = await pick('category-list', padding)
+      assert.deepEqual(manual.fingerprint.target.css, [css])
+      assert.match(manual.intent, /分类标签栏/)
+      await page.locator(css).evaluate((bar) => {
+        bar.innerHTML = '<button role="tab">音乐</button><button role="tab">体育</button>'
+      })
+    }
+    assert.equal((await call('matcher.preview', picks[0])).count, 1)
+  }
+})
+
+test('多个同类地标按无障碍名称区分，无语义包装通过同级标签结构定位', async (t) => {
+  const { page, call } = await board(
+    t,
+    '<nav aria-label="功能"><button>工具</button><button>设置</button></nav>' +
+      '<nav aria-label="账户"><button>主页</button><button>登录</button></nav>' +
+      '<div style="display:flex;justify-content:space-between">' +
+      '<topic-item role="tab">全部</topic-item><topic-item role="tab">音乐</topic-item>' +
+      '</div><div><a href="/other">其他</a></div>',
+  )
+  const { elements } = await call('capture.discover')
+  for (const [label, expected] of [
+    ['工具', 'nav[aria-label="功能"]'],
+    ['登录', 'nav[aria-label="账户"]'],
+    ['音乐', 'div:has(> [role=tab])'],
+  ]) {
+    const id = elements.find((e) => e.name === label).parentId
+    const { picks } = await call('capture.resolve', { groups: [{ name: '选中这行', ids: [id] }] })
+    assert.equal(picks.length, 1)
+    const [css] = picks[0].fingerprint.target.css
+    assert.equal(
+      await page.locator(css).evaluate((el, selector) => el.matches(selector), expected),
+      true,
+    )
+    assert.equal((await call('matcher.preview', picks[0])).count, 1)
+  }
+})
+
+test('异构链接逐个核实，同类卡片保留动态规则，任一目标无法区分时拒绝整组', async (t) => {
+  const { page, call } = await board(
+    t,
+    '<header><a href="/">首页</a><a href="/login">登录</a></header>' +
+      '<nav><a class="topic" href="/a">文学</a><a class="topic" href="/b">艺术</a></nav>' +
+      '<footer><a href="/help">帮助</a><a href="/help">帮助</a></footer>',
+  )
+  const { elements } = await call('capture.discover')
+  const resolve = (...names) =>
+    call('capture.resolve', {
+      groups: [
+        {
+          name: '入口',
+          ids: names.map((name) => elements.find((e) => e.role === 'link' && e.name === name).id),
+        },
+      ],
+    })
+  const links = await resolve('首页', '登录')
+  assert.deepEqual(links.unresolved, [])
+  assert.deepEqual(
+    links.picks.map((p) => p.name),
+    ['首页', '登录'],
+  )
+  for (const choice of links.picks) assert.equal((await call('matcher.preview', choice)).count, 1)
+  const family = await resolve('文学', '艺术')
+  assert.equal(family.picks.length, 1)
+  assert.equal(family.picks[0].fingerprint.target.cardinality, 'many')
+  await page
+    .locator('nav')
+    .evaluate((nav) => nav.insertAdjacentHTML('afterbegin', '<a class="topic" href="/c">科学</a>'))
+  assert.equal((await call('matcher.preview', family.picks[0])).count, 3)
+  assert.deepEqual(await resolve('首页', '帮助'), {
+    picks: [],
+    unresolved: ['入口'],
+    issues: [{ name: '入口', code: 'unverified' }],
+  })
+})
+
 test('相同区域无法消歧时保留线索，无候选可发布；重复普通控件也可澄清', async (t) => {
   const { pick, call, relay } = await board(
     t,
@@ -1049,6 +1198,7 @@ test('无点选发现真实目标，同名控件按区域拆分，重复复核�
   assert.deepEqual(await call('capture.resolve', { groups }), {
     picks: [],
     unresolved: ['屏蔽点赞和投币'],
+    issues: [{ name: '屏蔽点赞和投币', code: 'stale' }],
   })
 })
 

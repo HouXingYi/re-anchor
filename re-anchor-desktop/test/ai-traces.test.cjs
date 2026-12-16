@@ -36,6 +36,52 @@ test('仅保留调用回执字段，拒绝畸形头或隐私字段', () => {
       !JSON.stringify(row).includes('should-not-leak'),
   )
 })
+test('相同的本地 503 按真实上游回执解释，不回显错误正文', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  for (const [receipt, hint] of [
+    [{ errorCode: 'PROVIDER_NETWORK' }, /Kimi.*网络/],
+    [
+      { errorCode: 'PROVIDER_NETWORK', networkError: 'connect_timeout', connectionRetries: 1 },
+      /Kimi.*超时.*重连/,
+    ],
+    [{ errorCode: 'PROVIDER_NETWORK', networkError: 'read_timeout' }, /Kimi.*响应超时/],
+    [{ errorCode: 'PROVIDER_HTTP', httpStatus: 400 }, /Kimi.*400/],
+    [{ errorCode: 'PROVIDER_HTTP', httpStatus: 401 }, /Kimi.*密钥/],
+    [{ errorCode: 'PROVIDER_OUTPUT', httpStatus: 200 }, /Kimi.*格式/],
+    [undefined, /本地.*分析/],
+  ]) {
+    global.fetch = async () =>
+      Response.json(
+        { code: 'AI_UNAVAILABLE', message: '分析服务不可用' },
+        {
+          status: 503,
+          headers: receipt
+            ? {
+                'x-ra-trace': encode({
+                  provider: 'kimi',
+                  mode: 'external',
+                  attempted: true,
+                  ...receipt,
+                }),
+              }
+            : {},
+        },
+      )
+    await assert.rejects(api('/analyze', 'POST', { operation: 'configure' }), hint)
+    const [entry] = traces.list().records
+    assert.match(entry.error, hint)
+    assert.equal(entry.modelCall?.connectionRetries, receipt?.connectionRetries)
+  }
+  const call = decodeTrace(
+    encode({ ...metadata, networkError: 'raw-credentials', connectionRetries: 300 }),
+  )
+  assert.equal(call.networkError, undefined)
+  assert.equal(call.connectionRetries, undefined)
+})
+
 test('请求、外部回执和本地拒绝保持同一编号，服务失败仍可核对', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'ra-traces-'))
   const original = global.fetch
@@ -67,7 +113,7 @@ test('请求、外部回执和本地拒绝保持同一编号，服务失败仍�
         },
       },
     )
-  await assert.rejects(() => api('/analyze', 'POST', { operation: 'repair' }), /上游错误/)
+  await assert.rejects(() => api('/analyze', 'POST', { operation: 'repair' }), /Kimi.*429/)
   global.fetch = async () => {
     throw Error('secret-exception-body')
   }

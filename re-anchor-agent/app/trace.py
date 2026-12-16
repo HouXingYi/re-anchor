@@ -40,6 +40,13 @@ class CallTrace:
     async def on_request(self, request: httpx.Request):
         # A send attempt is not a receipt from the provider.
         self._data["attempted"] = True
+        self._data.setdefault("connectionRetries", 0)
+
+    def reconnecting(self):
+        self._data["connectionRetries"] = 1
+
+    def network_failure(self, kind: str):
+        self._data["networkError"] = kind
 
     def _identifier(self, field: str, value: object):
         if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,200}", value):
@@ -112,7 +119,7 @@ class CallTrace:
         status = self._data.get("httpStatus")
         if code == "AI_TIMEOUT":
             return code
-        if status is None:
+        if status is None or "networkError" in self._data:
             return "PROVIDER_NETWORK"
         if status >= 300:
             return "PROVIDER_HTTP"

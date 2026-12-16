@@ -1,5 +1,6 @@
 package io.reanchor.server.policy;
 
+import static io.reanchor.server.infra.Json.number;
 import static io.reanchor.server.infra.Json.text;
 import static io.reanchor.server.infra.Problem.require;
 
@@ -44,6 +45,7 @@ public final class Fingerprint {
         validateMode(fingerprint);
         var target = fingerprint.path("target");
         String cardinality = validateTarget(target);
+        if (target.has("layoutGroup")) validateLayoutGroup(fingerprint, cardinality);
         String coverage = validateVerification(fingerprint.path("verify"));
         int count = validateUnits(fingerprint, cardinality, coverage);
         for (String name : List.of("must", "exclude", "signals")) {
@@ -85,7 +87,7 @@ public final class Fingerprint {
     }
 
     private static String validateTarget(JsonNode target) {
-        shape(target, "css", "signals", "must", "exclude", "cardinality");
+        shape(target, "css", "signals", "must", "exclude", "cardinality", "layoutGroup");
         var selectors = list(target.path("css"), MAX_SELECTORS);
         require(!selectors.isEmpty(), "至少一个候选选择器");
         for (var css : selectors)
@@ -93,6 +95,24 @@ public final class Fingerprint {
         String cardinality = text(target, "cardinality", 16);
         require(Set.of("one", "many", "onePerUnit").contains(cardinality), "不支持的匹配基数");
         return cardinality;
+    }
+
+    private static void validateLayoutGroup(JsonNode fingerprint, String cardinality) {
+        require(
+                cardinality.equals("many")
+                        && fingerprint.has("region")
+                        && !fingerprint.has("units")
+                        && (!fingerprint.has("mode")
+                                || fingerprint.path("mode").asText().equals("many")),
+                "组合区域应在同一限定区域内匹配多个元素");
+        var group = fingerprint.at("/target/layoutGroup");
+        shape(group, "anchorCss", "side", "rows", "columns", "row", "column");
+        text(group, "anchorCss", MAX_STRING_LENGTH);
+        require(Set.of("left", "right").contains(text(group, "side", 5)), "组合区域方向无效");
+        int rows = number(group, "rows", 2, 6);
+        int columns = number(group, "columns", 2, 6);
+        if (group.has("row")) number(group, "row", 1, rows);
+        if (group.has("column")) number(group, "column", 1, columns);
     }
 
     private static String validateVerification(JsonNode verify) {
@@ -171,7 +191,7 @@ public final class Fingerprint {
                 attribute(fingerprint, "name");
                 text(fingerprint, "equals", MAX_STRING_LENGTH);
             }
-            case "ancestor", "self", "descendant", "adjacent" -> {
+            case "ancestor", "self", "descendant", "layoutDescendant", "adjacent" -> {
                 shape(fingerprint, "kind", "css");
                 text(fingerprint, "css", MAX_STRING_LENGTH);
             }
@@ -197,8 +217,7 @@ public final class Fingerprint {
     private static void validateMode(JsonNode fingerprint) {
         var mode = fingerprint.has("mode") ? text(fingerprint, "mode", 16) : "specific";
         require(Set.of("specific", "position", "many", "condition").contains(mode), "不支持的匹配方式");
-        if (mode.equals("position") || fingerprint.has("position"))
-            io.reanchor.server.infra.Json.number(fingerprint, "position", 1, 1000000);
+        if (mode.equals("position") || fingerprint.has("position")) number(fingerprint, "position", 1, 1000000);
         if (!mode.equals("condition") && !fingerprint.has("condition")) return;
         var condition = fingerprint.path("condition");
         shape(condition, "css", "op", "value", "attribute", "and");

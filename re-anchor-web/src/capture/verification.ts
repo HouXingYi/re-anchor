@@ -18,7 +18,7 @@ async function highlight(fingerprints: FP[]) {
 }
 
 type Check = { fingerprints: FP[]; reports: Evidence[] }
-type Result = { check?: Check; problem?: string; bridgeError?: boolean }
+type Result = { failedIndex?: number; check?: Check; problem?: string; bridgeError?: boolean }
 
 export function useVerification(targets: Entry[], paused: boolean) {
   const [version, refresh] = useState(0)
@@ -49,6 +49,11 @@ export function useVerification(targets: Entry[], paused: boolean) {
         const failed = reports.findIndex((r) => !canPublish(r))
         done({
           check: { fingerprints, reports },
+          failedIndex:
+            failed >= 0 &&
+            !['AUTH_EXPIRED', 'INVALID_SELECTOR'].includes(reports[failed].reasonCode ?? '')
+              ? failed
+              : undefined,
           problem: failed < 0 ? '' : label(targets, failed) + reason(reports[failed]),
         })
       } catch (error) {
@@ -81,6 +86,7 @@ export function useVerification(targets: Entry[], paused: boolean) {
   return {
     valid,
     problem: result?.problem,
+    failedIndex: result?.failedIndex,
     diagnosis: result?.bridgeError ? '页面无法完成匹配验证。' : result?.problem,
     checking: !result,
     masked,
