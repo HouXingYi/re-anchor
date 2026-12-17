@@ -85,6 +85,7 @@ export function clickable(original: Element) {
     while (
       current.parentElement &&
       !current.parentElement.matches('body,html,main') &&
+      !current.parentElement.querySelector(interactive + ',' + customControl) &&
       getComputedStyle(current.parentElement).cursor === 'pointer'
     )
       current = current.parentElement
@@ -94,18 +95,34 @@ export function clickable(original: Element) {
   while (current.parentElement) {
     const wrapper = current.parentElement
     if (
-      !wrapper.matches('div,span,i,b,label') ||
+      wrapper.matches('body,html,main,[inert]') ||
       isPageSurface(wrapper) ||
-      wrapper.children.length !== 1 ||
+      isSensitive(wrapper) ||
       [...wrapper.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim())
     )
       break
     const rect = wrapper.getBoundingClientRect()
+    const sameBox =
+      Math.abs(rect.left - bounds.left) <= 1 &&
+      Math.abs(rect.top - bounds.top) <= 1 &&
+      Math.abs(rect.width - bounds.width) <= 1 &&
+      Math.abs(rect.height - bounds.height) <= 1
+    // 有边框的父节点比内容框略大，仍要求左上角与实际内容重合。
+    const fitsInside =
+      current instanceof HTMLElement &&
+      current.offsetWidth === wrapper.clientWidth &&
+      current.offsetHeight === wrapper.clientHeight &&
+      Math.abs(rect.left + wrapper.clientLeft - bounds.left) <= 1 &&
+      Math.abs(rect.top + wrapper.clientTop - bounds.top) <= 1
+    if (!sameBox && !fitsInside) break
     if (
-      Math.abs(rect.left - bounds.left) > 1 ||
-      Math.abs(rect.top - bounds.top) > 1 ||
-      Math.abs(rect.width - bounds.width) > 1 ||
-      Math.abs(rect.height - bounds.height) > 1
+      [...wrapper.children].some(
+        (sibling) =>
+          sibling !== current &&
+          (sibling.getClientRects().length ||
+            sibling.matches(interactive) ||
+            sibling.querySelector(interactive)),
+      )
     )
       break
     current = wrapper

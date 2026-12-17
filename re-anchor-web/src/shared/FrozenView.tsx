@@ -1,11 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeft, Layers, Scan } from 'lucide-react'
 import { Button } from 'antd'
 import type { Snapshot } from '../contracts'
-import { fault, invoke } from '../bridge'
-import { Viewport } from '../studio/Viewport'
-import { useStudio } from './hooks'
-import { Sheet } from './components'
 
 const imageData = (value?: string) =>
   value?.match(/^data:image\/(?:png|jpeg|webp);base64,/i) ? value : undefined
@@ -31,6 +27,38 @@ export function Images({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
+function frozenDocument(snapshot: Snapshot) {
+  if (!snapshot.html || snapshot.html.length > 8_000_000) return
+  // Keep stored markup inert until it reaches an isolated document with no network permissions.
+  const markup = document.createElement('template')
+  markup.innerHTML = snapshot.html
+  markup.content
+    .querySelectorAll(
+      'base,meta,script,link,frame,iframe,object,embed,applet,portal,template,noscript,animate,set',
+    )
+    .forEach((node) => node.remove())
+  const expected = new Set(snapshot.expected)
+  for (const node of markup.content.querySelectorAll('*')) {
+    for (const name of node.getAttributeNames()) {
+      if (
+        /^(?:on|src|xlink:|href$|action$|formaction$|autofocus$|contenteditable$|target$|ping$|download$|is$|data-frozen-target$)/i.test(
+          name,
+        )
+      )
+        node.removeAttribute(name)
+    }
+    if (expected.has(node.getAttribute('data-ra-id') ?? ''))
+      node.setAttribute('data-frozen-target', '')
+  }
+  const csp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="${csp}">
+    <style>body { margin: 16px; } button,input,select,textarea,summary { pointer-events: none; }
+    </style></head><body>${markup.innerHTML}
+    <style>[data-frozen-target] { outline: 3px solid #3767ef !important; }</style>
+    </body></html>`
+}
+
 export function FrozenView({
   title,
   snapshot,
@@ -40,28 +68,10 @@ export function FrozenView({
   snapshot: Snapshot
   close: () => void
 }) {
-  const { lock } = useStudio()
-  const [problem, error] = useState('')
-  const [ready, loaded] = useState(false)
   const [images, showImages] = useState(false)
-  useEffect(() => {
-    let active = true
-    lock(true)
-    void invoke('snapshot.show', { snapshot })
-      .then(() => {
-        if (active) loaded(true)
-      })
-      .catch((e) => {
-        if (active) error(fault(e))
-      })
-    return () => {
-      active = false
-      lock(false)
-      void invoke('snapshot.hide').catch(() => {})
-    }
-  }, [snapshot, lock])
+  const srcDoc = useMemo(() => frozenDocument(snapshot), [snapshot])
   return (
-    <div className="frozen layer">
+    <section className="frozen" aria-label="页面快照" data-testid="target-snapshot">
       <div className="toolbar">
         <Button type="text" aria-label="返回" icon={<ArrowLeft size={16} />} onClick={close} />
         <h3 className="flex">
@@ -72,22 +82,24 @@ export function FrozenView({
           冻结页面 · {snapshot.expected.length} 个预期目标
           {snapshot.truncated ? ' · 部分内容已截断' : ''}
         </small>
-        <Button className="fixture-link" icon={<Scan size={15} />} onClick={() => showImages(true)}>
-          查看截图
-        </Button>
+        {srcDoc && (
+          <Button
+            className="snapshot-toggle"
+            icon={<Scan size={15} />}
+            onClick={() => showImages(!images)}
+          >
+            {images ? '查看冻结页面' : '查看截图'}
+          </Button>
+        )}
       </div>
-      {problem ? (
-        <div className="empty">{problem}</div>
-      ) : ready ? (
-        <Viewport blocked={images} />
+      {srcDoc && !images ? (
+        <iframe title="采集时的冻结页面" sandbox="" srcDoc={srcDoc} />
       ) : (
-        <div className="empty">正在还原冻结页面…</div>
-      )}
-      {images && (
-        <Sheet title="采集截图" close={() => showImages(false)} width={900}>
+        <div className="frozen-images">
+          {!srcDoc && <p className="muted">这份快照没有可显示的页面结构。</p>}
           <Images snapshot={snapshot} />
-        </Sheet>
+        </div>
       )}
-    </div>
+    </section>
   )
 }

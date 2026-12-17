@@ -14,7 +14,7 @@ import {
   type BookmarkSort,
   type PageLink,
 } from './bookmarks'
-import { defaultURL, validURL } from './navigation'
+import { validURL } from './navigation'
 
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium' })
 
@@ -155,7 +155,7 @@ export function StartPage({
   showAll,
 }: Actions & { recent?: PageLink; showAll: () => void }) {
   const [address, setAddress] = useState('')
-  const { env, busy, activeDialog } = useStudio()
+  const { busy, activeDialog } = useStudio()
   const disabled = busy || activeDialog
   const state = useBookmarkPage(revision, 1, 4, '', 'recent')
   return (
@@ -164,7 +164,6 @@ export function StartPage({
         <header className="start-heading">
           <p>浏览与采集</p>
           <h1 id="start-title">打开网页，开始采集</h1>
-          <div>在当前浏览环境中打开网页，选择要屏蔽的元素。</div>
         </header>
         <div className="start-card">
           <form
@@ -212,7 +211,7 @@ export function StartPage({
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
             ) : (
-              <p className="bookmark-feedback">「{env.name}」还没有最近打开的网页。</p>
+              <p className="bookmark-feedback">还没有最近打开的网页。</p>
             )}
           </section>
           <section className="start-section">
@@ -248,16 +247,6 @@ export function StartPage({
               </ul>
             )}
           </section>
-        </div>
-        <div className="start-example">
-          <Button
-            type="link"
-            data-testid="start-fixture"
-            disabled={disabled}
-            onClick={() => void open(defaultURL)}
-          >
-            打开本地履约示例 <ArrowRight size={14} />
-          </Button>
         </div>
       </div>
     </section>

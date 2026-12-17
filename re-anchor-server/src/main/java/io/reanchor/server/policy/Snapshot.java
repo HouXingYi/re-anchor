@@ -15,11 +15,11 @@ final class Snapshot {
 
     private Snapshot() {}
 
-    static void validate(JsonNode snapshot, boolean requireLabels) {
+    static void validate(JsonNode snapshot) {
         httpUrl(snapshot);
         String html = text(snapshot, "html", 12 * 1024 * 1024);
         JsonNode expected = snapshot.path("expected");
-        require(!requireLabels || !expected.isEmpty(), "请先高亮确认目标，快照中未找到预期元素");
+        require(!expected.isEmpty(), "请先高亮确认目标，快照中未找到预期元素");
         labels(html, expected);
         for (String field : List.of("viewport", "crop")) {
             if (!snapshot.hasNonNull(field)) continue;
@@ -30,7 +30,7 @@ final class Snapshot {
         }
     }
 
-    static void labels(String html, JsonNode expected) {
+    private static void labels(String html, JsonNode expected) {
         require(expected.isArray(), "快照标注必须是列表");
         if (expected.isEmpty()) return;
         var available = new HashSet<String>();

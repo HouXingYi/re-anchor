@@ -58,7 +58,7 @@ export function correctedSelection(first: ConfigResult, next: ConfigResult): Con
       ...next,
       status: 'clarify',
       reason: '只找到了区域内的几个控件，无法确认整块范围。',
-      question: '你要分别屏蔽这些控件，还是手动点选整个区域？',
+      question: '这一轮要点选整个区域，还是先配置其中一个控件？',
     }
   if (
     next.status !== 'found' ||
@@ -68,7 +68,7 @@ export function correctedSelection(first: ConfigResult, next: ConfigResult): Con
     return {
       ...next,
       status: 'clarify',
-      question: '请确认要新增目标，还是替换当前目标？',
+      question: '请重新描述当前目标，或直接在网页上重选。',
       reason: '重新识别时修改范围发生了变化。',
     }
   }
@@ -76,7 +76,6 @@ export function correctedSelection(first: ConfigResult, next: ConfigResult): Con
     ...next,
     pattern: first.pattern,
     mask: first.mask,
-    appearance: first.appearance,
     reason: '已重新识别，请核对当前页面的高亮范围。',
   }
 }

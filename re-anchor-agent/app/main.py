@@ -1,15 +1,17 @@
+import asyncio
+
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .config import Mode, ModelConfig
-from .configure import ConfigureInput, ConfigureResult
-from .models import Analysis, RequestEvidence
-from .service import analyze
+from .configure import ConfigureInput, ConfigureResult, validate_advice
+from .configure_fixture import configure_fixture
+from .provider import external
 from .trace import CallTrace
 
-app = FastAPI(title="Re:Anchor · Agent", version="2.0.0", docs_url=None, redoc_url=None)
+app = FastAPI(title="Re:Anchor · Agent", version="3.0.0", docs_url=None, redoc_url=None)
 
 
 def error(status: int, code: str, trace: CallTrace | None = None):
@@ -49,13 +51,22 @@ def health():
 
 @app.post(
     "/analyze",
-    response_model=Analysis | ConfigureResult,
+    response_model=ConfigureResult,
     response_model_exclude_none=True,
 )
-async def analyze_snapshot(turn: RequestEvidence | ConfigureInput, response: Response):
+async def configure(turn: ConfigureInput, response: Response):
     trace = CallTrace()
     try:
-        result = await analyze(turn, trace)
+        config = ModelConfig.load()
+        trace.configure(config)
+        if config.mode == "off":
+            return error(503, "AI_UNAVAILABLE", trace)
+        advice = (
+            configure_fixture(turn)
+            if config.mode == "fixture"
+            else await asyncio.wait_for(external(turn, config, trace), 82)
+        )
+        result = validate_advice(turn, advice, config.mode)
     except TimeoutError:
         return error(504, "AI_TIMEOUT", trace)
     except ValueError:

@@ -7,7 +7,7 @@ import { fault, invoke, hideView, standalone } from '../bridge'
 // WebContentsView is a native sibling of the renderer, so CSS cannot hide or position it.
 export function Viewport({ blocked = false }: { blocked?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
-  const { workspace, env, activeDialog } = useStudio()
+  const { workspace, envId, activeDialog } = useStudio()
   const hidden = blocked || activeDialog
   const [error, setError] = useState('')
   useLayoutEffect(() => {
@@ -42,7 +42,7 @@ export function Viewport({ blocked = false }: { blocked?: boolean }) {
       observer.disconnect()
       void hideView().catch(() => {})
     }
-  }, [hidden, workspace, env.id])
+  }, [hidden, workspace, envId])
   return (
     <div className="viewport" ref={ref}>
       <div className="viewport-hint">

@@ -178,7 +178,12 @@ export function regionLabel(el: Element) {
 }
 
 /** 用户点选时提供整区和区内链接两种范围。 */
-export function pickArea(clicked: Element, adapter: LocalRootAdapter, exact = false) {
+export function pickArea(
+  clicked: Element,
+  adapter: LocalRootAdapter,
+  exact = false,
+  direct = false,
+) {
   const selected = areaAt(clicked, exact)
   if (!selected) return
   const { el, heading } = selected
@@ -186,7 +191,13 @@ export function pickArea(clicked: Element, adapter: LocalRootAdapter, exact = fa
   if (isSensitive(el) || matchesFeature(el, protectedControls, el)) throw Error('SENSITIVE_CONTROL')
   const controls = [...el.querySelectorAll(entry)].filter(visible)
   if (controls.some(isSensitive)) throw Error('SENSITIVE_CONTROL')
-  if (controls.length < 2 && !el.matches(navigation) && !isCarousel(el)) return
+  if (
+    (!direct || !controls.length) &&
+    controls.length < 2 &&
+    !el.matches(navigation) &&
+    !isCarousel(el)
+  )
+    return
   const links = controls.filter((node) => node.matches(link) && roleOf(node) === 'link')
   const { css, unique } = regionSelector(el)
   const region = { css, cardinality: 'one' as const, ...(heading && { heading }) }

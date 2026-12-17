@@ -11,6 +11,7 @@ const refreshEvents = [
   'transitionend',
   'animationend',
 ]
+const popupEvents = ['pointerover', 'pointerout', 'focusin', 'focusout', 'toggle'] as const
 type DocumentContext = Pick<Evaluation, 'base' | 'epoch' | 'reference' | 'revision'>
 
 type Listener = (records: MutationRecord[]) => void
@@ -63,6 +64,7 @@ export function observePlan(
 ) {
   const cache = RowCache.forPlan(plan)
   const subscriptions = new Map<DomRoot, () => void>()
+  const popupSources = new Set<Element>()
   const doc = context.base.ownerDocument ?? (context.base as Document)
   const view = doc.defaultView
   let previous: MatchResult | undefined
@@ -99,12 +101,35 @@ export function observePlan(
       if (!subscriptions.has(root)) subscriptions.set(root, listen(root, invalidate))
     }
   }
+  function visibilityBoundary(event: Event) {
+    const related = (event as MouseEvent | FocusEvent).relatedTarget as Node | null
+    if (related?.nodeType && (event.currentTarget as Element).contains(related)) return
+    refresh()
+  }
+
+  // Pure CSS hover and focus can change visibility with no mutation. Attach only to
+  // the resolved relationship for popup rules and refresh when that boundary is crossed.
+  function watchPopup(elements: Element[]) {
+    for (const previous of popupSources) {
+      if (elements.includes(previous)) continue
+      for (const type of popupEvents) previous.removeEventListener(type, visibilityBoundary, true)
+      popupSources.delete(previous)
+    }
+    for (const current of elements) {
+      if (popupSources.has(current)) continue
+      for (const type of popupEvents) current.addEventListener(type, visibilityBoundary, true)
+      popupSources.add(current)
+    }
+  }
+
   function scan() {
     if (stopped) return
     queued = false
     if (previous) context.revision++
-    const { result, roots } = evaluate({ ...context, plan, mode: 'live', cache })
+    const current = evaluate({ ...context, plan, mode: 'live', cache })
+    const { result, roots } = current
     subscribe(roots)
+    if (plan.bundle.target.popup) watchPopup(current.popupSources)
     const change = difference(previous, result)
     previous = result
     if (change) callback({ sequence: ++sequence, ...change })
@@ -121,11 +146,14 @@ export function observePlan(
     }
   }, 500)
   for (const name of refreshEvents) view?.addEventListener(name, reset, true)
+  if (plan.bundle.target.popup) view?.addEventListener('scroll', refresh, true)
   return () => {
     stopped = true
     clearInterval(timer)
     for (const release of subscriptions.values()) release()
     subscriptions.clear()
+    watchPopup([])
     for (const name of refreshEvents) view?.removeEventListener(name, reset, true)
+    if (plan.bundle.target.popup) view?.removeEventListener('scroll', refresh, true)
   }
 }

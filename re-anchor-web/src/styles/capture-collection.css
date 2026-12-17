@@ -1,0 +1,77 @@
+.cap-collection {
+  min-height: 0;
+}
+.cap-collection-body {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px var(--pad);
+}
+.cap-collection-body .note {
+  font-size: 12px;
+  padding: 7px 9px;
+}
+.cap-collection-select-all {
+  padding: 7px 10px;
+  border: 1px solid #e0eaf7;
+  border-radius: 7px;
+  background: #f3f7fc;
+}
+.cap-collection-select-all .ant-checkbox-wrapper {
+  font-size: 13px;
+}
+.cap-collection-items {
+  display: grid;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.cap-collection-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+}
+.cap-collection-item[data-checked='true'] {
+  border-color: #bdd2f5;
+  background: #f6f9ff;
+}
+.cap-collection-item > .ant-checkbox-wrapper {
+  align-self: start;
+  margin-top: 2px;
+}
+.cap-collection-details {
+  min-width: 0;
+}
+.cap-collection-details > :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.cap-collection-item-footer {
+  margin-top: 2px;
+}
+.cap-collection-item-footer .ant-btn {
+  min-height: 25px;
+  padding-inline: 6px;
+  color: #4c6484;
+}
+.cap-collection-item-footer small,
+.cap-collection-problem {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.cap-collection-save strong {
+  font-size: 13px;
+  color: #365477;
+  white-space: nowrap;
+}
+.cap-collection-save .ant-btn {
+  min-width: 116px;
+}

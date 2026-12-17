@@ -1,6 +1,5 @@
-import { traces } from './ai-traces'
 import { WebContentsView } from 'electron'
-import { api, id, type Input } from './common'
+import type { Input } from './common'
 type Scenario = { id: string; name: string; description: string; expected: string[]; group: string }
 type Site = { origin: string; origins: string[]; close: () => void }
 const fixtures = require('@re-anchor/testing') as {
@@ -78,14 +77,14 @@ async function runCase(contents: Electron.WebContents, origin: string, key: stri
 
 export async function runCases(origin: string, input: Input) {
   const key = input.snapshot ? 'snapshot' : input.fixture || input.id || 'baseline'
-  const contents = labView(origin).webContents
+  const contents = fixtureView(origin).webContents
   try {
     return await runCase(contents, origin, key, input)
   } finally {
     contents.close()
   }
 }
-export function labView(origin: string) {
+export function fixtureView(origin: string) {
   const view = new WebContentsView({
     webPreferences: {
       sandbox: true,
@@ -111,92 +110,4 @@ export function labView(origin: string) {
     callback({ cancel: !fixture })
   })
   return view
-}
-
-async function sample(input: Input) {
-  if (input.source === 'fixture' || (!input.source && scenarios.some((s) => s.id === input.id)))
-    return { fixture: input.id, fingerprint: input.fingerprint }
-  const item = await api('/cases/' + id(input.id))
-  return { ...item, fingerprint: input.fingerprint || item.fingerprint }
-}
-
-export async function showSample(contents: Electron.WebContents, origin: string, input: Input) {
-  if (input.source === 'blind') {
-    const { blindUrl } = await import('./blind')
-    return contents.loadURL(blindUrl(origin, id(input.id)))
-  }
-  const data = input.snapshot ? input : await sample(input)
-  if (data.snapshot && !input.fingerprint) {
-    const url = origin + '/empty'
-    await contents.loadURL(url)
-    if (contents.getURL() !== url) throw Error('实验室页面已关闭')
-    const method = input.mark ? 'markFrozen' : 'showFrozen'
-    await contents.executeJavaScript('window.' + method + '(' + JSON.stringify(data.snapshot) + ')')
-  } else await runCase(contents, origin, data.fixture || data.id, { ...data, highlight: true })
-}
-
-export async function runLab(origin: string, input: Input, ai = false) {
-  const data = await sample(input)
-  if (data.snapshot && !data.fingerprint) throw Error('样本没有可验证的指纹，已保留页面供查看。')
-  if (data.snapshot && !data.snapshot.expected?.length)
-    throw Error('请先在静态页面上标记正确目标。')
-  let analysis
-  if (ai) {
-    if (!data.before || !data.snapshot) throw Error('AI 测试需要自愈样本')
-    // Neither the accepted fingerprint nor the expected node IDs are model input.
-    const fp = data.before.fingerprint
-    analysis = await api('/analyze', 'POST', {
-      operation: 'test',
-      url: data.snapshot.url,
-      intent: fp.intent,
-      snapshot: { ...data.snapshot, expected: [], crop: undefined, rect: undefined },
-      before: data.before,
-      fingerprint: fp,
-      candidates: [],
-    })
-    if (!analysis.css || analysis.question) {
-      await traces.review(
-        analysis.traceId,
-        analysis.question ? 'skipped' : 'rejected',
-        analysis.question ? '需要进一步澄清。' : '未生成可验证的选择器。',
-      )
-      throw Error(analysis.question || 'AI 未生成可验证的定位方案')
-    }
-    data.fingerprint = {
-      schemaVersion: 1,
-      enginePolicy: 'dom-v1',
-      scope: fp.scope,
-      intent: fp.intent,
-      mode: analysis.mode,
-      ...(analysis.condition ? { condition: analysis.condition } : {}),
-      ...(analysis.position ? { position: analysis.position } : {}),
-      target: {
-        css: [analysis.css],
-        cardinality: analysis.mode === 'specific' ? 'one' : 'many',
-        must: [{ kind: 'visible', equals: true }],
-        exclude: [],
-        signals: [],
-      },
-      verify: { ready: 'documentReady', coverage: 'target', empty: 'reject' },
-    }
-  }
-  try {
-    const result = await runCases(origin, data)
-    if (analysis)
-      await traces.review(
-        analysis.traceId,
-        result.passed ? 'accepted' : 'rejected',
-        result.passed
-          ? '与冻结样本的预期一致。'
-          : '与冻结样本预期不一致，遗漏 ' +
-              result.missing.length +
-              ' 项，多选 ' +
-              result.extra.length +
-              ' 项。',
-      )
-    return { ...result, id: input.id, name: data.name || result.name, analysis }
-  } catch (error) {
-    if (analysis) await traces.review(analysis.traceId, 'rejected', '无法在冻结页面验证。')
-    throw error
-  }
 }

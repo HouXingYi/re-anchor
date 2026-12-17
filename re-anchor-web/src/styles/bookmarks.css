@@ -164,11 +164,6 @@
 .bookmark-text small {
   color: var(--muted);
 }
-.start-example {
-  display: flex;
-  justify-content: center;
-  margin-top: 12px;
-}
 .library-content {
   max-width: 1060px;
   margin: auto;

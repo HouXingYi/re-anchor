@@ -134,10 +134,7 @@ describe('手动与对话共用一份配置', () => {
       enabled: true,
       url,
       mask: 'blur',
-      appearance: { kind: 'page' },
       fingerprint: pick('点赞').fingerprint,
-      hits: 1,
-      visits: 1,
     }
     const other = { ...target, id: 'T2', name: '收藏' }
     const saved = {

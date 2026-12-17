@@ -1,22 +1,17 @@
 import { useEffect, useState } from 'react'
 import { App, Button, Spin } from 'antd'
 import { WifiOff } from 'lucide-react'
-import type { Workspace, Destination, Detail } from '../contracts'
+import type { Workspace, Destination } from '../contracts'
 import { StudioContext, useWire, useAction } from '../shared/hooks'
+import { captureConflict } from '../shared/rules'
 import { fault, hideView, invoke, setWorkspace, stopPreview } from '../bridge'
-import { listenForMarks, type MarkRequest } from '../cases/saveCase'
-import { CaseMarker } from '../cases/CaseMarker'
-import { CaseLab } from '../cases/CaseLab'
 import { Capture } from '../capture/Capture'
 import { Policies } from '../policies/Policies'
-import { TodoList } from '../healing/TodoList'
-import { Repair } from '../healing/Repair'
 import { validURL } from './navigation'
 import { Browser, type ViewState } from './Browser'
 import { useAgentMode } from './useAgentMode'
-import { useEnvironments } from './useEnvironments'
+import { useWorkspace } from './useWorkspace'
 import { Logo, Navigation } from './WorkspaceNav'
-import { EnvironmentManager } from './EnvironmentManager'
 import {
   BookmarkEditor,
   BookmarkLibrary,
@@ -27,6 +22,7 @@ import {
 import {
   bookmarkName,
   matchBookmark,
+  removeBookmark,
   saveBookmark,
   type Bookmark,
   type PageLink,
@@ -40,15 +36,12 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   const { perform: bookmarkAction, pending: savingBookmark } = useAction()
   const [workspace, setSpace] = useState<Workspace>('browse')
   const [destination, choose] = useState<Destination>({})
-  const [repair, setRepair] = useState<Detail>()
-  const [managing, setManaging] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [activeDialog, setDialog] = useState(false)
-  const [selecting, setSelecting] = useState(false)
   const [locked, setLocked] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [page, setPage] = useState<ViewState>({ url: '' })
-  const [browseScreen, setBrowseScreen] = useState<BrowseScreen>('home')
+  const [screen, setBrowseScreen] = useState<BrowseScreen>()
   const [returnTo, setReturnTo] = useState<'home' | 'library'>('home')
   const [recent, setRecent] = useState<PageLink>()
   const [bookmarkEditor, setBookmarkEditor] = useState<{ item?: BookmarkEdit }>()
@@ -57,25 +50,12 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   const [bookmarkMatch, setBookmarkMatch] = useState<{ url: string; item: Bookmark | null }>()
   const [hits, setHits] = useState<string[]>([])
   const mode = useAgentMode()
-  const [marking, mark] = useState<MarkRequest>()
-  useEffect(() => listenForMarks(mark), [])
-  const busy = locked || switching || !!marking || signingOut
+  const busy = locked || switching || signingOut
   const report = (error: unknown) => {
     void message.error(fault(error))
   }
-  const { envs, env, data, load, reload, loading, error, initialize } = useEnvironments(
-    (opened) => {
-      setSpace('browse')
-      setBrowseScreen(opened ? 'page' : 'home')
-      setReturnTo('home')
-      setRecent(undefined)
-      if (!opened) setPage({ url: '' })
-      setCollapsed(false)
-      choose({})
-      setRepair(undefined)
-      setHits([])
-    },
-  )
+  const { envId, data, reload, loading, error, initialize, resumed } = useWorkspace()
+  const browseScreen = screen ?? (resumed ? 'page' : 'home')
   useWire<ViewState>('view.changed', (value) => setPage((previous) => ({ ...previous, ...value })))
   const bookmarkUrl =
     workspace === 'browse' && browseScreen === 'page' && !page.loading
@@ -83,10 +63,10 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       : ''
   const currentBookmark = bookmarkMatch?.url === bookmarkUrl ? bookmarkMatch?.item : undefined
   useEffect(() => {
-    if (!env || workspace !== 'browse' || browseScreen !== 'home') return
+    if (!envId || workspace !== 'browse' || browseScreen !== 'home') return
     let current = true
     setRecent(undefined)
-    void invoke<PageLink | undefined>('view.recent', { envId: env.id })
+    void invoke<PageLink | undefined>('view.recent', { envId })
       .then((value) => {
         if (current) setRecent(value)
       })
@@ -94,7 +74,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
     return () => {
       current = false
     }
-  }, [env?.id, workspace, browseScreen])
+  }, [envId, workspace, browseScreen])
   useEffect(() => {
     if (!bookmarkUrl || !/^https?:\/\//.test(bookmarkUrl)) return
     let current = true
@@ -114,7 +94,11 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   function toggleBookmark() {
     if (!bookmarkUrl || busy || activeDialog) return
     if (currentBookmark) {
-      beginBookmarkEdit(currentBookmark)
+      void bookmarkAction(async () => {
+        await removeBookmark(currentBookmark.id)
+        setBookmarkMatch({ url: bookmarkUrl, item: null })
+        changeBookmarks()
+      }, '已移除收藏')
       return
     }
     void bookmarkAction(async () => {
@@ -129,29 +113,12 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
     void message.info({ key: 'blocked', content: '此区域已被访问策略限制', duration: 1.8 })
   })
   useWire<{ message: string }>('service.error', (e) => report(e.message))
-  const [changed, notify] = useState(0)
-  useWire('health.changed', () => notify((n) => n + 1))
-  useEffect(() => {
-    if (!changed) return
-    const timer = setTimeout(() => void reload().catch(report), 360)
-    return () => clearTimeout(timer)
-  }, [changed, reload])
-  async function selectEnvironment(id: string) {
-    setSwitching(true)
-    try {
-      await load(id)
-    } catch (e) {
-      report(e)
-    } finally {
-      setSwitching(false)
-    }
-  }
   async function openAddress(input: string) {
-    if (busy || activeDialog || !env) return
+    if (busy || activeDialog || !envId) return
     setSwitching(true)
     try {
       const url = validURL(input)
-      await invoke('view.navigate', { url, envId: env.id, reuse: true })
+      await invoke('view.navigate', { url, envId, reuse: true })
       setReturnTo(browseScreen === 'library' ? 'library' : 'home')
       setBrowseScreen('page')
     } catch (e) {
@@ -169,7 +136,6 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       await hideView()
       if (workspace !== 'browse') await setWorkspace('browse')
       setSpace('browse')
-      setRepair(undefined)
       choose({})
       setCollapsed(false)
       setBrowseScreen(screen)
@@ -179,9 +145,8 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       setSwitching(false)
     }
   }
-  async function switchTo(next: Workspace, where: Destination = {}, detail?: Detail) {
-    if (busy) return
-    if (next === workspace && !detail && !repair) return
+  async function switchTo(next: Workspace, where: Destination = {}) {
+    if (busy || next === workspace) return
     setSwitching(true)
     try {
       await stopPreview()
@@ -190,7 +155,14 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       setCollapsed(false)
       setSpace(next)
       choose(where)
-      setRepair(detail)
+      if (next === 'browse' && where.replace && browseScreen !== 'page') {
+        const original = captureConflict(data, '', where)?.original
+        if (original) {
+          await invoke('view.navigate', { url: original, envId, reuse: true })
+          setReturnTo(browseScreen)
+          setBrowseScreen('page')
+        }
+      }
       void reload().catch(report)
     } catch (e) {
       report(e)
@@ -198,7 +170,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       setSwitching(false)
     }
   }
-  if (loading || !env || error)
+  if (loading || !envId || error)
     return (
       <main className="launch">
         <Logo />
@@ -221,13 +193,12 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
         )}
       </main>
     )
-  const browser =
-    (workspace === 'browse' && browseScreen === 'page') || (workspace === 'healing' && !!repair)
+  const browser = workspace === 'browse' && browseScreen === 'page'
   return (
     <StudioContext.Provider
       value={{
         workspace,
-        env,
+        envId,
         data,
         hits,
         destination: destination,
@@ -245,16 +216,8 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
           name={name}
           signingOut={signingOut}
           logout={() => void perform(logout)}
-          queue={data.todos.length}
-          envs={envs}
-          onManage={() => setManaging(true)}
-          onSelect={selectEnvironment}
-          onSelecting={setSelecting}
           onHome={() => void showStart('home')}
         />
-        {managing && (
-          <EnvironmentManager close={() => setManaging(false)} envs={envs} refresh={load} />
-        )}
         {bookmarkEditor && (
           <BookmarkEditor
             item={bookmarkEditor.item}
@@ -268,33 +231,21 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
               page={page}
               collapsed={collapsed}
               toggle={() => setCollapsed(!collapsed)}
-              blocked={!!marking || activeDialog || switching || (selecting && collapsed)}
-              start={
-                workspace === 'browse'
-                  ? {
-                      label: returnTo === 'library' ? '常用网站' : '起始页',
-                      open: () => void showStart(returnTo),
-                    }
-                  : undefined
-              }
-              bookmark={
-                workspace === 'browse'
-                  ? {
-                      saved: !!currentBookmark,
-                      unavailable: !bookmarkUrl || currentBookmark === undefined || activeDialog,
-                      pending: savingBookmark,
-                      toggle: toggleBookmark,
-                    }
-                  : undefined
-              }
+              blocked={activeDialog || switching}
+              start={{
+                label: returnTo === 'library' ? '常用网站' : '起始页',
+                open: () => void showStart(returnTo),
+              }}
+              bookmark={{
+                saved: !!currentBookmark,
+                unavailable: !bookmarkUrl || currentBookmark === undefined || activeDialog,
+                pending: savingBookmark,
+                toggle: toggleBookmark,
+              }}
             />
             <aside className="panel" hidden={collapsed}>
-              <div className="panel-body" key={env.id + workspace}>
-                {repair ? (
-                  <Repair target={repair} page={page} />
-                ) : (
-                  <Capture page={page} onDestination={choose} />
-                )}
+              <div className="panel-body">
+                <Capture page={page} onDestination={choose} />
               </div>
             </aside>
           </div>
@@ -310,7 +261,6 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
             />
           ) : (
             <StartPage
-              key={env.id}
               revision={bookmarkRevision}
               open={openAddress}
               edit={beginBookmarkEdit}
@@ -321,15 +271,10 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
               }}
             />
           )
-        ) : workspace === 'policies' ? (
-          <Policies />
-        ) : workspace === 'healing' ? (
-          <TodoList />
         ) : (
-          <CaseLab />
+          <Policies />
         )}
       </main>
-      {marking && <CaseMarker request={marking} close={() => mark(undefined)} />}
     </StudioContext.Provider>
   )
 }

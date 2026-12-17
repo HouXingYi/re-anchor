@@ -1,12 +1,11 @@
 import type { ReactNode } from 'react'
 import { Button, Input, Segmented, Select } from 'antd'
-import { MousePointerClick, Plus, X } from 'lucide-react'
+import { MousePointerClick, X } from 'lucide-react'
 import type { Mask } from '../contracts'
 import { masks } from '../shared/rules'
 import { changeEntry, removeEntries, type Board } from './board'
 import { DestinationForm } from './Destination'
 import { Options } from './Options'
-import { candidatesOf } from './plan'
 
 const maskHints: Record<Mask, string> = {
   transparent: '保留原貌，禁止操作',
@@ -18,55 +17,40 @@ type Props = {
   board: Board
   url: string
   preview: ReactNode
-  pick: (replace: boolean) => void
+  pick: () => void
   apply: (next: Board, editing?: string) => void
-  activate: (index: number) => void
+  collectionSize: number
+  fixedDestination: boolean
   layer: (id: string) => void
 }
 
-export function Configuration({ board, url, apply, pick, activate, layer, preview }: Props) {
+export function Configuration({
+  board,
+  url,
+  apply,
+  pick,
+  collectionSize,
+  fixedDestination,
+  layer,
+  preview,
+}: Props) {
   const { targets, active, route } = board
   const entry = targets[active]
   const { fields } = entry
   const { layers, layerId } = entry.pick
-  const options = targets.map((t, i) => ({
-    label: i + 1 + ' · ' + (t.name || '未命名目标'),
-    value: i,
-  }))
   return (
     <div className="cap-fields">
       <div className="line cap-target-tools">
-        {targets.length > 1 ? (
-          <Select
-            className="flex"
-            aria-label="当前目标"
-            data-testid="active-target"
-            options={options}
-            value={active}
-            onChange={activate}
-          />
-        ) : (
-          <h3>{entry.id ? '编辑目标' : '屏蔽目标'}</h3>
-        )}
+        <h3>{entry.id ? '编辑目标' : '屏蔽目标'}</h3>
         <div className="actions">
           <Button
             size="small"
             icon={<MousePointerClick size={13} />}
             title="在网页上重新点选，替换当前目标"
             data-testid="repick"
-            onClick={() => pick(true)}
+            onClick={pick}
           >
             重选
-          </Button>
-          <Button
-            size="small"
-            icon={<Plus size={13} />}
-            title={targets.length >= 32 ? '最多添加 32 个目标' : '在同一网址下再选一个目标'}
-            data-testid="pick"
-            {...(targets.length >= 32 ? { disabled: true } : {})}
-            onClick={() => pick(false)}
-          >
-            添加
           </Button>
           {!entry.id && (
             <button
@@ -124,16 +108,17 @@ export function Configuration({ board, url, apply, pick, activate, layer, previe
       <DestinationForm
         url={url}
         board={board}
+        collectionSize={collectionSize}
+        fixedDestination={fixedDestination}
         update={(change, key) => apply({ ...board, route: { ...route, ...change } }, key)}
       />
       <Options
         draft={fields}
-        choices={candidatesOf(entry.pick)}
+        pick={entry.pick}
         update={(patch) => {
           const key = Object.keys(patch)
           const text =
-            key.length === 1 &&
-            ['css', 'intent', 'position', 'condition', 'appearance'].includes(key[0])
+            key.length === 1 && ['css', 'intent', 'position', 'condition'].includes(key[0])
           apply(
             changeEntry(board, { fields: { ...fields, ...patch } }),
             text ? key[0] + active : undefined,

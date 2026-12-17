@@ -35,7 +35,7 @@
     },
     "/api/v1/analyze": {
       "post": {
-        "summary": "按需处理一次草稿对话、采集、修复或 AI 测试请求，不自动写入策略",
+        "summary": "按需分析一次采集对话并返回结构化建议",
         "operationId": "analyze",
         "parameters": [
           {
@@ -53,7 +53,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AnalysisRequest"
+                "$ref": "#/components/schemas/ConfigureInput"
               }
             }
           }
@@ -64,7 +64,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnalysisResponse"
+                  "$ref": "#/components/schemas/ConfigureResult"
                 }
               }
             },
@@ -403,375 +403,6 @@
         }
       }
     },
-    "/api/v1/cases": {
-      "post": {
-        "summary": "独立保存采集样本，失败样本可省略指纹并留空预期节点",
-        "operationId": "createCase",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewCase"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedCase"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/cases/{id}": {
-      "get": {
-        "summary": "读取独立的采集或自愈用例",
-        "operationId": "caseDetail",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CaseDetail"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "delete": {
-        "summary": "删除实验室用例",
-        "operationId": "deleteCase",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Deleted"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "patch": {
-        "summary": "仅修改独立采集用例的预期节点，自愈档案只读",
-        "operationId": "labelCase",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseLabels"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SavedCase"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/environments": {
-      "get": {
-        "summary": "读取浏览器环境",
-        "operationId": "environments",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Environment"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "post": {
-        "summary": "创建独立的浏览器环境",
-        "operationId": "createEnvironment",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Name"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Environment"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/environments/{id}": {
-      "get": {
-        "summary": "读取环境及其分区",
-        "operationId": "environment",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Environment"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "delete": {
-        "summary": "在分区已清理且没有关联策略时删除环境和实验室数据",
-        "operationId": "deleteEnvironment",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "partitionCleared",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Deleted"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "patch": {
-        "summary": "重命名环境",
-        "operationId": "renameEnvironment",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Name"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Environment"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
     "/api/v1/health": {
       "get": {
         "summary": "检查策略数据库是否可用",
@@ -906,48 +537,6 @@
         }
       }
     },
-    "/api/v1/observations": {
-      "post": {
-        "summary": "记录唯一出现机会，允许同一次机会从未命中更正为命中",
-        "operationId": "observe",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Observation"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Recorded"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
     "/api/v1/policies": {
       "post": {
         "summary": "新建停用的访问策略",
@@ -992,7 +581,7 @@
     },
     "/api/v1/policies/{id}": {
       "delete": {
-        "summary": "删除策略及其 URL 规则与目标，保留独立用例",
+        "summary": "删除策略及其 URL 规则、目标和快照",
         "operationId": "deletePolicy",
         "parameters": [
           {
@@ -1068,86 +657,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Policy"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/reports": {
-      "get": {
-        "summary": "读取当前环境的 SDK 测试结果",
-        "operationId": "reports",
-        "parameters": [
-          {
-            "name": "envId",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Report"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      },
-      "post": {
-        "summary": "记录一次测试及相关 SDK 版本",
-        "operationId": "recordReport",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NewReport"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Report"
                 }
               }
             }
@@ -1240,7 +749,7 @@
         }
       },
       "patch": {
-        "summary": "修改规则，匹配范围变化时重新统计",
+        "summary": "修改规则名称或完整 URL 表达式",
         "operationId": "editRule",
         "parameters": [
           {
@@ -1290,7 +799,7 @@
     },
     "/api/v1/studio": {
       "get": {
-        "summary": "按环境读取策略、URL 规则、指纹、待办和用例摘要，不读取快照",
+        "summary": "读取指定工作区的策略、URL 规则与目标指纹",
         "operationId": "studio",
         "parameters": [
           {
@@ -1369,7 +878,7 @@
     },
     "/api/v1/targets/{id}": {
       "get": {
-        "summary": "读取目标、快照与最近一次修复报告",
+        "summary": "读取目标与当前快照",
         "operationId": "targetDetail",
         "parameters": [
           {
@@ -1404,7 +913,7 @@
         }
       },
       "delete": {
-        "summary": "删除目标、快照与关联的待办和统计",
+        "summary": "删除目标与快照",
         "operationId": "deleteTarget",
         "parameters": [
           {
@@ -1442,7 +951,7 @@
         }
       },
       "patch": {
-        "summary": "修改目标名称、屏蔽模式、启停状态或出现条件",
+        "summary": "修改目标名称、屏蔽模式或启停状态",
         "operationId": "editTarget",
         "parameters": [
           {
@@ -1492,7 +1001,7 @@
     },
     "/api/v1/targets/{id}/recapture": {
       "post": {
-        "summary": "手动重采覆盖，不生成自愈用例",
+        "summary": "按当前修订替换目标指纹和快照",
         "operationId": "recapture",
         "parameters": [
           {
@@ -1540,15 +1049,15 @@
         }
       }
     },
-    "/api/v1/targets/{id}/repair": {
-      "post": {
-        "summary": "确认修复后原子保存前后对照用例、覆盖当前指纹和快照、重置统计及待办",
-        "operationId": "confirmRepair",
+    "/api/v1/workspace": {
+      "get": {
+        "summary": "解析账号主工作区，允许恢复同账号的旧工作区",
+        "operationId": "workspace",
         "parameters": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
+            "name": "resumeEnvId",
+            "in": "query",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -1558,28 +1067,15 @@
           },
           {
             "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Repair"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Target"
+                  "$ref": "#/components/schemas/Workspace"
                 }
               }
             }
@@ -1590,10 +1086,10 @@
         }
       }
     },
-    "/api/v1/targets/{id}/sample": {
-      "post": {
-        "summary": "把当前目标独立保存为采集用例",
-        "operationId": "saveSample",
+    "/api/v1/workspace/{id}": {
+      "get": {
+        "summary": "读取本账号下可用的工作区",
+        "operationId": "ownedWorkspace",
         "parameters": [
           {
             "name": "id",
@@ -1608,9 +1104,6 @@
           },
           {
             "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
           }
         ],
         "responses": {
@@ -1619,47 +1112,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SavedCase"
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/Failure"
-          }
-        }
-      }
-    },
-    "/api/v1/todos/{id}": {
-      "delete": {
-        "summary": "忽略本次连续未命中的提醒",
-        "operationId": "ignoreTodo",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/X-ReAnchor-Client"
-          },
-          {
-            "$ref": "#/components/parameters/X-Request-Id"
-          },
-          {
-            "$ref": "#/components/parameters/Idempotency-Key"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Deleted"
+                  "$ref": "#/components/schemas/Workspace"
                 }
               }
             }
@@ -1962,20 +1415,7 @@
           "id"
         ]
       },
-      "Name": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 160
-          }
-        },
-        "required": [
-          "name"
-        ]
-      },
-      "Environment": {
+      "Workspace": {
         "type": "object",
         "properties": {
           "id": {
@@ -1986,113 +1426,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
-          },
-          "partitionKey": {
-            "type": "string"
-          },
-          "state": {
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "name",
-          "partitionKey",
-          "state"
+          "name"
         ]
       },
       "Fingerprint": {
         "$ref": "../fingerprint/v1.schema.json"
-      },
-      "Appearance": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "page",
-              "region",
-              "none"
-            ]
-          },
-          "css": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind"
-        ]
-      },
-      "Comparison": {
-        "type": "object",
-        "properties": {
-          "css": {
-            "type": "string"
-          },
-          "op": {
-            "type": "string",
-            "enum": [
-              "contains",
-              "equals",
-              "lt",
-              "gt",
-              "lte",
-              "gte"
-            ]
-          },
-          "value": {
-            "type": "string"
-          },
-          "attribute": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "css",
-          "op",
-          "value"
-        ],
-        "additionalProperties": false
-      },
-      "Condition": {
-        "type": "object",
-        "properties": {
-          "css": {
-            "type": "string"
-          },
-          "op": {
-            "type": "string",
-            "enum": [
-              "contains",
-              "equals",
-              "lt",
-              "gt",
-              "lte",
-              "gte"
-            ]
-          },
-          "value": {
-            "type": "string"
-          },
-          "attribute": {
-            "type": "string"
-          },
-          "and": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Comparison"
-            },
-            "maxItems": 3
-          }
-        },
-        "required": [
-          "css",
-          "op",
-          "value"
-        ]
       },
       "Snapshot": {
         "type": "object",
@@ -2152,21 +1494,6 @@
           "expected"
         ]
       },
-      "Capture": {
-        "type": "object",
-        "properties": {
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
-            "$ref": "#/components/schemas/Fingerprint"
-          }
-        },
-        "required": [
-          "fingerprint",
-          "snapshot"
-        ]
-      },
       "CaptureTarget": {
         "type": "object",
         "properties": {
@@ -2178,9 +1505,6 @@
           },
           "fingerprint": {
             "$ref": "#/components/schemas/Fingerprint"
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
           },
           "url": {
             "type": "string",
@@ -2209,7 +1533,6 @@
           "name",
           "mask",
           "url",
-          "appearance",
           "fingerprint",
           "snapshot"
         ],
@@ -2494,9 +1817,6 @@
             "format": "uri",
             "maxLength": 8192
           },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
           "fingerprint": {
             "$ref": "#/components/schemas/Fingerprint"
           },
@@ -2506,35 +1826,6 @@
           },
           "revision": {
             "type": "integer"
-          },
-          "hits": {
-            "type": "integer"
-          },
-          "visits": {
-            "type": "integer"
-          },
-          "health": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastHitAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "required": [
@@ -2544,11 +1835,8 @@
           "enabled",
           "mask",
           "url",
-          "appearance",
           "fingerprint",
-          "revision",
-          "hits",
-          "visits"
+          "revision"
         ]
       },
       "TargetDetail": {
@@ -2579,9 +1867,6 @@
             "format": "uri",
             "maxLength": 8192
           },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
           "fingerprint": {
             "$ref": "#/components/schemas/Fingerprint"
           },
@@ -2592,41 +1877,8 @@
           "revision": {
             "type": "integer"
           },
-          "hits": {
-            "type": "integer"
-          },
-          "visits": {
-            "type": "integer"
-          },
-          "health": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastHitAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "snapshot": {
             "$ref": "#/components/schemas/Snapshot"
-          },
-          "report": {
-            "type": "object",
-            "properties": {}
           }
         },
         "required": [
@@ -2636,11 +1888,8 @@
           "enabled",
           "mask",
           "url",
-          "appearance",
           "fingerprint",
           "revision",
-          "hits",
-          "visits",
           "snapshot"
         ]
       },
@@ -2672,9 +1921,6 @@
             "format": "uri",
             "maxLength": 8192
           },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
           "fingerprint": {
             "$ref": "#/components/schemas/Fingerprint"
           },
@@ -2687,7 +1933,6 @@
           "name",
           "mask",
           "url",
-          "appearance",
           "fingerprint",
           "snapshot"
         ]
@@ -2710,45 +1955,8 @@
               "overlay",
               "blur"
             ]
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
           }
         }
-      },
-      "Repair": {
-        "type": "object",
-        "properties": {
-          "revision": {
-            "type": "integer"
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
-            "$ref": "#/components/schemas/Fingerprint"
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
-          "url": {
-            "type": "string",
-            "format": "uri",
-            "maxLength": 8192
-          },
-          "report": {
-            "type": "object",
-            "properties": {}
-          }
-        },
-        "required": [
-          "revision",
-          "fingerprint",
-          "snapshot",
-          "appearance",
-          "url",
-          "report"
-        ]
       },
       "Recapture": {
         "type": "object",
@@ -2762,9 +1970,6 @@
           "fingerprint": {
             "$ref": "#/components/schemas/Fingerprint"
           },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
           "url": {
             "type": "string",
             "format": "uri",
@@ -2775,266 +1980,7 @@
           "revision",
           "fingerprint",
           "snapshot",
-          "appearance",
           "url"
-        ]
-      },
-      "Observation": {
-        "type": "object",
-        "properties": {
-          "targetId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "opportunityId": {
-            "type": "string",
-            "maxLength": 128
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "hit": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "targetId",
-          "opportunityId",
-          "revision",
-          "hit"
-        ]
-      },
-      "Recorded": {
-        "type": "object",
-        "properties": {
-          "recorded": {
-            "type": "boolean"
-          },
-          "health": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "recorded"
-        ]
-      },
-      "Todo": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "targetId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "reason": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "targetId",
-          "reason"
-        ]
-      },
-      "SavedCase": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 160
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "snapshot",
-              "healing"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "source"
-        ]
-      },
-      "NewCase": {
-        "type": "object",
-        "properties": {
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 160
-          },
-          "mask": {
-            "type": "string",
-            "enum": [
-              "transparent",
-              "overlay",
-              "blur"
-            ]
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
-            "$ref": "#/components/schemas/Fingerprint"
-          },
-          "report": {
-            "type": "object",
-            "properties": {}
-          }
-        },
-        "required": [
-          "envId",
-          "name",
-          "mask",
-          "snapshot"
-        ]
-      },
-      "CaseLabels": {
-        "type": "object",
-        "properties": {
-          "expected": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-            },
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "expected"
-        ],
-        "additionalProperties": false
-      },
-      "CaseDetail": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 160
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "snapshot",
-              "healing"
-            ]
-          },
-          "mask": {
-            "type": "string",
-            "enum": [
-              "transparent",
-              "overlay",
-              "blur"
-            ]
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
-            "$ref": "#/components/schemas/Fingerprint"
-          },
-          "before": {
-            "$ref": "#/components/schemas/Capture"
-          },
-          "report": {
-            "type": "object",
-            "properties": {}
-          },
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "source",
-          "mask",
-          "snapshot"
-        ]
-      },
-      "NewReport": {
-        "type": "object",
-        "properties": {
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "results": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {}
-            },
-            "minItems": 1
-          }
-        },
-        "required": [
-          "envId",
-          "sdkVersion",
-          "results"
-        ]
-      },
-      "Report": {
-        "type": "object",
-        "properties": {
-          "envId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "sdkVersion": {
-            "type": "string"
-          },
-          "results": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {}
-            },
-            "minItems": 1
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_:.-]{1,96}$"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "envId",
-          "sdkVersion",
-          "results",
-          "createdAt"
         ]
       },
       "Listing": {
@@ -3057,26 +2003,12 @@
             "items": {
               "$ref": "#/components/schemas/Target"
             }
-          },
-          "todos": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Todo"
-            }
-          },
-          "cases": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SavedCase"
-            }
           }
         },
         "required": [
           "policies",
           "rules",
-          "targets",
-          "todos",
-          "cases"
+          "targets"
         ]
       },
       "ConfigureInput": {
@@ -3084,147 +2016,6 @@
       },
       "ConfigureResult": {
         "$ref": "../agent/openapi.json#/components/schemas/ConfigureResult"
-      },
-      "AnalysisRequest": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/AnalyzeInput"
-          },
-          {
-            "$ref": "#/components/schemas/ConfigureInput"
-          }
-        ]
-      },
-      "AnalysisResponse": {
-        "oneOf": [
-          {
-            "$ref": "#/components/schemas/Analysis"
-          },
-          {
-            "$ref": "#/components/schemas/ConfigureResult"
-          }
-        ]
-      },
-      "AnalyzeInput": {
-        "type": "object",
-        "properties": {
-          "operation": {
-            "type": "string",
-            "enum": [
-              "capture",
-              "repair",
-              "test"
-            ]
-          },
-          "intent": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string",
-            "format": "uri",
-            "maxLength": 8192
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
-            "$ref": "#/components/schemas/Fingerprint"
-          },
-          "candidates": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "fingerprint": {
-                  "$ref": "#/components/schemas/Fingerprint"
-                }
-              },
-              "required": [
-                "name",
-                "fingerprint"
-              ]
-            }
-          },
-          "before": {
-            "$ref": "#/components/schemas/Capture"
-          }
-        },
-        "required": [
-          "operation",
-          "intent",
-          "url",
-          "snapshot",
-          "candidates"
-        ]
-      },
-      "Analysis": {
-        "type": "object",
-        "properties": {
-          "intent": {
-            "type": "string"
-          },
-          "pattern": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
-          "candidateIndex": {
-            "type": "integer"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "specific",
-              "position",
-              "many",
-              "condition"
-            ]
-          },
-          "position": {
-            "type": "integer"
-          },
-          "condition": {
-            "$ref": "#/components/schemas/Condition"
-          },
-          "css": {
-            "type": "string"
-          },
-          "confidence": {
-            "type": "number"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "risks": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "source": {
-            "type": "string"
-          },
-          "question": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "intent",
-          "pattern",
-          "appearance",
-          "candidateIndex",
-          "mode",
-          "confidence",
-          "reason",
-          "risks",
-          "source"
-        ]
       }
     },
     "parameters": {

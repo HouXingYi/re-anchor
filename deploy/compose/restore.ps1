@@ -37,7 +37,7 @@ try {
     Invoke-Database ($verify + 'mysql --protocol=socket -u ra_app --default-character-set=utf8mb4 --max-allowed-packet=64M re_anchor < ' + $temp) | Out-Null
     $schema = Get-Scalar 'SELECT version FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1'
     if ($schema -cne $batch.schemaVersion) { throw 'Restored schema version does not match the backup.' }
-    if ($schema -in @('6','7') -and (Get-Scalar 'SELECT COUNT(*) FROM login_session') -ne '0') {
+    if ($schema -in @('6','7','8') -and (Get-Scalar 'SELECT COUNT(*) FROM login_session') -ne '0') {
         throw 'Unexpected login sessions. Keep this project isolated.'
     }
     $restored = Get-Inventory $schema

@@ -83,23 +83,8 @@ public class PolicyApi {
         return commands.run("target.delete", obj(), () -> catalog.remove("protected_target", id));
     }
 
-    @PostMapping("/targets/{id}/repair")
-    public ObjectNode repair(@PathVariable String id, @RequestBody ObjectNode body) {
-        return commands.run("target.repair", body, () -> assets.replace(id, body, true));
-    }
-
     @PostMapping("/targets/{id}/recapture")
     public ObjectNode recapture(@PathVariable String id, @RequestBody ObjectNode body) {
-        return commands.run("target.recapture", body, () -> assets.replace(id, body, false));
-    }
-
-    @PostMapping("/targets/{id}/sample")
-    public ObjectNode sample(@PathVariable String id) {
-        return commands.run("target.sample", obj(), () -> assets.sample(id));
-    }
-
-    @DeleteMapping("/todos/{id}")
-    public ObjectNode ignore(@PathVariable String id) {
-        return commands.run("todo.ignore", obj(), () -> catalog.remove("healing_todo", id));
+        return commands.run("target.recapture", body, () -> assets.replace(id, body));
     }
 }

@@ -2,7 +2,6 @@ import { Button } from 'antd'
 import { Check, MousePointerClick, ShieldCheck } from 'lucide-react'
 import { useStudio } from '../shared/hooks'
 import { activeTargets, masks, parentOf } from '../shared/rules'
-import { TargetExample } from './SelectTarget'
 import type { Saved } from './publish'
 
 export function Guide({
@@ -41,7 +40,12 @@ export function Guide({
                 ? '策略已启用，已开启的目标将实时生效。'
                 : '策略已停用，启用后生效。可以继续采集。'}
             </p>
-            <button className="link" onClick={() => switchTo('policies', destination)}>
+            <button
+              className="link"
+              onClick={() =>
+                switchTo('policies', { policyId: saved.policy.id, ruleId: saved.rule.id })
+              }
+            >
               查看策略
             </button>
           </div>
@@ -54,21 +58,18 @@ export function Guide({
         )
       )}
       <article className="cap-guide">
-        <TargetExample />
-        <h2>{cancel ? '在左侧网页点选目标' : '想屏蔽页面上的什么？'}</h2>
+        <h3>{cancel ? '在左侧网页点选目标' : '屏蔽目标'}</h3>
         <p>
           {cancel ? (
             <>
               蓝框圈出将要选中的范围，单击即可选中。
               <br />
               选中后可用「选择层级」缩小或扩大范围。
+              <br />
+              鼠标停在展开的悬浮面板上时，按 <kbd>F8</kbd> 可以选中整块。
             </>
           ) : (
-            <>
-              先让目标出现在网页上，再用鼠标点选。
-              <br />
-              也可以在下方直接告诉 AI 要屏蔽什么。
-            </>
+            '可以直接点选网页上的按钮或区域。'
           )}
         </p>
         {cancel ? (

@@ -2,6 +2,8 @@ import {
   accessibleName,
   compile,
   layoutBounds,
+  locatePopup,
+  popupBounds,
   sdkVersion,
   type DomRoot,
   type FingerprintV1,
@@ -17,13 +19,18 @@ import { isAreaRule } from './regions'
 const unsafeTag =
   /^(script|link|base|style|iframe|frame|object|embed|template|meta|noscript|source|svg|math|textarea|portal|applet|xmp|plaintext|noembed|noframes|title)$/i
 const attribute =
-  /^(id|class|role|name|type|title|alt|for|disabled|hidden|dir|open|checked|selected|placeholder|aria-[a-z-]+|data-[a-z][\w-]*)$/i
+  /^(id|class|role|name|type|title|alt|for|disabled|hidden|dir|open|checked|selected|placeholder|popovertarget|aria-[a-z-]+|data-[a-z][\w-]*)$/i
 const forbidden =
   /secret|token|nonce|credentials?|auth|password|signature|cookie|access[-_]?key|^data-ra-|^data-v-|^data-react/i
 const encoder = new TextEncoder()
 
-// 仅在显式采集或发起修复时执行，不向业务页面注入标识，不复制可执行属性、URL 参数、脚本及表单值。
-function freeze(root: DomRoot, expectedNodes: Element[], layoutParent?: Element | null) {
+// 仅在显式采集时执行，不向业务页面注入标识，不复制可执行属性、URL 参数、脚本及表单值。
+function freeze(
+  root: DomRoot,
+  expectedNodes: Element[],
+  layoutParent?: Element | null,
+  popupPanel?: Element,
+) {
   const doc = document.implementation.createHTMLDocument('')
   const selected = new Set(expectedNodes)
   const matched: string[] = []
@@ -104,6 +111,13 @@ function freeze(root: DomRoot, expectedNodes: Element[], layoutParent?: Element 
       copy.style.width = style.width
       copy.style.height = style.height
     }
+    if (source === popupPanel) {
+      const rect = popupBounds(source) ?? source.getBoundingClientRect()
+      copy.style.boxSizing = 'border-box'
+      copy.style.width = rect.width + 'px'
+      copy.style.height = rect.height + 'px'
+      copy.style.overflow = 'hidden'
+    }
     // 网格跨行以及响应式样式不会随页面快照保留。只冻结该组的直接同级布局，
     // 让实验室在不同宽度下仍能核对同一批卡位。
     if (layoutParent && (layoutParent === source || source.parentElement === layoutParent)) {
@@ -178,10 +192,12 @@ export function snapshot(
       : []
   const selected = targets.find((el) => el === clicked) ?? targets[0] ?? clicked
   const layout = fp?.target.layoutGroup
+  const popup = fp?.target.popup
+  const popupPanel = popup && fp.region ? locatePopup(root, popup, fp.region.css).panel : undefined
   const box = layout ? layoutBounds(targets) : selected?.getBoundingClientRect()
   const rect = box && { x: box.left, y: box.top, width: box.width, height: box.height }
   return {
-    ...freeze(root, targets, layout && targets[0]?.parentElement),
+    ...freeze(root, targets, layout && targets[0]?.parentElement, popupPanel),
     url: location.href,
     rect,
     sdkVersion,

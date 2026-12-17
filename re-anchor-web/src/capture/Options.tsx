@@ -1,12 +1,11 @@
 import { Input, InputNumber, Select } from 'antd'
 import { Plus, Trash2 } from 'lucide-react'
-import type { Candidate, Condition, Mode } from '../contracts'
+import type { Condition, Mode, PickedTarget } from '../contracts'
 import { modes, modeOf, matchLabel } from '../shared/rules'
 import { SettingDetails } from './SettingDetails'
-import type { Draft } from './plan'
-import { AppearanceField } from '../shared/Controls'
+import { candidatesOf, requiresCandidateChoice, type Draft } from './plan'
 
-type Props = { draft: Draft; update: (next: Partial<Draft>) => void; choices: Candidate[] }
+type Props = { draft: Draft; update: (next: Partial<Draft>) => void; pick: PickedTarget }
 
 const comparisons = {
   contains: '包含',
@@ -88,14 +87,20 @@ function Conditions({ value, set }: { value: Condition; set: (value: Condition) 
   )
 }
 
-export function Options({ draft, update, choices }: Props) {
+export function Options({ draft, update, pick }: Props) {
+  const choices = candidatesOf(pick)
   const fp = choices[draft.index].fingerprint
-  const grouped = fp.target.layoutGroup && draft.css.trim() === fp.target.css[0]
+  const waitingForChoice = requiresCandidateChoice(draft)
+  const sameSelector = draft.css.trim() === fp.target.css[0]
+  const grid = sameSelector ? fp.target.layoutGroup : undefined
+  const popup = sameSelector && fp.target.popup
+  const take = sameSelector && draft.mode === 'many' && fp.target.take
   function selectCandidate(index: number, mode?: Mode) {
     const fp = choices[index].fingerprint
     update({
       index,
       css: fp.target.css[0],
+      unconfirmedCss: undefined,
       mode: mode || modeOf(fp),
       condition: fp.condition ?? draft.condition,
       position: fp.position ?? draft.position,
@@ -105,8 +110,23 @@ export function Options({ draft, update, choices }: Props) {
     <>
       <label className="cap-row">
         匹配范围
-        {grouped ? (
-          <span>{matchLabel(fp)}</span>
+        {waitingForChoice ? (
+          <span className="muted">
+            {pick.candidates.length ? '待选择' : '请重选或填写定位 CSS'}
+          </span>
+        ) : popup ? (
+          <span data-testid="popup-scope">{matchLabel(fp)}</span>
+        ) : grid ? (
+          <div className="cap-match-scope">
+            <span>{matchLabel(fp)}</span>
+            {((grid.row && grid.column) || !!grid.cells?.length) && (
+              <small className="muted" data-testid="fixed-card-slot">
+                固定卡位 · 换一换后仍屏蔽{grid.cells?.length > 1 ? '这些位置' : '这里'}
+              </small>
+            )}
+          </div>
+        ) : take ? (
+          <span data-testid="ordered-scope">{matchLabel(fp)}</span>
         ) : (
           <Select
             aria-label="匹配范围"
@@ -141,12 +161,13 @@ export function Options({ draft, update, choices }: Props) {
       {draft.mode === 'condition' && (
         <Conditions value={draft.condition} set={(condition) => update({ condition })} />
       )}
-      {choices.length > 1 && (
+      {(choices.length > 1 || (waitingForChoice && pick.candidates.length > 0)) && (
         <label className="cap-row">
           候选方案
           <Select
             aria-label="候选方案"
-            value={draft.index}
+            value={waitingForChoice ? undefined : draft.index}
+            placeholder="请选择范围"
             onChange={(i) => selectCandidate(i)}
             options={choices.map((choice, i) => ({
               value: i,
@@ -155,7 +176,7 @@ export function Options({ draft, update, choices }: Props) {
           />
         </label>
       )}
-      <SettingDetails label="高级配置" value="屏蔽意图、CSS 与出现条件" testId="advanced">
+      <SettingDetails label="高级配置" value="屏蔽意图与目标 CSS" testId="advanced">
         <label className="field">
           屏蔽意图
           <Input.TextArea
@@ -176,8 +197,10 @@ export function Options({ draft, update, choices }: Props) {
             onChange={(e) =>
               update({
                 css: e.target.value,
-                ...(fp.target.layoutGroup &&
-                  e.target.value.trim() === fp.target.css[0] && { mode: 'many' as const }),
+                ...(e.target.value.trim() === fp.target.css[0] &&
+                  (fp.target.layoutGroup || fp.target.popup || fp.target.take) && {
+                    mode: modeOf(fp),
+                  }),
               })
             }
           />
@@ -187,7 +210,6 @@ export function Options({ draft, update, choices }: Props) {
               : choices[draft.index].explanation}
           </small>
         </label>
-        <AppearanceField value={draft.appearance} set={(appearance) => update({ appearance })} />
       </SettingDetails>
     </>
   )

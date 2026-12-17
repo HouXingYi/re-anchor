@@ -3,7 +3,6 @@ import {
   activeTargets,
   captureConflict,
   exactPattern,
-  health,
   suggestDestination,
   testPattern,
 } from '../shared/rules'
@@ -17,12 +16,9 @@ const makeTarget = (id: string, ruleId: string): Target => ({
   name: '导出',
   url,
   mask: 'blur',
-  appearance: { kind: 'page' },
   fingerprint: {},
   revision: 1,
   enabled: true,
-  hits: 0,
-  visits: 0,
 })
 const data = {
   ...emptyListing(),
@@ -96,11 +92,5 @@ describe('网址与策略', () => {
     expect(suggestDestination(data, url, {})).toEqual({ policyId: 'a', ruleId: 'ab' })
     expect(activeTargets(data, url).map((t) => t.id)).toEqual(['2'])
     expect(activeTargets(data, old)).toEqual([])
-  })
-  it('区分未统计、没有样本和零命中', () => {
-    const target = data.targets[0]
-    expect(health({ ...target, appearance: { kind: 'none' } })).toBe('不统计')
-    expect(health(target)).toBe('暂无数据')
-    expect(health({ ...target, health: 0 })).toBe('0%')
   })
 })

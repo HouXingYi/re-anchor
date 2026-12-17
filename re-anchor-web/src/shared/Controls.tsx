@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Input, Select } from 'antd'
-import type { Appearance, Mask } from '../contracts'
-import { masks, appearances, testPattern } from './rules'
+import type { Mask } from '../contracts'
+import { masks, testPattern } from './rules'
 
 export function MaskField({ value, set }: { value: Mask; set: (mask: Mask) => void }) {
   return (
@@ -23,39 +23,6 @@ export function MaskField({ value, set }: { value: Mask; set: (mask: Mask) => vo
     </label>
   )
 }
-export function AppearanceField({
-  value,
-  set,
-}: {
-  value: Appearance
-  set: (next: Appearance) => void
-}) {
-  return (
-    <div className="field">
-      <label className="field">
-        什么时候应该出现？
-        <Select
-          aria-label="出现条件"
-          value={value.kind}
-          onChange={(kind) => set(kind === 'region' ? { kind, css: value.css || '' } : { kind })}
-          options={Object.entries(appearances).map(([value, label]) => ({ value, label }))}
-        />
-      </label>
-      {value.kind === 'region' && (
-        <Input
-          aria-label="出现条件 CSS"
-          maxLength={2048}
-          placeholder="上级区域 CSS，例如 .dialog"
-          className="code"
-          value={value.css}
-          onChange={(e) => set({ ...value, css: e.target.value })}
-        />
-      )}
-      <small>{value.reason || '只决定是否统计命中率，不影响实时屏蔽。'}</small>
-    </div>
-  )
-}
-
 export function PatternField({
   value,
   set,

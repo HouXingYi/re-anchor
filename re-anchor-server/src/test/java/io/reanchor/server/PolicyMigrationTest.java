@@ -56,6 +56,17 @@ class PolicyMigrationTest {
                 "insert into command_receipt values('operation',?,?, '{}',current_timestamp)",
                 new byte[16],
                 new byte[32]);
+        migrations.target("7").load().migrate();
+        db.update(
+                """
+                insert into lab_sample(id,env_id,name,source,mask,fingerprint_json,snapshot_json,created_at)
+                values('sample','new','Original case','snapshot','overlay','{}','{}',current_timestamp)
+                """);
+        db.update(
+                """
+                insert into lab_report(id,env_id,sdk_version,results_json,created_at)
+                values('report','new','1','[]',current_timestamp)
+                """);
         var latest = migrations.target("latest").load();
         latest.migrate();
         assertThat(db.queryForObject("select owner_id from environment where id='new'", String.class))
@@ -64,6 +75,12 @@ class PolicyMigrationTest {
                 .isEqualTo("local");
         assertThat(db.queryForObject("select name from bookmark where owner_id='local'", String.class))
                 .isEqualTo("B 站 · 科普视频");
+        assertThat(db.queryForObject("select workspace_id from app_user where id='local'", String.class))
+                .isNull();
+        assertThat(db.queryForObject("select env_id from lab_sample where id='sample'", String.class))
+                .isEqualTo("new");
+        assertThat(db.queryForObject("select env_id from lab_report where id='report'", String.class))
+                .isEqualTo("new");
         assertThat(latest.migrate().migrationsExecuted).isZero();
         assertThat(db.queryForObject("select count(*) from access_policy", Integer.class))
                 .isEqualTo(1);

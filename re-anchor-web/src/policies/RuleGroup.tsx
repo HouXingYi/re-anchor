@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Button } from 'antd'
-import { ChevronDown, Fingerprint, Globe2, MousePointerClick, Sparkles } from 'lucide-react'
+import { ChevronDown, Fingerprint, Globe2, MousePointerClick } from 'lucide-react'
 import type { Detail, Rule, Target } from '../contracts'
 import { api } from '../bridge'
 import { useAction, useStudio } from '../shared/hooks'
-import { health, masks, matchLabel } from '../shared/rules'
+import { masks, matchLabel } from '../shared/rules'
 import type { EditorState } from './Editor'
 import { Remove, Toggle } from './PolicyControls'
 
@@ -16,25 +16,18 @@ type RowActions = {
 
 function TargetRow({ target, policyEnabled, edit, inspect }: RowActions & { target: Target }) {
   const { perform, pending } = useAction()
-  const { switchTo } = useStudio()
   const mode = matchLabel(target.fingerprint)
   const mask = masks[target.mask]
-  function load(heal = false) {
+  function load() {
     void perform(async () => {
       const detail = await api<Detail>('/targets/' + target.id)
-      if (heal) await switchTo('healing', {}, detail)
-      else inspect(detail)
+      inspect(detail)
     })
   }
   return (
     <tr className="target-row">
       <th scope="row">
-        <button
-          className="target-name"
-          onClick={() => load()}
-          disabled={pending}
-          title="查看目标详情"
-        >
+        <button className="target-name" onClick={load} disabled={pending} title="查看目标详情">
           <strong>{target.name}</strong>
         </button>
         <small className="compact-target-info">
@@ -43,7 +36,6 @@ function TargetRow({ target, policyEnabled, edit, inspect }: RowActions & { targ
       </th>
       <td className="target-config">{mode}</td>
       <td className="target-config">{mask}</td>
-      <td className="target-health">{health(target)}</td>
       <td>
         <Toggle target={target} policyEnabled={policyEnabled} />
       </td>
@@ -53,7 +45,7 @@ function TargetRow({ target, policyEnabled, edit, inspect }: RowActions & { targ
             size="small"
             type="text"
             aria-label={'查看详情「' + target.name + '」'}
-            onClick={() => load()}
+            onClick={load}
             disabled={pending}
           >
             详情
@@ -65,17 +57,6 @@ function TargetRow({ target, policyEnabled, edit, inspect }: RowActions & { targ
             onClick={() => edit({ kind: 'targets', item: target })}
           >
             编辑
-          </Button>
-          <Button
-            onClick={() => load(true)}
-            disabled={pending}
-            size="small"
-            type="text"
-            icon={<Sparkles size={14} />}
-            aria-label={'AI 自愈「' + target.name + '」'}
-            data-testid="heal-target"
-          >
-            AI 自愈
           </Button>
           <Remove kind="targets" item={target} />
         </div>
@@ -134,13 +115,6 @@ export function RuleGroup({ rule, ...actions }: RowActions & { rule: Rule }) {
                 </th>
                 <th scope="col" className="target-config">
                   屏蔽方式
-                </th>
-                <th
-                  scope="col"
-                  className="target-health"
-                  title="最近 10 次符合出现条件时，成功找到目标的比例"
-                >
-                  健康度
                 </th>
                 <th scope="col" className="target-status">
                   屏蔽开关

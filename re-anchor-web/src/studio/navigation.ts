@@ -1,4 +1,3 @@
-export const defaultURL = 'http://127.0.0.1:4173/'
 export function validURL(input: string) {
   const value = input.trim()
   if (!value) throw Error('请填写网址')

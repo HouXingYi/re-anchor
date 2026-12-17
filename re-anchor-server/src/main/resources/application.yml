@@ -22,9 +22,6 @@ spring:
     placeholders:
       jsonType: JSON
       identifierType: "VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin"
-mybatis-plus:
-  global-config:
-    banner: false
 springdoc:
   api-docs:
     path: /api/v1/openapi

@@ -8,14 +8,16 @@ import { selectRule, type Board, type Route } from './board'
 type Props = {
   url: string
   board: Board
+  collectionSize: number
+  fixedDestination: boolean
   update: (change: Partial<Route>, editing?: string) => void
 }
 
-export function DestinationForm({ url, board, update }: Props) {
+export function DestinationForm({ url, board, collectionSize, fixedDestination, update }: Props) {
   const { data } = useStudio()
   const route = board.route
   const { ruleId, policyId, pattern } = route
-  const linked = board.targets.some((t) => t.id)
+  const linked = fixedDestination || board.targets.some((t) => t.id)
   const policy = data.policies.find((p) => p.id === policyId)
   const rules = data.rules.filter((r) => r.policyId === policyId)
   const rule = rules.find((r) => r.id === ruleId)
@@ -99,8 +101,8 @@ export function DestinationForm({ url, board, update }: Props) {
       />
       <div className="line">
         <small>
-          {board.targets.length > 1
-            ? '草稿中的 ' + board.targets.length + ' 个目标共用此规则'
+          {collectionSize > 0
+            ? '清单中的目标共用生效网址及保存位置。'
             : '可在上方粘贴其他网址测试，无需打开页面。'}
         </small>
         {pattern !== (rule?.pattern ?? exactPattern(url)) && (

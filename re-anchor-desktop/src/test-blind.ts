@@ -1,9 +1,8 @@
 import { BrowserWindow } from 'electron'
-import type { BlindCase, BlindResult } from '../../contracts/policy'
-import { traces } from './ai-traces'
+import type { BlindCase } from '../../contracts/policy'
 import { recommend, type PageIndex } from './configure'
 import { sleep } from './common'
-import { labView } from './lab'
+import { fixtureView } from './test-fixtures'
 
 const { blindCases } = require('@re-anchor/testing') as { blindCases: BlindCase[] }
 export const blindList = blindCases.map(({ id, instruction, name, url }) => ({
@@ -34,12 +33,12 @@ function checkUrls(spec: BlindCase, pattern?: string) {
 }
 
 // Never reuse the user's live browser or send expected selectors to the model.
-export async function runBlind(origin: string, id: string, live: boolean): Promise<BlindResult> {
+export async function runBlind(origin: string, id: string, live: boolean) {
   const spec = blindCases.find((s) => s.id === id)
   if (!spec) throw Error('找不到专项样例')
   const { instruction, url, status: expectedStatus, expected, separate, combine } = spec
   const start = Date.now()
-  const view = labView(origin)
+  const view = fixtureView(origin)
   const wc = view.webContents
   const bounds = { x: 0, y: 0, width: 1120, height: 860 }
   const host = live
@@ -50,7 +49,6 @@ export async function runBlind(origin: string, id: string, live: boolean): Promi
         webPreferences: { sandbox: true },
       })
     : undefined
-  const trace = live ? traces.begin('blind') : undefined
   try {
     host?.contentView.addChildView(view)
     view.setBounds(bounds)
@@ -68,28 +66,12 @@ export async function runBlind(origin: string, id: string, live: boolean): Promi
     const viewport = live ? await screenshot(wc) : undefined
     host?.hide()
     const advice = live
-      ? await recommend({ intent: instruction, url }, index, viewport, trace)
+      ? await recommend({ intent: instruction, url }, index, viewport)
       : spec.archive
     const { groups, status, source, pattern } = advice
     const query = { instruction, groups, expected, separate, combine }
     const score = await wc.executeJavaScript('window.scoreBlind(' + JSON.stringify(query) + ')')
     const checked = checkUrls(spec, pattern)
-    if (trace) {
-      const differences = [
-        status !== expectedStatus && '回答类型',
-        !score.targetOK && '目标集合',
-        !score.groupOK && '目标分组',
-        score.fingerprintOK === false && '指纹复查',
-        !checked.urlOK && '生效网址',
-      ].filter(Boolean)
-      await traces.review(
-        trace.id,
-        differences.length ? 'rejected' : 'accepted',
-        differences.length
-          ? '以下项目不符合预期：' + differences.join('、')
-          : '匹配结果符合专项预期。',
-      )
-    }
     return {
       ...score,
       id,
@@ -103,11 +85,6 @@ export async function runBlind(origin: string, id: string, live: boolean): Promi
       ...checked,
       durationMs: Date.now() - start,
     }
-  } catch (error) {
-    if (trace?.status === 'pending')
-      await traces.finish(trace, undefined, '无法取得模拟页面，尚未向模型发送。')
-    if (trace?.status === 'ok') await traces.review(trace.id, 'rejected', '模拟页面验证未完成。')
-    throw error
   } finally {
     if (!wc.isDestroyed()) wc.close()
     host?.destroy()

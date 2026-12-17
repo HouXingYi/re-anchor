@@ -14,8 +14,7 @@ export type Candidate = {
   fingerprint: FingerprintV1
   count?: number
 }
-export type Sample = { control: Element; unit?: Element }
-type Strategy = 'capture' | 'repair'
+type Sample = { control: Element; unit?: Element }
 const MAX_CANDIDATES = 6
 const SAMPLE_LIMIT = 8
 
@@ -31,7 +30,7 @@ function sharedAttribute(sample: Sample[]) {
 }
 
 // 每个策略仅调整直接 CSS 和软特征，保留身份、硬条件、区域以及排除条件。
-function variants(base: FingerprintV1, sample: Sample[], strategy: Strategy) {
+function variants(base: FingerprintV1, sample: Sample[]) {
   const candidates: Candidate[] = []
   const { control, unit } = sample[0]
   const label = safeText(accessibleName(control))
@@ -48,11 +47,6 @@ function variants(base: FingerprintV1, sample: Sample[], strategy: Strategy) {
     rowClass && sample.every((s) => s.unit?.classList.contains(rowClass))
       ? { kind: 'ancestor', css: '.' + CSS.escape(rowClass), weight: 3 }
       : undefined
-  const cls = simpleClass(control)
-  const sharedClass =
-    cls && sample.every((s) => s.control.classList.contains(cls))
-      ? '.' + CSS.escape(cls)
-      : undefined
 
   const attribute = sharedAttribute(sample)
   const add = (name: string, explanation: string, css: string, signals: Signal[]) => {
@@ -61,13 +55,6 @@ function variants(base: FingerprintV1, sample: Sample[], strategy: Strategy) {
     fingerprint.target.signals = signals
     if (JSON.stringify(fingerprint.target) === JSON.stringify(base.target)) return
     candidates.push({ name, explanation, fingerprint })
-  }
-  if (strategy === 'repair' && sharedClass && attribute && ancestor) {
-    add('当前样式与行上下文', '新样式只用作入口，同时核对名称、操作属性和所属行。', sharedClass, [
-      name,
-      attribute,
-      ancestor,
-    ])
   }
   if (attribute) {
     add(
@@ -101,19 +88,6 @@ export function agrees(candidate: Candidate, adapter: LocalRootAdapter, expected
   )
 }
 
-export function verifiedVariants(
-  base: FingerprintV1,
-  samples: Sample[],
-  expected: Set<Element>,
-  adapter: LocalRootAdapter,
-  strategy: Strategy,
-) {
-  // 少量样本用于提取共同特征，验证阶段则逐一比对全部节点。
-  return variants(base, samples.slice(0, SAMPLE_LIMIT), strategy)
-    .filter((candidate) => agrees(candidate, adapter, expected))
-    .slice(0, MAX_CANDIDATES)
-}
-
 export function enrich(candidates: Candidate[], clicked: Element, adapter: LocalRootAdapter) {
   const bases: Candidate[] = []
   const extra: Candidate[] = []
@@ -128,16 +102,15 @@ export function enrich(candidates: Candidate[], clicked: Element, adapter: Local
     if (fp.target.cardinality === 'many' && controls.length < 2) continue
     bases.push({ ...base, count: controls.length })
     if (clicked.matches('a[href],[role=link]')) continue
+    // 少量样本用于提取共同特征，验证阶段则逐一比对全部节点。
     const samples = controls.slice(0, SAMPLE_LIMIT).map((control) => ({
       control,
       unit: fp.units ? (control.closest(fp.units.css) ?? undefined) : undefined,
     }))
-    extra.push(
-      ...verifiedVariants(fp, samples, new Set(controls), adapter, 'capture').map((candidate) => ({
-        ...candidate,
-        count: controls.length,
-      })),
-    )
+    const expected = new Set(controls)
+    for (const candidate of variants(fp, samples)) {
+      if (agrees(candidate, adapter, expected)) extra.push({ ...candidate, count: controls.length })
+    }
   }
   // 原始单项与逐行方案保持在派生候选之前。
   return [...bases, ...extra].slice(0, MAX_CANDIDATES)

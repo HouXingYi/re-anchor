@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Re:Anchor · Agent",
-    "version": "2.0.0"
+    "version": "3.0.0"
   },
   "paths": {
     "/health": {
@@ -25,21 +25,13 @@
     },
     "/analyze": {
       "post": {
-        "summary": "Analyze Snapshot",
-        "operationId": "analyze_snapshot_analyze_post",
+        "summary": "Configure",
+        "operationId": "configure_analyze_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/RequestEvidence"
-                  },
-                  {
-                    "$ref": "#/components/schemas/ConfigureInput"
-                  }
-                ],
-                "title": "Turn"
+                "$ref": "#/components/schemas/ConfigureInput"
               }
             }
           },
@@ -51,21 +43,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/Analysis"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ConfigureResult"
-                    }
-                  ],
-                  "title": "Response Analyze Snapshot Analyze Post"
+                  "$ref": "#/components/schemas/ConfigureResult"
                 }
               }
             },
             "headers": {
               "X-RA-Trace": {
-                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "description": "仅含本次请求状态与错误类别的 Base64URL JSON，不含页面或模型回复",
                 "schema": {
                   "type": "string",
                   "maxLength": 5120
@@ -84,7 +68,7 @@
             },
             "headers": {
               "X-RA-Trace": {
-                "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+                "description": "仅含本次请求状态与错误类别的 Base64URL JSON，不含页面或模型回复",
                 "schema": {
                   "type": "string",
                   "maxLength": 5120
@@ -98,191 +82,6 @@
   },
   "components": {
     "schemas": {
-      "Analysis": {
-        "properties": {
-          "intent": {
-            "type": "string",
-            "title": "Intent"
-          },
-          "pattern": {
-            "type": "string",
-            "title": "Pattern"
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
-          },
-          "candidateIndex": {
-            "type": "integer",
-            "title": "Candidateindex"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "specific",
-              "position",
-              "many",
-              "condition"
-            ],
-            "title": "Mode"
-          },
-          "css": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Css"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "condition": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Condition"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "confidence": {
-            "type": "integer",
-            "maximum": 100.0,
-            "minimum": 0.0,
-            "title": "Confidence"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason"
-          },
-          "risks": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Risks"
-          },
-          "question": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Question"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "fixture",
-              "external"
-            ],
-            "title": "Source"
-          }
-        },
-        "type": "object",
-        "required": [
-          "intent",
-          "pattern",
-          "appearance",
-          "candidateIndex",
-          "mode",
-          "css",
-          "position",
-          "condition",
-          "confidence",
-          "reason",
-          "risks",
-          "question",
-          "source"
-        ],
-        "title": "Analysis"
-      },
-      "Appearance": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "page",
-              "region",
-              "none"
-            ],
-            "title": "Kind"
-          },
-          "css": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Css"
-          },
-          "reason": {
-            "type": "string",
-            "title": "Reason",
-            "default": ""
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind"
-        ],
-        "title": "Appearance"
-      },
-      "Before": {
-        "properties": {
-          "fingerprint": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Fingerprint"
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          }
-        },
-        "type": "object",
-        "required": [
-          "fingerprint",
-          "snapshot"
-        ],
-        "title": "Before"
-      },
-      "Candidate": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "fingerprint": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Fingerprint"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "fingerprint"
-        ],
-        "title": "Candidate"
-      },
       "Choice": {
         "properties": {
           "id": {
@@ -304,107 +103,6 @@
           "label"
         ],
         "title": "Choice"
-      },
-      "Comparison": {
-        "properties": {
-          "css": {
-            "type": "string",
-            "title": "Css"
-          },
-          "op": {
-            "type": "string",
-            "enum": [
-              "equals",
-              "contains",
-              "lt",
-              "gt",
-              "lte",
-              "gte"
-            ],
-            "title": "Op"
-          },
-          "value": {
-            "type": "string",
-            "title": "Value"
-          },
-          "attribute": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attribute"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "css",
-          "op",
-          "value"
-        ],
-        "title": "Comparison"
-      },
-      "Condition": {
-        "properties": {
-          "css": {
-            "type": "string",
-            "title": "Css"
-          },
-          "op": {
-            "type": "string",
-            "enum": [
-              "equals",
-              "contains",
-              "lt",
-              "gt",
-              "lte",
-              "gte"
-            ],
-            "title": "Op"
-          },
-          "value": {
-            "type": "string",
-            "title": "Value"
-          },
-          "attribute": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Attribute"
-          },
-          "and": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/Comparison"
-                },
-                "type": "array",
-                "maxItems": 3
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "And"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "css",
-          "op",
-          "value"
-        ],
-        "title": "Condition"
       },
       "ConfigureInput": {
         "properties": {
@@ -435,12 +133,6 @@
             "type": "array",
             "maxItems": 300,
             "title": "Elements"
-          },
-          "candidates": {
-            "items": {},
-            "type": "array",
-            "maxItems": 0,
-            "title": "Candidates"
           },
           "draft": {
             "anyOf": [
@@ -474,6 +166,31 @@
             "type": "boolean",
             "title": "Truncated",
             "default": false
+          },
+          "singleTarget": {
+            "type": "boolean",
+            "title": "Singletarget",
+            "default": false
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelectionHint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SelectionHint"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -514,6 +231,17 @@
               }
             ],
             "title": "Question"
+          },
+          "needsReference": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needsreference"
           },
           "choices": {
             "items": {
@@ -583,16 +311,6 @@
               }
             ],
             "title": "Mask"
-          },
-          "appearance": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Appearance"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "source": {
             "type": "string",
@@ -690,17 +408,13 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Fingerprint"
-          },
-          "appearance": {
-            "$ref": "#/components/schemas/Appearance"
           }
         },
         "type": "object",
         "required": [
           "name",
           "mask",
-          "fingerprint",
-          "appearance"
+          "fingerprint"
         ],
         "title": "DraftTarget"
       },
@@ -898,90 +612,45 @@
         ],
         "title": "Rect"
       },
-      "RequestEvidence": {
+      "SelectionHint": {
         "properties": {
-          "operation": {
-            "type": "string",
-            "enum": [
-              "capture",
-              "repair",
-              "test"
-            ],
-            "title": "Operation"
-          },
-          "intent": {
-            "type": "string",
-            "maxLength": 4096,
-            "title": "Intent"
-          },
-          "url": {
-            "type": "string",
-            "maxLength": 8192,
-            "pattern": "^https?://",
-            "title": "Url"
-          },
-          "snapshot": {
-            "$ref": "#/components/schemas/Snapshot"
-          },
-          "fingerprint": {
+          "id": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "type": "string",
+                "maxLength": 48,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Fingerprint"
+            "title": "Id"
           },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/Candidate"
-            },
-            "type": "array",
-            "maxItems": 128,
-            "title": "Candidates"
+          "name": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Name"
           },
-          "before": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Before"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "role": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Role"
+          },
+          "rect": {
+            "$ref": "#/components/schemas/Rect"
           }
         },
         "type": "object",
         "required": [
-          "operation",
-          "intent",
-          "url",
-          "snapshot"
+          "name",
+          "role",
+          "rect"
         ],
-        "title": "RequestEvidence"
+        "title": "SelectionHint"
       },
       "Snapshot": {
         "properties": {
-          "html": {
-            "type": "string",
-            "maxLength": 8000000,
-            "title": "Html"
-          },
-          "url": {
-            "type": "string",
-            "maxLength": 8192,
-            "title": "Url"
-          },
-          "expected": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Expected"
-          },
           "viewport": {
             "anyOf": [
               {
@@ -992,29 +661,9 @@
               }
             ],
             "title": "Viewport"
-          },
-          "crop": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Crop"
-          },
-          "truncated": {
-            "type": "boolean",
-            "title": "Truncated",
-            "default": false
           }
         },
         "type": "object",
-        "required": [
-          "html",
-          "url"
-        ],
         "title": "Snapshot"
       },
       "ValidationError": {

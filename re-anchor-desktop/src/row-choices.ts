@@ -102,7 +102,7 @@ export function localRowChoices(
   nodes: IndexedElement[],
   failure: string,
 ): RowAdvice | undefined {
-  if (input.correction || input.draft?.targets.length) return
+  if (input.reference || input.correction || input.draft?.targets.length) return
   const intent = input.intent.replace(/\s/g, '')
   if (compound.test(intent) || !(genericTop.test(intent) || secondaryRow.test(intent))) return
   const rows = horizontalRows(nodes)
@@ -118,7 +118,14 @@ export function clarifyRows(
   nodes: IndexedElement[],
   answer: Advice,
 ): RowAdvice {
-  if (answer.source === 'local' || input.correction || answer.status === 'update') return answer
+  if (
+    answer.source === 'local' ||
+    input.reference ||
+    input.correction ||
+    answer.needsReference ||
+    answer.status === 'update'
+  )
+    return answer
   const intent = input.intent.replace(/\s/g, '')
   const secondary = secondaryRow.test(intent) && !compound.test(intent)
   if (!genericTop.test(intent) && !secondary) return answer

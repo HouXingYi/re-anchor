@@ -4,6 +4,7 @@ import {
   customControl,
   iconButtonName,
   interactive,
+  isPageSurface,
   isSensitive,
   pointerButton,
   primaryHeading,
@@ -11,8 +12,8 @@ import {
 } from './controls'
 import { landmarkSelector } from './landmarks'
 import { addStructure } from './structure'
-import { regionLabel } from './regions'
-import type { CardGroup } from './card-groups'
+import { isAreaContainer, regionLabel } from './regions'
+import { currentCards, type CardGroup } from './card-groups'
 import { documentPrefix, elementLimit, shortlist, type DiscoveredElement } from './wire'
 
 const region = landmarkSelector + ',main,table,[role=dialog]'
@@ -105,6 +106,8 @@ export function indexElements(
   blocked: (el: Element) => boolean = () => false,
   intent = '',
   explore = false,
+  selected?: Element | CardGroup,
+  reference?: Element | CardGroup,
 ) {
   const elements: DiscoveredElement[] = []
   const nodes = new Map<string, Element>()
@@ -161,11 +164,53 @@ export function indexElements(
   const { hierarchy, groups } = addStructure(elements, nodes, blocked, explore, (el, id) =>
     describeElement(el, id, true),
   )
-  const retained = shortlist(hierarchy, intent)
-  if (retained.length === hierarchy.length) return { elements: retained, nodes, groups, truncated }
+  function candidate(layer?: Element | CardGroup) {
+    if (!layer) return
+    if (layer instanceof Element) return hierarchy.find(({ id }) => nodes.get(id) === layer)
+    const cards = currentCards(layer, blocked)
+    if (!cards) return
+    const found = hierarchy.find(({ id }) => {
+      const group = groups.get(id)
+      return (
+        group &&
+        group.source.deref() === layer.source.deref() &&
+        group.cards.length === cards.length &&
+        group.cards.every((ref, i) => ref.deref() === cards[i])
+      )
+    })
+    if (found) return found
+    // 任意卡位组合未必是本轮主动发现的完整行、列或整区。
+    const bounds = cards.map((node) => node.getBoundingClientRect())
+    const x = Math.round(Math.min(...bounds.map((rect) => rect.left)))
+    const y = Math.round(Math.min(...bounds.map((rect) => rect.top)))
+    const item: DiscoveredElement = {
+      id: 'selection' + groups.size,
+      kind: 'region',
+      role: 'group',
+      name: safeText(layer.fingerprint.intent),
+      region: '',
+      context: '当前选定的 ' + cards.length + ' 个卡位',
+      rect: {
+        x,
+        y,
+        width: Math.round(Math.max(...bounds.map((rect) => rect.right))) - x,
+        height: Math.round(Math.max(...bounds.map((rect) => rect.bottom))) - y,
+      },
+    }
+    groups.set(item.id, layer)
+    hierarchy.push(item)
+    return item
+  }
+  const preferred = candidate(selected)
+  const anchor = candidate(reference)
+  const retained = shortlist(hierarchy, intent, preferred?.id, anchor?.id)
+  if (retained.length === hierarchy.length)
+    return { elements: retained, nodes, groups, truncated, preferred, anchor }
   const keep = new Set(retained.map((item) => item.id))
   return {
     elements: retained,
+    preferred,
+    anchor,
     nodes: new Map([...nodes].filter(([id]) => keep.has(id))),
     groups: new Map([...groups].filter(([id]) => keep.has(id))),
     truncated: true,
@@ -181,6 +226,8 @@ export function pageElements(epoch: string, blocked: (el: Element) => boolean) {
     evidence?: DiscoveredElement
     ownerRow?: string
     group?: CardGroup
+    layerLabel?: string
+    layerHref?: string | null
   }
   const registry = new Map<string, Entry>()
   // 区域摘要包含动态选项，不能拿来判断行身份。另保留当前行的脱敏文本，阻止复用后的错选。
@@ -195,12 +242,25 @@ export function pageElements(epoch: string, blocked: (el: Element) => boolean) {
     if (registry.size > elementLimit * 5) registry.delete(registry.keys().next().value!)
     return id
   }
+  function layerLabel(el: Element) {
+    return safeText(
+      el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.textContent?.slice(0, 180) ||
+        '',
+    )
+  }
   function remember(el: Element, evidence?: DiscoveredElement) {
     return register({
       ref: new WeakRef(el),
       evidence,
       ownerRow: evidence && ownerRow(el),
+      layerLabel: evidence ? undefined : layerLabel(el),
+      layerHref: evidence ? undefined : el.getAttribute('href'),
     })
+  }
+  function rememberGroup(group: CardGroup) {
+    return register({ group })
   }
   function lookup(id: string, discovered = false) {
     const stored = registry.get(id)
@@ -223,19 +283,57 @@ export function pageElements(epoch: string, blocked: (el: Element) => boolean) {
     }
     return el
   }
-  function discover(intent = '', explore = false) {
-    const { elements, nodes, groups, truncated } = indexElements(document, blocked, intent, explore)
+  function lookupLayer(id: string) {
+    const el = lookup(id)
+    const remembered = registry.get(id)
+    if (
+      el?.isConnected &&
+      !el.closest('[inert]') &&
+      !isPageSurface(el) &&
+      remembered?.layerLabel === layerLabel(el) &&
+      remembered.layerHref === el.getAttribute('href')
+    )
+      return el
+  }
+  function discover(intent = '', explore = false, layerId?: string, referenceId?: string) {
+    const layer = (id?: string) => (id ? (registry.get(id)?.group ?? lookupLayer(id)) : undefined)
+    const active = layer(layerId)
+    const anchor = layer(referenceId)
+    const {
+      elements,
+      nodes,
+      groups,
+      truncated,
+      preferred,
+      anchor: referenceCandidate,
+    } = indexElements(document, blocked, intent, explore, active, anchor)
     // 父区域可能排在子控件之后，需在本轮所有编号分配完再替换引用。
     const ids = new Map<string, string>()
     for (const item of elements) {
       const group = groups.get(item.id)
-      ids.set(item.id, group ? register({ group }) : remember(nodes.get(item.id)!, item))
+      ids.set(item.id, group ? rememberGroup(group) : remember(nodes.get(item.id)!, item))
     }
     for (const item of elements) {
       item.id = ids.get(item.id)!
       if (item.parentId) item.parentId = ids.get(item.parentId)
     }
-    return { elements, truncated }
+    function hint(layer?: Element | CardGroup, candidate?: DiscoveredElement) {
+      const description =
+        layer instanceof Element ? describeElement(layer, '', isAreaContainer(layer)) : candidate
+      if (!description) return
+      const { name, role, rect } = description
+      return { id: candidate?.id, name, role, rect: { ...rect } }
+    }
+    const selection = hint(active, preferred)
+    const reference = hint(anchor, referenceCandidate)
+    return { elements, truncated, ...(selection && { selection }), ...(reference && { reference }) }
   }
-  return { remember, lookup, discover, group: (id: string) => registry.get(id)?.group }
+  return {
+    remember,
+    rememberGroup,
+    lookup,
+    lookupLayer,
+    discover,
+    group: (id: string) => registry.get(id)?.group,
+  }
 }

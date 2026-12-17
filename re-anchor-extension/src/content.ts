@@ -6,7 +6,6 @@ import { previewSession } from './preview'
 import { overlay } from './overlay'
 import { picker } from './picker'
 import { policyGuards } from './guards'
-import { propose } from './proposal'
 import { randomId, type Command } from './wire'
 
 const documentEpoch = randomId()
@@ -20,7 +19,15 @@ const { report, scope, refreshFrames, frameViews } = documentChannel(
   (covered) => guards.frameCover(covered),
 )
 const guards = policyGuards(adapter, display, report, refreshFrames)
-const selection = picker(documentEpoch, report, scope, display.hover, adapter, guards.blocked)
+const selection = picker(
+  documentEpoch,
+  report,
+  scope,
+  display.hover,
+  adapter,
+  guards.blocked,
+  guards.policyBlocked,
+)
 const previews = previewSession(adapter, display, (contextRevision) => {
   report('matcher.stale', { documentEpoch, contextRevision })
 })
@@ -33,7 +40,6 @@ function revoke() {
 
 function authenticationRequired(method: string) {
   revoke()
-  if (method === 'matcher.propose') return { candidates: [] }
   if (method === 'capture.snapshot') throw Error('AUTH_EXPIRED')
   return {
     decision: 'unavailable',
@@ -53,20 +59,30 @@ function run(command: Command) {
   if (command.documentEpoch !== documentEpoch) throw Error('STALE_DOCUMENT')
   const payload = command.payload ?? {}
   if (
-    ['matcher.preview', 'matcher.propose', 'capture.snapshot'].includes(command.method) &&
+    ['matcher.preview', 'capture.snapshot'].includes(command.method) &&
     requiresLogin(payload.fingerprint?.scope)
   )
     return authenticationRequired(command.method)
   switch (command.method) {
     case 'capture.discover':
-      return { ...selection.discover(payload.intent, payload.explore), frames: frameViews() }
+      return {
+        ...selection.discover(payload.intent, payload.explore, payload.id, payload.referenceId),
+        frames: frameViews(),
+      }
     case 'capture.resolve':
-      return selection.resolve(payload.groups ?? [], payload.intent ?? '')
+      return selection.resolve(
+        payload.groups ?? [],
+        payload.intent ?? '',
+        payload.selectedLayerId,
+        payload.referenceId,
+      )
     case 'capture.hint':
       selection.hint(payload.enabled ? payload.id : undefined)
       break
     case 'capture.layer':
       return selection.layer(payload.id ?? '')
+    case 'capture.attested':
+      return selection.attested(payload.id ?? '', payload.fingerprint)
     case 'matcher.previewGroup': {
       const fingerprints = payload.fingerprints ?? []
       if (fingerprints.some((fp) => requiresLogin(fp.scope)))
@@ -82,8 +98,6 @@ function run(command: Command) {
       break
     case 'capture.snapshot':
       return snapshot(adapter, payload.fingerprint, selection.selected())
-    case 'matcher.propose':
-      return propose(payload.fingerprint!, adapter)
     case 'matcher.preview':
       return previews.preview(payload)
     case 'matcher.clear':
@@ -93,7 +107,7 @@ function run(command: Command) {
     case 'matcher.block':
       return guards.preview(payload.enabled ? payload.fingerprint : undefined, payload.mode)
     case 'policy.apply':
-      guards.apply(payload.targets ?? [], payload.visit ?? documentEpoch)
+      guards.apply(payload.targets ?? [])
       break
     default:
       throw Error('UNKNOWN_METHOD')
@@ -126,6 +140,10 @@ for (const type of [
       const path = event.composedPath()
       const target = path.find((node) => node instanceof Element)
       if (!target) return
+      if (selection.picking() && event instanceof KeyboardEvent && event.key === 'F8') {
+        selection.handle(event, target)
+        return
+      }
       if (
         guards.intercept(event, path) &&
         !(event instanceof KeyboardEvent && ['Escape', 'Tab'].includes(event.key))

@@ -198,11 +198,33 @@ function validateScope(
   }
 }
 
-function validateTarget(target: FingerprintV1['target'], { css, feature }: Validator) {
-  shape(target, ['cardinality', 'css', 'must', 'exclude', 'signals', 'layoutGroup'])
+function validateTarget(target: FingerprintV1['target'], { css, feature, attribute }: Validator) {
+  shape(target, [
+    'cardinality',
+    'css',
+    'must',
+    'exclude',
+    'signals',
+    'layoutGroup',
+    'popup',
+    'take',
+  ])
+  if (target.popup !== undefined) {
+    const popup = target.popup
+    shape(popup, ['triggerCss', 'relation', 'containerCss'])
+    css(popup.triggerCss)
+    if (popup.relation === 'container') css(popup.containerCss)
+    else {
+      assert(popup.relation === 'idref' && !('containerCss' in popup), 'popup.relation')
+      for (const name of ['aria-controls', 'aria-owns', 'popovertarget']) attribute(name)
+    }
+    attribute('aria-modal')
+    attribute('autocomplete')
+    assert(target.cardinality === 'one' && !target.layoutGroup, 'popup.cardinality')
+  }
   if (target.layoutGroup !== undefined) {
     const group = target.layoutGroup
-    shape(group, ['anchorCss', 'side', 'rows', 'columns', 'row', 'column'])
+    shape(group, ['anchorCss', 'side', 'rows', 'columns', 'row', 'column', 'cells'])
     css(group.anchorCss)
     assert(target.cardinality === 'many', 'layoutGroup.cardinality')
     assert(group.side === 'left' || group.side === 'right', 'layoutGroup.side')
@@ -217,6 +239,30 @@ function validateTarget(target: FingerprintV1['target'], { css, feature }: Valid
           Number.isInteger(position) && position >= 1 && position <= size,
           'layoutGroup.position',
         )
+    if (group.cells !== undefined) {
+      list(group.cells, group.rows * group.columns)
+      assert(
+        group.cells.length > 0 && !('row' in group) && !('column' in group),
+        'layoutGroup.cells',
+      )
+      const seen = new Set<number>()
+      for (const cell of group.cells) {
+        shape(cell, ['row', 'column'])
+        const { row, column } = cell
+        assert(
+          Number.isInteger(row) &&
+            row >= 1 &&
+            row <= group.rows &&
+            Number.isInteger(column) &&
+            column >= 1 &&
+            column <= group.columns,
+          'layoutGroup.cell',
+        )
+        const index = (row - 1) * group.columns + column - 1
+        assert(!seen.has(index), 'layoutGroup.duplicateCell')
+        seen.add(index)
+      }
+    }
   }
   assert(['one', 'many', 'onePerUnit'].includes(target.cardinality), 'target.cardinality')
   list(target.css, 12)
@@ -263,8 +309,34 @@ function validateCoverage(
 
 function validateSelection(fp: FingerprintV1, { css, attribute }: Validator) {
   const { mode, position, condition } = fp
+  const { take, cardinality, layoutGroup, popup } = fp.target ?? {}
+  if (take !== undefined)
+    assert(
+      Number.isInteger(take) &&
+        take >= 1 &&
+        take <= 32 &&
+        fp.region &&
+        !fp.identity &&
+        !layoutGroup &&
+        !popup &&
+        (cardinality === 'many' || cardinality === 'onePerUnit') &&
+        (!mode || mode === 'many') &&
+        position === undefined &&
+        !condition,
+      'target.take',
+    )
   if (fp.target?.layoutGroup)
     assert(fp.region && !fp.units && (!mode || mode === 'many'), 'layoutGroup.scope')
+  if (fp.target?.popup)
+    assert(
+      fp.region &&
+        !fp.region.heading &&
+        !fp.units &&
+        !fp.identity &&
+        (!mode || mode === 'specific') &&
+        fp.verify?.coverage === 'target',
+      'popup.scope',
+    )
   if (mode !== undefined)
     assert(['specific', 'position', 'many', 'condition'].includes(mode), 'mode')
   if (mode === 'position' || position !== undefined)

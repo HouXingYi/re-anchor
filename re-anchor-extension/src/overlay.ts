@@ -1,4 +1,4 @@
-import { layoutBounds } from '@re-anchor/matcher'
+import { layoutBounds, popupBounds } from '@re-anchor/matcher'
 import type { Mask } from '../../contracts/policy'
 
 type Shape = Element | Element[]
@@ -24,8 +24,11 @@ export function overlay() {
   const shadow = host.attachShadow({ mode: 'closed' })
   let protectedNodes = new Map<Element, Mask>()
   let protectedShapes: Set<Shape> | undefined
+  let protectedPopups = new Set<Element>()
   let preview = new Set<Shape>()
+  let previewPopups = new Set<Element>()
   let hover: Shape | undefined
+  let hoverPopup = false
   let queued = false
   const resize = new ResizeObserver(update)
   const effects: Record<Mask, string> = {
@@ -37,7 +40,7 @@ export function overlay() {
   function paint() {
     queued = false
     const boxes: HTMLDivElement[] = []
-    function draw(shape: Shape, style: string, label = false) {
+    function draw(shape: Shape, style: string, label = false, popup = false) {
       let bounds
       if (Array.isArray(shape)) {
         // 滚动及响应式换行会改变边界。无法确认连续矩形时退回逐项绘制。
@@ -48,8 +51,9 @@ export function overlay() {
         }
       } else {
         if (!shape.isConnected || shape === host) return
-        bounds = shape.getBoundingClientRect()
+        bounds = popup ? popupBounds(shape) : shape.getBoundingClientRect()
       }
+      if (!bounds) return
       const { left, top, width, height, bottom, right } = bounds
       if (!width || !height || left > innerWidth || top > innerHeight || bottom < 0 || right < 0)
         return
@@ -68,12 +72,24 @@ export function overlay() {
     }
     for (const shape of protectedShapes ?? protectedNodes.keys()) {
       const mask = protectedNodes.get(Array.isArray(shape) ? shape[0] : shape)!
-      if (mask !== 'transparent') draw(shape, effects[mask], mask === 'overlay')
+      if (mask !== 'transparent')
+        draw(
+          shape,
+          effects[mask],
+          mask === 'overlay',
+          !Array.isArray(shape) && protectedPopups.has(shape),
+        )
     }
     // 轮廓全部向外绘制，小图标的像素也不被覆盖。白色双边线隔开深浅背景。
     for (const node of preview)
-      draw(node, 'box-shadow:0 0 0 1px white,0 0 0 4px #ef4900,0 0 0 5px white')
-    if (hover) draw(hover, 'box-shadow:0 0 0 1px white,0 0 0 4px #0757ff,0 0 0 5px white')
+      draw(
+        node,
+        'box-shadow:0 0 0 1px white,0 0 0 4px #ef4900,0 0 0 5px white',
+        false,
+        !Array.isArray(node) && previewPopups.has(node),
+      )
+    if (hover)
+      draw(hover, 'box-shadow:0 0 0 1px white,0 0 0 4px #0757ff,0 0 0 5px white', false, hoverPopup)
     shadow.replaceChildren(...boxes)
     if (preview.size || protectedNodes.size || hover) {
       if (!host.isConnected) document.documentElement?.append(host)
@@ -85,11 +101,12 @@ export function overlay() {
       requestAnimationFrame(paint)
     }
   }
-  function watch(nodes: Map<Element, Mask>, groups: Element[][] = []) {
+  function watch(nodes: Map<Element, Mask>, groups: Element[][] = [], popups = new Set<Element>()) {
     for (const node of protectedNodes.keys()) if (!nodes.has(node)) resize.unobserve(node)
     for (const node of nodes.keys()) if (!protectedNodes.has(node)) resize.observe(node)
     protectedNodes = nodes
     protectedShapes = groups.length ? shapes(nodes.keys(), groups) : undefined
+    protectedPopups = popups
     update()
   }
   for (const event of ['scroll', 'resize', 'transitionend', 'animationend'])
@@ -98,12 +115,14 @@ export function overlay() {
     host,
     update,
     watch,
-    preview(nodes: Element[], groups: Element[][] = []) {
+    preview(nodes: Element[], groups: Element[][] = [], popups = new Set<Element>()) {
       preview = shapes(nodes, groups)
+      previewPopups = popups
       update()
     },
-    hover(node?: Shape) {
+    hover(node?: Shape, popup = false) {
       hover = node
+      hoverPopup = popup
       update()
     },
   }

@@ -7,13 +7,14 @@ import {
 } from '@re-anchor/matcher'
 import type { Mask } from '../../contracts/policy'
 import type { Guard } from './wire'
-import { opportunityTracker, type Sample } from './opportunity'
 import { describe } from './evidence'
 import type { overlay } from './overlay'
 
 const priority: Record<Mask, number> = { transparent: 0, blur: 1, overlay: 2 }
 const previewId = ':preview'
-type Active = Sample & {
+type Active = {
+  guard: Guard
+  matched: boolean
   plan: Plan
   nodes: Element[]
   stop: () => void
@@ -48,41 +49,48 @@ export function policyGuards(
   refreshFrames: () => void,
 ) {
   const active = new Map<string, Active>()
-  const sample = opportunityTracker(report)
   let masks = new Map<Element, Mask>()
-  let visit = ''
+  let policyMasks = masks
   let coveredByFrame = false
   let lastStatus: string | undefined
   let queued = false
   function blocked(node: Element) {
     return coveredByFrame || masks.has(node) || (masks.size > 0 && maskedParent(node, masks))
   }
+  function policyBlocked(node: Element) {
+    return (
+      coveredByFrame ||
+      policyMasks.has(node) ||
+      (policyMasks.size > 0 && maskedParent(node, policyMasks))
+    )
+  }
   function update() {
     queued = false
     const states = [...active.values()]
     masks = coveredByFrame ? new Map() : coalesce(states)
+    policyMasks =
+      !coveredByFrame && active.has(previewId)
+        ? coalesce(states.filter(({ guard }) => guard.id !== previewId))
+        : masks
     const ids: string[] = []
-    const inputs: Sample[] = []
     const groups: Element[][] = []
+    const popups = new Set<Element>()
     for (const state of states) {
       // 合并的只有画面。父级覆盖或更强的屏蔽方式抢占任一成员时，仍逐个绘制。
       const group = state.plan.bundle.target.layoutGroup
       if (
         group &&
-        state.result?.decision === 'matched' &&
+        state.matched &&
         state.nodes.length === layoutSize(group) &&
         state.nodes.every((node) => masks.get(node) === state.guard.mask)
       )
         groups.push(state.nodes)
+      if (state.plan.bundle.target.popup) for (const node of state.nodes) popups.add(node)
       if (state.guard.id === previewId) continue
-      state.hit = state.nodes.some((n) => masks.has(n))
-      state.covered = coveredByFrame || (!state.hit && state.nodes.length > 0)
-      if (state.hit) ids.push(state.guard.id)
-      inputs.push(state)
+      if (state.nodes.some((n) => masks.has(n))) ids.push(state.guard.id)
     }
-    display.watch(masks, groups)
+    display.watch(masks, groups, popups)
     refreshFrames()
-    sample(inputs, visit)
     const status = JSON.stringify(ids)
     if (lastStatus !== status) {
       report('policy.status', { ids })
@@ -98,9 +106,9 @@ export function policyGuards(
 
   function add(guard: Guard) {
     const plan = compile(guard.fingerprint)
-    const state: Active = { guard, hit: false, covered: false, nodes: [], plan, stop: () => {} }
+    const state: Active = { guard, matched: false, nodes: [], plan, stop: () => {} }
     state.stop = adapter.observe(plan, (delta) => {
-      state.result = delta.current
+      state.matched = delta.current.decision === 'matched'
       state.nodes = delta.current.targets
         .map((ref) => adapter.resolve(ref))
         .filter((el): el is Element => !!el)
@@ -122,7 +130,7 @@ export function policyGuards(
     active.delete(id)
   }
 
-  function apply(guards: Guard[], nextVisit: string) {
+  function apply(guards: Guard[]) {
     const byId = new Map(guards.filter((g) => g.enabled !== false).map((g) => [g.id, g]))
     for (const [id, { guard }] of active) {
       if (id === previewId) continue
@@ -131,14 +139,13 @@ export function policyGuards(
         next &&
         next.revision === guard.revision &&
         next.mask === guard.mask &&
-        JSON.stringify(next.appearance) === JSON.stringify(guard.appearance) &&
         JSON.stringify(next.fingerprint) === JSON.stringify(guard.fingerprint)
       ) {
         byId.delete(id)
       } else remove(id)
     }
-    if (nextVisit !== visit) lastStatus = undefined
-    visit = nextVisit
+    // 每次宿主同步策略后报告当前结果。后续 DOM 变化只报告实际生效集合的变化。
+    lastStatus = undefined
     for (const guard of byId.values()) {
       try {
         add(guard)
@@ -158,7 +165,6 @@ export function policyGuards(
         revision: 0,
         enabled: true,
         mask: mode,
-        appearance: { kind: 'none' },
         fingerprint,
       })
     return { enabled: !!fingerprint }
@@ -182,5 +188,5 @@ export function policyGuards(
     }
     return false
   }
-  return { apply, preview, blocked, intercept, frameCover }
+  return { apply, preview, blocked, policyBlocked, intercept, frameCover }
 }

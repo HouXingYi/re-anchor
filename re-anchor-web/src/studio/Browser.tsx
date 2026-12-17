@@ -42,14 +42,14 @@ export function Browser({
   start?: { label: string; open: () => void }
   bookmark?: { saved: boolean; unavailable: boolean; pending: boolean; toggle: () => void }
 }) {
-  const { env, busy } = useStudio()
+  const { envId, busy } = useStudio()
   // Focus alone must not freeze the address after an in-page link or redirect.
   const [draft, setDraft] = useState<string>()
   const { perform } = useAction()
   const navigate = () =>
     perform(async () => {
       const url = validURL(draft ?? page.url)
-      await invoke('view.navigate', { url, envId: env.id })
+      await invoke('view.navigate', { url, envId })
       setDraft((current) => (current === draft ? undefined : current))
     })
   return (
@@ -121,8 +121,9 @@ export function Browser({
             className={'bookmark-toggle' + (bookmark.saved ? ' saved' : '')}
             disabled={busy || bookmark.unavailable}
             loading={bookmark.pending}
-            title={bookmark.saved ? '管理当前网页收藏' : '将当前网址收藏到常用网站'}
-            aria-label={bookmark.saved ? '已收藏，管理收藏' : '收藏当前网页'}
+            title={bookmark.saved ? '取消收藏当前网页' : '将当前网址收藏到常用网站'}
+            aria-label={bookmark.saved ? '已收藏，点击取消收藏' : '收藏当前网页'}
+            aria-pressed={bookmark.saved}
             data-testid="bookmark-toggle"
             icon={<Star size={17} fill={bookmark.saved ? 'currentColor' : 'none'} />}
             onClick={bookmark.toggle}

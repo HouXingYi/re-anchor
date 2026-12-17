@@ -14,12 +14,9 @@ public class TargetAssets {
     private final Store db;
     private final Catalog catalog;
 
-    private final LabSamples samples;
-
-    public TargetAssets(Store db, Catalog catalog, LabSamples samples) {
+    public TargetAssets(Store db, Catalog catalog) {
         this.db = db;
         this.catalog = catalog;
-        this.samples = samples;
     }
 
     ObjectNode create(ObjectNode data) {
@@ -39,7 +36,7 @@ public class TargetAssets {
                 Catalog.mask(data),
                 data.path("url").textValue(),
                 data.path("fingerprint").toString(),
-                Catalog.appearance(data).toString());
+                obj().put("kind", "none").toString());
         db.write(
                 "insert into target_snapshot(target_id,snapshot_json) values(?,?)",
                 id,
@@ -47,44 +44,26 @@ public class TargetAssets {
         return catalog.target(id);
     }
 
-    ObjectNode replace(String id, ObjectNode data, boolean healing) {
-        var old = catalog.detail(id);
+    ObjectNode replace(String id, ObjectNode data) {
+        var old = catalog.target(id);
         Problem.revision(
                 number(data, "revision", 1, Integer.MAX_VALUE),
                 old.path("revision").asInt());
         validateCapture(data);
-        String analysis = null;
-        if (healing) {
-            var report = data.path("report");
-            require(report.isObject() && !report.isEmpty(), "确认自愈需附分析报告");
-            require(report.path("question").asText("").isBlank(), "AI 仍需澄清目标，请补充信息后重新分析");
-            number(report, "confidence", 0, 100);
-            analysis = report.toString();
-            // Preserve the actual old DB record, never a client-provided copy of the baseline.
-            samples.archive(old, data, only(old, "fingerprint", "snapshot"), analysis);
-        }
         db.write(
-                "update target_snapshot set snapshot_json=?,report_json=? where target_id=?",
+                "update target_snapshot set snapshot_json=? where target_id=?",
                 data.path("snapshot").toString(),
-                analysis,
                 id);
         db.write(
-                "update protected_target set fingerprint_json=?,appearance_json=?,url=? where id=?",
+                "update protected_target set fingerprint_json=?,url=?,revision=revision+1 where id=?",
                 data.path("fingerprint").toString(),
-                Catalog.appearance(data).toString(),
                 data.path("url").textValue(),
                 id);
-        catalog.resetObservations(id);
         return catalog.target(id);
     }
 
-    ObjectNode sample(String id) {
-        var current = catalog.detail(id);
-        return samples.archive(current, current, null, null);
-    }
-
     ObjectNode recapture(String id, ObjectNode data, String rule) {
-        replace(id, data, false);
+        replace(id, data);
         db.write(
                 "update protected_target set name=?,mask=?,rule_id=? where id=?",
                 text(data, "name", 160),
@@ -95,8 +74,15 @@ public class TargetAssets {
     }
 
     private static void validateCapture(ObjectNode data) {
-        Fingerprint.validate(data.path("fingerprint"));
+        var fingerprint = data.path("fingerprint");
+        var snapshot = data.path("snapshot");
+        Fingerprint.validate(fingerprint);
         Snapshot.httpUrl(data);
-        Snapshot.validate(data.path("snapshot"), true);
+        Snapshot.validate(snapshot);
+        var target = fingerprint.path("target");
+        var cells = target.at("/layoutGroup/cells");
+        int selected = snapshot.path("expected").size();
+        if (target.has("take")) require(selected == target.path("take").intValue(), "快照命中数量与前若干项不符");
+        if (cells.isArray()) require(selected == cells.size(), "快照命中数量与指定卡位不符");
     }
 }

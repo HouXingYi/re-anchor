@@ -21,7 +21,11 @@ export type LayoutGroup = {
   columns: number
   row?: number
   column?: number
+  cells?: { row: number; column: number }[]
 }
+export type PopupAnchor =
+  | { triggerCss: string; relation: 'idref' }
+  | { triggerCss: string; relation: 'container'; containerCss: string }
 export type RootHop =
   | { kind: 'openShadow'; host: { css: string } }
   | { kind: 'frame'; host: { css: string }; origin: string; pathHint?: string }
@@ -40,6 +44,8 @@ export type FingerprintV1 = {
   target: {
     cardinality: 'one' | 'onePerUnit' | 'many'
     layoutGroup?: LayoutGroup
+    popup?: PopupAnchor
+    take?: number
     css: string[]
     must: Feature[]
     exclude: Feature[]

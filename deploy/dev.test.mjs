@@ -7,15 +7,15 @@ import { buildKeys, fingerprint } from './lib/dev-build.mjs'
 import { controlPath, listen, request } from './lib/dev-control.mjs'
 import { LocalProcesses } from './lib/processes.mjs'
 
-test('更新匹配器只使 SDK 和捆绑 SDK 的扩展、实验室失效', () => {
-  const inputs = { matcher: '1', extension: '1', testing: '1', desktop: '1' }
+test('更新匹配器只使 SDK 和捆绑 SDK 的扩展失效', () => {
+  const inputs = { matcher: '1', extension: '1', desktop: '1' }
   const initial = buildKeys(inputs)
   function dirty(change) {
     const next = buildKeys({ ...inputs, ...change })
     return Object.keys(next).filter((key) => next[key] !== initial[key])
   }
   assert.deepEqual(dirty({}), [])
-  assert.deepEqual(dirty({ matcher: '2' }), ['matcher', 'extension', 'testing'])
+  assert.deepEqual(dirty({ matcher: '2' }), ['matcher', 'extension'])
   assert.deepEqual(dirty({ extension: '2' }), ['extension'])
   assert.deepEqual(dirty({ desktop: '2' }), ['desktop'])
 })

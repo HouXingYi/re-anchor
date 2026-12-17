@@ -35,17 +35,7 @@ const name = { type: 'string', minLength: 1, maxLength: 160 }
 const url = { type: 'string', format: 'uri', maxLength: 8192 }
 const pattern = { type: 'string', minLength: 1, maxLength: 4096 }
 const mask = values('transparent', 'overlay', 'blur')
-const mode = values('specific', 'position', 'many', 'condition')
 const image = { type: 'string', pattern: '^data:image/(jpeg|png);base64,' }
-const comparison = obj(
-  {
-    css: str,
-    op: values('contains', 'equals', 'lt', 'gt', 'lte', 'gte'),
-    value: str,
-    attribute: str,
-  },
-  'css op value',
-)
 const evidence = { snapshot: ref('Snapshot'), fingerprint: ref('Fingerprint') }
 const batchSize = { minItems: 1, maxItems: 32 }
 // The Java service forwards the configure turn without translating or persisting it.
@@ -56,22 +46,15 @@ const targetInfo = {
   enabled: bool,
   mask,
   url,
-  appearance: ref('Appearance'),
   fingerprint: ref('Fingerprint'),
 }
 const targetFields = {
   ...targetInfo,
   id,
   revision: int,
-  hits: int,
-  visits: int,
-  health: opt({ type: 'integer', minimum: 0, maximum: 100 }),
-  lastHitAt: opt(date),
 }
-const targetRequired = 'id ruleId name enabled mask url appearance fingerprint revision hits visits'
-const replacement = { revision: int, ...evidence, appearance: ref('Appearance'), url }
-const caseFields = { id, name, source: values('snapshot', 'healing') }
-const reportFields = { envId: id, sdkVersion: str, results: { ...arr(obj()), minItems: 1 } }
+const targetRequired = 'id ruleId name enabled mask url fingerprint revision'
+const replacement = { revision: int, ...evidence, url }
 const nickname = { type: 'string', minLength: 1, maxLength: 32 }
 const schemas = {
   Login: obj({ name: nickname }, 'name'),
@@ -107,15 +90,8 @@ const schemas = {
     'code message requestId retryable',
   ),
   Deleted: obj({ id, state: str }, 'id'),
-  Name: obj({ name }, 'name'),
-  Environment: obj({ id, name, partitionKey: str, state: str }, 'id name partitionKey state'),
+  Workspace: obj({ id, name }, 'id name'),
   Fingerprint: { $ref: '../fingerprint/v1.schema.json' },
-  Appearance: obj({ kind: values('page', 'region', 'none'), css: str, reason: str }, 'kind'),
-  Comparison: { ...comparison, additionalProperties: false },
-  Condition: obj(
-    { ...comparison.properties, and: { ...arr(ref('Comparison')), maxItems: 3 } },
-    'css op value',
-  ),
   Snapshot: obj(
     {
       html: str,
@@ -128,9 +104,8 @@ const schemas = {
     },
     'html url expected',
   ),
-  Capture: obj(evidence, 'fingerprint snapshot'),
   CaptureTarget: {
-    ...obj({ ...replacement, id, name, mask }, 'name mask url appearance fingerprint snapshot'),
+    ...obj({ ...replacement, id, name, mask }, 'name mask url fingerprint snapshot'),
     dependentRequired: { id: ['revision'], revision: ['id'] },
   },
   CaptureBatch: {
@@ -169,89 +144,20 @@ const schemas = {
   NewRule: obj({ policyId: id, name, pattern }, 'policyId name pattern'),
   EditRule: obj({ name, pattern }),
   Target: obj(targetFields, targetRequired),
-  TargetDetail: obj(
-    { ...targetFields, snapshot: ref('Snapshot'), report: obj() },
-    targetRequired + ' snapshot',
-  ),
-  NewTarget: obj(
-    { ...targetInfo, ...evidence },
-    'ruleId name mask url appearance fingerprint snapshot',
-  ),
-  EditTarget: obj({ name, enabled: bool, mask, appearance: ref('Appearance') }),
-  Repair: obj(
-    { ...replacement, report: obj() },
-    'revision fingerprint snapshot appearance url report',
-  ),
-  Recapture: obj(replacement, 'revision fingerprint snapshot appearance url'),
-  Observation: obj(
-    { targetId: id, opportunityId: { type: 'string', maxLength: 128 }, revision: int, hit: bool },
-    'targetId opportunityId revision hit',
-  ),
-  Recorded: obj({ recorded: bool, health: int }, 'recorded'),
-  Todo: obj({ id, targetId: id, reason: str }, 'id targetId reason'),
-  SavedCase: obj(caseFields, 'id name source'),
-  NewCase: obj({ envId: id, name, mask, ...evidence, report: obj() }, 'envId name mask snapshot'),
-  CaseLabels: {
-    ...obj({ expected: { ...arr(id), uniqueItems: true } }, 'expected'),
-    additionalProperties: false,
-  },
-  CaseDetail: obj(
-    {
-      ...caseFields,
-      mask,
-      ...evidence,
-      before: ref('Capture'),
-      report: obj(),
-      envId: id,
-      createdAt: date,
-    },
-    'id name source mask snapshot',
-  ),
-  NewReport: obj(reportFields, 'envId sdkVersion results'),
-  Report: obj({ ...reportFields, id, createdAt: date }, 'id envId sdkVersion results createdAt'),
+  TargetDetail: obj({ ...targetFields, snapshot: ref('Snapshot') }, targetRequired + ' snapshot'),
+  NewTarget: obj({ ...targetInfo, ...evidence }, 'ruleId name mask url fingerprint snapshot'),
+  EditTarget: obj({ name, enabled: bool, mask }),
+  Recapture: obj(replacement, 'revision fingerprint snapshot url'),
   Listing: obj(
     {
       policies: arr(ref('Policy')),
       rules: arr(ref('Rule')),
       targets: arr(ref('Target')),
-      todos: arr(ref('Todo')),
-      cases: arr(ref('SavedCase')),
     },
-    'policies rules targets todos cases',
+    'policies rules targets',
   ),
   ConfigureInput: agentModel('ConfigureInput'),
   ConfigureResult: agentModel('ConfigureResult'),
-  AnalysisRequest: { oneOf: [ref('AnalyzeInput'), ref('ConfigureInput')] },
-  AnalysisResponse: { oneOf: [ref('Analysis'), ref('ConfigureResult')] },
-  AnalyzeInput: obj(
-    {
-      operation: values('capture', 'repair', 'test'),
-      intent: str,
-      url,
-      ...evidence,
-      candidates: arr(obj({ name: str, fingerprint: ref('Fingerprint') }, 'name fingerprint')),
-      before: ref('Capture'),
-    },
-    'operation intent url snapshot candidates',
-  ),
-  Analysis: obj(
-    {
-      intent: str,
-      pattern,
-      appearance: ref('Appearance'),
-      candidateIndex: int,
-      mode,
-      position: int,
-      condition: ref('Condition'),
-      css: str,
-      confidence: number,
-      reason: str,
-      risks: arr(str),
-      source: str,
-      question: str,
-    },
-    'intent pattern appearance candidateIndex mode confidence reason risks source',
-  ),
 }
 const map = {
   'POST /login': [
@@ -264,37 +170,19 @@ const map = {
   'POST /logout': ['logout', null, 'LoggedOut', '注销本次登录，不影响其他客户端'],
   'GET /health': ['apiHealth', null, 'Health', '检查策略数据库是否可用'],
   'GET /capabilities': ['capabilities', null, 'Capabilities', '获取 SDK 与 AI 服务可用性'],
-  'GET /environments': ['environments', null, 'Environment[]', '读取浏览器环境'],
+  'GET /workspace': ['workspace', null, 'Workspace', '解析账号主工作区，允许恢复同账号的旧工作区'],
+  'GET /workspace/{id}': ['ownedWorkspace', null, 'Workspace', '读取本账号下可用的工作区'],
   'GET /bookmarks': ['bookmarks', null, 'BookmarkPage', '分页检索当前账号的常用网站'],
   'GET /bookmarks/matches/{hash}': ['matchBookmark', null, 'BookmarkMatch', '通过网址摘要查询收藏'],
   'POST /bookmarks': ['createBookmark', 'BookmarkInput', 'Bookmark', '收藏网页'],
   'PATCH /bookmarks/{id}': ['updateBookmark', 'BookmarkInput', 'Bookmark', '修改收藏名称和网址'],
   'DELETE /bookmarks/{id}': ['removeBookmark', null, 'LoggedOut', '移除收藏'],
-  'POST /environments': ['createEnvironment', 'Name', 'Environment', '创建独立的浏览器环境'],
-  'GET /environments/{id}': ['environment', null, 'Environment', '读取环境及其分区'],
-  'PATCH /environments/{id}': ['renameEnvironment', 'Name', 'Environment', '重命名环境'],
-  'DELETE /environments/{id}': [
-    'deleteEnvironment',
-    null,
-    'Deleted',
-    '在分区已清理且没有关联策略时删除环境和实验室数据',
-  ],
-  'GET /studio': [
-    'studio',
-    null,
-    'Listing',
-    '按环境读取策略、URL 规则、指纹、待办和用例摘要，不读取快照',
-  ],
+  'GET /studio': ['studio', null, 'Listing', '读取指定工作区的策略、URL 规则与目标指纹'],
   'POST /policies': ['createPolicy', 'NewPolicy', 'Policy', '新建停用的访问策略'],
   'PATCH /policies/{id}': ['editPolicy', 'EditPolicy', 'Policy', '重命名或启停策略'],
-  'DELETE /policies/{id}': [
-    'deletePolicy',
-    null,
-    'Deleted',
-    '删除策略及其 URL 规则与目标，保留独立用例',
-  ],
+  'DELETE /policies/{id}': ['deletePolicy', null, 'Deleted', '删除策略及其 URL 规则、目标和快照'],
   'POST /rules': ['createRule', 'NewRule', 'Rule', '添加匹配完整 URL 的正则表达式'],
-  'PATCH /rules/{id}': ['editRule', 'EditRule', 'Rule', '修改规则，匹配范围变化时重新统计'],
+  'PATCH /rules/{id}': ['editRule', 'EditRule', 'Rule', '修改规则名称或完整 URL 表达式'],
   'DELETE /rules/{id}': ['deleteRule', null, 'Deleted', '删除规则及其目标'],
   'POST /captures': [
     'saveCaptureBatch',
@@ -303,55 +191,20 @@ const map = {
     '原子保存已验证的草稿，包含策略、网址、目标及快照，最多 32 个目标且请求不超过 16 MiB',
   ],
   'POST /targets': ['createTarget', 'NewTarget', 'Target', '保存目标指纹和预览确认后的静态快照'],
-  'GET /targets/{id}': ['targetDetail', null, 'TargetDetail', '读取目标、快照与最近一次修复报告'],
-  'PATCH /targets/{id}': [
-    'editTarget',
-    'EditTarget',
-    'Target',
-    '修改目标名称、屏蔽模式、启停状态或出现条件',
-  ],
-  'DELETE /targets/{id}': ['deleteTarget', null, 'Deleted', '删除目标、快照与关联的待办和统计'],
-  'POST /targets/{id}/sample': ['saveSample', null, 'SavedCase', '把当前目标独立保存为采集用例'],
-  'POST /targets/{id}/repair': [
-    'confirmRepair',
-    'Repair',
-    'Target',
-    '确认修复后原子保存前后对照用例、覆盖当前指纹和快照、重置统计及待办',
-  ],
+  'GET /targets/{id}': ['targetDetail', null, 'TargetDetail', '读取目标与当前快照'],
+  'PATCH /targets/{id}': ['editTarget', 'EditTarget', 'Target', '修改目标名称、屏蔽模式或启停状态'],
+  'DELETE /targets/{id}': ['deleteTarget', null, 'Deleted', '删除目标与快照'],
   'POST /targets/{id}/recapture': [
     'recapture',
     'Recapture',
     'Target',
-    '手动重采覆盖，不生成自愈用例',
+    '按当前修订替换目标指纹和快照',
   ],
-  'POST /observations': [
-    'observe',
-    'Observation',
-    'Recorded',
-    '记录唯一出现机会，允许同一次机会从未命中更正为命中',
-  ],
-  'DELETE /todos/{id}': ['ignoreTodo', null, 'Deleted', '忽略本次连续未命中的提醒'],
-  'POST /cases': [
-    'createCase',
-    'NewCase',
-    'SavedCase',
-    '独立保存采集样本，失败样本可省略指纹并留空预期节点',
-  ],
-  'PATCH /cases/{id}': [
-    'labelCase',
-    'CaseLabels',
-    'SavedCase',
-    '仅修改独立采集用例的预期节点，自愈档案只读',
-  ],
-  'GET /cases/{id}': ['caseDetail', null, 'CaseDetail', '读取独立的采集或自愈用例'],
-  'DELETE /cases/{id}': ['deleteCase', null, 'Deleted', '删除实验室用例'],
-  'GET /reports': ['reports', null, 'Report[]', '读取当前环境的 SDK 测试结果'],
-  'POST /reports': ['recordReport', 'NewReport', 'Report', '记录一次测试及相关 SDK 版本'],
   'POST /analyze': [
     'analyze',
-    'AnalysisRequest',
-    'AnalysisResponse',
-    '按需处理一次草稿对话、采集、修复或 AI 测试请求，不自动写入策略',
+    'ConfigureInput',
+    'ConfigureResult',
+    '按需分析一次采集对话并返回结构化建议',
   ],
 }
 const doc = {

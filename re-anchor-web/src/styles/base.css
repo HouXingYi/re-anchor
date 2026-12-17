@@ -302,14 +302,6 @@ details[open] > summary {
   gap: 6px;
   font-weight: 550;
 }
-.env-list {
-  display: grid;
-  gap: 0;
-}
-.env-list > .line {
-  padding: 10px 0;
-  border-bottom: 1px solid #edf0f5;
-}
 .props {
   display: grid;
   grid-template-columns: 72px 1fr;

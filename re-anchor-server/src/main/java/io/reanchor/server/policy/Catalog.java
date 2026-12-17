@@ -3,12 +3,11 @@ package io.reanchor.server.policy;
 import static io.reanchor.server.infra.Json.*;
 import static io.reanchor.server.infra.Problem.require;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.reanchor.server.environment.Workspaces;
 import io.reanchor.server.infra.Problem;
 import io.reanchor.server.infra.Sessions;
 import io.reanchor.server.infra.Store;
-import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -16,12 +15,16 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class Catalog {
+    private static final String TARGET_FIELDS =
+            "t.id,t.rule_id,t.name,t.enabled,t.mask,t.url,t.fingerprint_json,t.revision";
     private final Store db;
     private final Sessions sessions;
+    private final Workspaces workspaces;
 
-    public Catalog(Store db, Sessions sessions) {
+    public Catalog(Store db, Sessions sessions, Workspaces workspaces) {
         this.sessions = sessions;
         this.db = db;
+        this.workspaces = workspaces;
     }
 
     ObjectNode listing(String env) {
@@ -39,31 +42,17 @@ public class Catalog {
         result.set(
                 "targets",
                 db.list(
-                        """
-                select t.* from protected_target t join url_rule r on t.rule_id=r.id
+                        "select " + TARGET_FIELDS
+                                + """
+                  from protected_target t join url_rule r on t.rule_id=r.id
                 join access_policy p on r.policy_id=p.id where p.env_id=? order by t.name,t.id
                 """,
                         env));
-        result.set(
-                "todos",
-                db.list(
-                        """
-                select d.id,d.target_id,d.reason from healing_todo d join protected_target t on d.target_id=t.id
-                join url_rule r on t.rule_id=r.id join access_policy p on r.policy_id=p.id
-                where p.env_id=? order by t.health,d.opened_seq desc
-                """,
-                        env));
-        result.set(
-                "cases",
-                db.list("select id,name,source from lab_sample where env_id=? order by created_at desc,id", env));
         return result;
     }
 
     void environment(String id) {
-        db.one(
-                "select id from environment where id=? and state='ACTIVE' and owner_id=?",
-                identifier(id),
-                sessions.owner());
+        workspaces.owned(id);
     }
 
     ObjectNode createPolicy(ObjectNode body) {
@@ -128,10 +117,11 @@ public class Catalog {
         String updated = pattern(data);
         db.write("update url_rule set name=?,pattern=? where id=?", text(data, "name", 160), updated, id);
         if (!updated.equals(original.path("pattern").asText())) {
-            // A broader or narrower URL changes the population of eligible visits.
+            // Reject stale recapture drafts based on the original URL rule.
             for (var target : db.rows("select id from protected_target where rule_id=?", id)) {
                 String targetId = key(target, "id");
-                if (!recaptured.contains(targetId)) resetObservations(targetId);
+                if (!recaptured.contains(targetId))
+                    db.write("update protected_target set revision=revision+1 where id=?", targetId);
             }
         }
         return rule(id);
@@ -145,65 +135,27 @@ public class Catalog {
                 """;
 
     ObjectNode target(String id) {
-        return db.one("select t.* from protected_target t " + TARGET_OWNER, id, sessions.owner());
+        return db.one("select " + TARGET_FIELDS + " from protected_target t " + TARGET_OWNER, id, sessions.owner());
     }
 
     ObjectNode detail(String id) {
-        var data = db.one(
-                """
-                select t.*,s.snapshot_json,s.report_json from protected_target t
-                join target_snapshot s on t.id=s.target_id
-                """
+        return db.one(
+                "select " + TARGET_FIELDS + ",s.snapshot_json from protected_target t"
+                        + " join target_snapshot s on t.id=s.target_id "
                         + TARGET_OWNER,
                 id,
                 sessions.owner());
-        if (!data.hasNonNull("report")) data.remove("report");
-        return data;
-    }
-
-    private static final String OWNED_SAMPLE =
-            """
-                from lab_sample s join environment e on s.env_id=e.id
-                where s.id=? and e.owner_id=?
-                """;
-
-    ObjectNode sample(String id) {
-        return db.one("select s.* " + OWNED_SAMPLE, id, sessions.owner());
-    }
-
-    Optional<ObjectNode> observed(String id, int revision) {
-        return db.maybe(
-                "select t.id,t.revision,t.appearance_json from protected_target t " + TARGET_OWNER
-                        + " and t.revision=? and t.enabled=true and p.enabled=true for update",
-                id,
-                sessions.owner(),
-                revision);
     }
 
     ObjectNode editTarget(String id, ObjectNode body) {
-        var existing = target(id);
-        var data = merge(existing.deepCopy(), only(body, "name", "mask", "enabled", "appearance"));
-        var condition = appearance(data);
+        var data = merge(target(id), only(body, "name", "mask", "enabled"));
         db.write(
-                "update protected_target set name=?,enabled=?,mask=?,appearance_json=? where id=?",
+                "update protected_target set name=?,enabled=?,mask=? where id=?",
                 text(data, "name", 160),
                 enabled(data),
                 mask(data),
-                condition.toString(),
                 id);
-        if (!existing.path("appearance").equals(condition)) resetObservations(id);
         return target(id);
-    }
-
-    void resetObservations(String id) {
-        db.write("delete from appearance_event where target_id=?", id);
-        db.write("delete from healing_todo where target_id=?", id);
-        db.write(
-                """
-            update protected_target set revision=revision+1, visits=0,hits=0,health=null,last_hit_at=null
-            where id=?
-            """,
-                id);
     }
 
     ObjectNode remove(String table, String id) {
@@ -211,15 +163,6 @@ public class Catalog {
             case "access_policy" -> policy(id);
             case "url_rule" -> rule(id);
             case "protected_target" -> target(id);
-            case "healing_todo" -> db.one(
-                    """
-                    select d.id from healing_todo d join protected_target t on d.target_id=t.id
-                    join url_rule r on t.rule_id=r.id join access_policy p on r.policy_id=p.id
-                    join environment e on p.env_id=e.id where d.id=? and e.owner_id=?
-                    """,
-                    id,
-                    sessions.owner());
-            case "lab_sample" -> db.one("select s.id " + OWNED_SAMPLE, id, sessions.owner());
             default -> throw Problem.missing();
         }
         if (db.write("delete from " + table + " where id=?", identifier(id)) != 1) throw Problem.missing();
@@ -245,13 +188,5 @@ public class Catalog {
         var value = text(data, "mask", 16);
         require(Set.of("transparent", "overlay", "blur").contains(value), "未知屏蔽方式");
         return value;
-    }
-
-    static JsonNode appearance(ObjectNode data) {
-        var condition = data.path("appearance");
-        var kind = text(condition, "kind", 16);
-        require(Set.of("page", "region", "none").contains(kind), "出现条件无效");
-        if (kind.equals("region")) text(condition, "css", 2048);
-        return condition;
     }
 }

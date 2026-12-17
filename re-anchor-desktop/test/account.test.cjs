@@ -16,7 +16,7 @@ test('业务地址允许本机 HTTP 和远程 HTTPS，拒绝凭据、路径和�
   }
 })
 
-test('只有原本机服务的旧账号复用升级前的浏览器存储和 AI 历史', () => {
+test('只有原本机服务的旧账号复用升级前的浏览器存储', () => {
   const local = 'http://127.0.0.1:18080'
   const central = 'https://anchor.example'
   assert.equal(accountScope(local, 'local'), '')
@@ -27,7 +27,15 @@ test('只有原本机服务的旧账号复用升级前的浏览器存储和 AI �
 
 test('未登录不能访问工作台，普通 IPC 不能读取登录凭据', () => {
   assert.throws(() => asUser(() => 1), /登录/)
-  for (const path of ['/login', '/logout', '/me']) {
+  for (const path of [
+    '/login',
+    '/logout',
+    '/me',
+    '/environments',
+    '/observations',
+    '/reports',
+    '/cases',
+  ]) {
     assert.throws(() => exposedPath(path, 'POST'))
   }
 })

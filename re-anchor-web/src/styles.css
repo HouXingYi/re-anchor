@@ -5,8 +5,6 @@
 @import './styles/bookmarks.css';
 @import './styles/panel.css';
 @import './styles/capture.css';
-@import './styles/cases.css';
+@import './styles/capture-collection.css';
 @import './styles/responsive.css';
 @import './styles/policies.css';
-
-@import './styles/calls.css';

@@ -1,4 +1,4 @@
-import type { ResolutionIssue } from '../../contracts/policy'
+import type { CaptureAttestation, ResolutionIssue, SelectionHint } from '../../contracts/policy'
 import type { FingerprintV1 } from '@re-anchor/matcher'
 import { address, findFrame, peers, scopeOf, type Peer } from './routes'
 import {
@@ -17,6 +17,8 @@ type Discovered = {
   elements: DiscoveredElement[]
   frames: { epoch: string; x: number; y: number }[]
   truncated: boolean
+  selection?: SelectionHint
+  reference?: SelectionHint
 }
 type Resolved = { picks: ElementGroup[]; unresolved: string[]; issues?: ResolutionIssue[] }
 
@@ -29,12 +31,26 @@ function owner(from: Peer, id: string) {
   return found.length === 1 ? found[0] : undefined
 }
 
-async function discover(from: Peer, request: Request, intent = '', explore = false) {
+async function discover(
+  from: Peer,
+  request: Request,
+  intent = '',
+  explore = false,
+  layerId?: string,
+  referenceId?: string,
+) {
   const documents = inTab(from).sort((a, b) => a.frame - b.frame)
+  const selected = typeof layerId === 'string' ? owner(from, layerId) : undefined
+  const referenceOwner = typeof referenceId === 'string' ? owner(from, referenceId) : undefined
   const pages = await Promise.all(
-    documents.map(async (peer) => {
+    documents.map(async (peer): Promise<Discovered> => {
       try {
-        const result = await request<Discovered>(peer, 'capture.discover', { intent, explore })
+        const result = await request<Discovered>(peer, 'capture.discover', {
+          intent,
+          explore,
+          ...(peer === selected && { id: layerId }),
+          ...(peer === referenceOwner && { referenceId }),
+        })
         if (!scopeOf(peer)) throw Error('DOCUMENT_GONE')
         return result
       } catch (error) {
@@ -46,12 +62,15 @@ async function discover(from: Peer, request: Request, intent = '', explore = fal
   const views = new Map(
     pages.flatMap((page) => page.frames.map((frame) => [frame.epoch, frame] as const)),
   )
-  const elements = pages.flatMap((page, i) => {
+  let selection: SelectionHint | undefined
+  let reference: SelectionHint | undefined
+  const elements: DiscoveredElement[] = []
+  frame: for (const [i, page] of pages.entries()) {
     let x = 0,
       y = 0
     for (let frame = documents[i]; frame.parent; frame = frame.parent) {
       const view = views.get(frame.documentEpoch)
-      if (!view) return []
+      if (!view) continue frame
       x += view.x
       y += view.y
     }
@@ -59,15 +78,30 @@ async function discover(from: Peer, request: Request, intent = '', explore = fal
       rect.x += Math.round(x)
       rect.y += Math.round(y)
     }
-    return page.elements
-  })
+    const offset = (hint: SelectionHint) => ({
+      ...hint,
+      rect: { ...hint.rect, x: hint.rect.x + Math.round(x), y: hint.rect.y + Math.round(y) },
+    })
+    if (documents[i] === selected && page.selection) selection = offset(page.selection)
+    if (documents[i] === referenceOwner && page.reference) reference = offset(page.reference)
+    elements.push(...page.elements)
+  }
   return {
-    elements: shortlist(elements, intent),
+    elements: shortlist(elements, intent, selection?.id, reference?.id),
     truncated: elements.length > elementLimit || pages.some((page) => page.truncated),
+    ...(selection && { selection }),
+    ...(reference && { reference }),
   }
 }
 
-async function resolve(from: Peer, groups: ElementGroup[], intent: string, request: Request) {
+async function resolve(
+  from: Peer,
+  groups: ElementGroup[],
+  intent: string,
+  request: Request,
+  selectedLayerId?: string,
+  referenceId?: string,
+) {
   if (
     groups.length > targetLimit ||
     groups.reduce((total, group) => total + group.ids.length, 0) > elementLimit
@@ -93,11 +127,26 @@ async function resolve(from: Peer, groups: ElementGroup[], intent: string, reque
       parts.set(group, ids)
     }
   }
+  if (referenceId) {
+    const source = owner(from, referenceId)
+    if (!source || destinations.size !== 1 || !destinations.has(source))
+      throw Error('STALE_REFERENCE')
+  }
+  // A group split across frames or containing a missing ID cannot expand a local card.
+  const selected =
+    typeof selectedLayerId === 'string' &&
+    groups.length === 1 &&
+    destinations.size === 1 &&
+    !unresolved.size
+      ? owner(from, selectedLayerId)
+      : undefined
   const results = await Promise.all(
     [...destinations].map(([peer, parts]) =>
       request<Resolved>(peer, 'capture.resolve', {
         intent,
         groups: [...parts].map(([group, ids]) => ({ name: group.name, ids })),
+        ...(peer === selected && { selectedLayerId }),
+        ...(referenceId && { referenceId }),
       }),
     ),
   )
@@ -161,6 +210,7 @@ export const batchMethods = new Set([
   'capture.discover',
   'capture.resolve',
   'capture.layer',
+  'capture.attested',
   'capture.hint',
   'matcher.previewGroup',
 ])
@@ -170,14 +220,50 @@ export async function dispatchBatch(from: Peer, command: Command, request: Reque
   const { payload = {}, method } = command
   switch (method) {
     case 'capture.discover':
-      return discover(from, request, payload.intent, payload.explore)
+      return discover(
+        from,
+        request,
+        payload.intent,
+        payload.explore,
+        payload.id,
+        payload.referenceId,
+      )
     case 'capture.resolve':
-      return resolve(from, payload.groups ?? [], payload.intent ?? '', request)
+      return resolve(
+        from,
+        payload.groups ?? [],
+        payload.intent ?? '',
+        request,
+        payload.selectedLayerId,
+        payload.referenceId,
+      )
     case 'capture.hint':
     case 'capture.layer': {
       const peer = owner(from, payload.id ?? '')
       if (!peer) throw Error('STALE_ELEMENT')
       return request(peer, method, payload)
+    }
+    case 'capture.attested': {
+      const peer = owner(from, payload.id ?? '')
+      if (!peer) throw Error('STALE_ELEMENT')
+      const captured = await request<CaptureAttestation>(peer, method, payload)
+      if (!scopeOf(peer)) throw Error('DOCUMENT_GONE')
+      if (peer.frame) {
+        captured.snapshot.url = from.url.href
+        for (let frame = peer; frame.parent && frame.via; frame = frame.parent) {
+          const { x, y } = frame.via
+          for (const rect of [
+            captured.snapshot.rect,
+            captured.selection.rect,
+            ...(captured.alternatives ?? []).map(({ rect }) => rect),
+          ]) {
+            if (!rect) continue
+            rect.x += Math.round(x)
+            rect.y += Math.round(y)
+          }
+        }
+      }
+      return captured
     }
     case 'matcher.previewGroup':
       return preview(from, payload.fingerprints ?? [], request)

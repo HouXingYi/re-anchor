@@ -66,6 +66,23 @@ export function publicDestination(element: Element) {
   return ':is([href="' + path + '"],[href^="' + path + '?"],[href^="' + path + '#"])'
 }
 
+const trackingParameter = /^(?:utm_[a-z_]+|spm(?:_id(?:_from)?)?|vd_source|gclid|fbclid)$/i
+
+function publicLinkKey(link: Element) {
+  if (!publicDestination(link)) return
+  const url = new URL(link.getAttribute('href')!.trim(), link.ownerDocument.baseURI)
+  for (const name of [...url.searchParams.keys()]) {
+    if (trackingParameter.test(name)) url.searchParams.delete(name)
+  }
+  url.searchParams.sort()
+  return url.href
+}
+
+export function samePublicDestination(left: Element, right: Element) {
+  const destination = publicLinkKey(left)
+  return destination !== undefined && destination === publicLinkKey(right)
+}
+
 function nearestRegion(element: Element) {
   const root = element.getRootNode() as DomRoot
   for (

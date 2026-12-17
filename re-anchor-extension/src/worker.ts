@@ -8,22 +8,13 @@ import {
   scopeOf,
   type Peer,
 } from './routes'
-import {
-  controlMethods,
-  randomId,
-  type Command,
-  type Guard,
-  type Link,
-  type Payload,
-  type Scope,
-} from './wire'
+import { controlMethods, randomId, type Command, type Guard, type Link, type Payload } from './wire'
 import { batchMethods, dispatchBatch } from './batch'
 
 interface PendingRequest {
   from: Peer
   to: Peer
   method: string
-  originalScope?: Scope
   complete?: (message: DocumentResult) => void
 }
 interface DocumentResult {
@@ -32,20 +23,14 @@ interface DocumentResult {
   ok: boolean
   error?: string
   value?: {
-    candidates?: { fingerprint: { scope: Scope } }[]
     rect?: { x: number; y: number }
     url?: string
   }
 }
-interface ActivePage {
-  visit: string
-  targets: Guard[]
-  url: string
-}
 
 const pendingRequests = new Map<string, PendingRequest>()
 const pendingBatches = new Set<string>()
-const activePages = new Map<number, ActivePage>()
+const activeTargets = new Map<number, Guard[]>()
 let relay: chrome.runtime.Port | undefined
 const tabRoot = (tab: number) => peers.get(routeKey({ tab, frame: 0 }))
 
@@ -91,7 +76,7 @@ function disconnect(peer: Peer) {
     if (entry.complete) entry.complete(failure)
     else send(failure)
   }
-  if (!peer.frame) activePages.delete(peer.tab)
+  if (!peer.frame) activeTargets.delete(peer.tab)
   else if (peer.hits?.length) publishStatus(peer.tab)
   send({ kind: 'gone', ...address(peer) })
 }
@@ -99,8 +84,8 @@ function disconnect(peer: Peer) {
 // 完整 URL 只在宿主中筛选一次。每次只在已关联的 frame 内运行自己的规则。
 function distribute(tab: number) {
   const top = tabRoot(tab)
-  const state = activePages.get(tab)
-  if (!top || !state) return
+  const active = activeTargets.get(tab)
+  if (!top || !active) return
   const groups = new Map<Peer, Guard[]>()
   for (const peer of peers.values()) {
     if (peer.tab !== tab || !scopeOf(peer)) continue
@@ -108,7 +93,7 @@ function distribute(tab: number) {
     if (peer.frame) bind(peer)
     groups.set(peer, [])
   }
-  for (const target of state.targets) {
+  for (const target of active) {
     if (!target.fingerprint?.scope) continue
     const copy = structuredClone(target)
     const scope = copy.fingerprint.scope
@@ -123,7 +108,7 @@ function distribute(tab: number) {
       method: 'policy.apply',
       requestId: '',
       ...address(peer),
-      payload: { targets, visit: state.visit },
+      payload: { targets },
     })
   }
 }
@@ -183,11 +168,8 @@ function dispatch(command: Command) {
   if (batchMethods.has(method)) return batch(from, command)
   if (method === 'policy.apply') {
     if (from.frame) return fail('TOP_FRAME_REQUIRED')
-    const url = command.payload?.url ?? from.url.href
-    const current = activePages.get(from.tab)
-    const visit = current?.url === url ? current.visit : randomId()
-    from.url = new URL(url)
-    activePages.set(from.tab, { visit, url, targets: command.payload?.targets ?? [] })
+    from.url = new URL(command.payload?.url ?? from.url.href)
+    activeTargets.set(from.tab, command.payload?.targets ?? [])
     distribute(from.tab)
     return send({ kind: 'result', ...address(from), requestId, ok: true, value: { ok: true } })
   }
@@ -199,10 +181,9 @@ function dispatch(command: Command) {
     }
   }
   const scope = scopeFor(command.payload)
-  const originalScope = method === 'matcher.propose' && scope ? structuredClone(scope) : undefined
   const to = scope ? findFrame(from, scope) : from
   if (!to) return fail('ROOT_UNAVAILABLE')
-  pendingRequests.set(requestId, { from, to, method, originalScope })
+  pendingRequests.set(requestId, { from, to, method })
   setTimeout(() => pendingRequests.delete(requestId), 30000)
   to.port.postMessage({ ...command, ...address(to) })
 }
@@ -212,10 +193,6 @@ function receiveResult(peer: Peer, message: DocumentResult) {
   if (!entry || entry.to !== peer) return
   pendingRequests.delete(message.requestId)
   if (entry.complete) return entry.complete(message)
-  if (entry.originalScope && message.ok) {
-    for (const candidate of message.value?.candidates ?? [])
-      candidate.fingerprint.scope = entry.originalScope
-  }
   if (entry.method === 'capture.snapshot' && message.value && message.ok) {
     const { rect } = message.value
     if (peer.frame && scopeOf(peer)) {

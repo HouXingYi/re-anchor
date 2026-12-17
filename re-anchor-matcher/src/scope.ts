@@ -34,10 +34,11 @@ export function resolveArea(
   root: DomRoot,
   { region, verify }: FingerprintV1,
   live = false,
+  qualifiedPopup?: Element,
 ): { area: Boundary } | Halt {
   let area: Boundary = root
   if (region) {
-    const selected = resolveRegion(root, region)
+    const selected = qualifiedPopup ? { area: qualifiedPopup } : resolveRegion(root, region)
     if ('decision' in selected) return selected
     area = selected.area
     if (verify.ready === 'regionVisible' && !rendered(area)) {
@@ -59,7 +60,7 @@ export function resolveArea(
 // 先确定应覆盖的行。若用按钮反推行数，按钮消失时会把漏选误判为合法空集。
 export function resolveUnits(
   area: Boundary,
-  { units, identity, verify, position, mode, condition }: FingerprintV1,
+  { units, identity, verify, position, mode, condition, target }: FingerprintV1,
   evidence: VerificationEvidence,
   reference: (node: Element) => NodeRef,
   eventTarget?: Element,
@@ -85,6 +86,7 @@ export function resolveUnits(
       return { decision: 'uncertain', reasonCode: 'IDENTITY_UNPROVEN' }
     keys.add(key)
     rowIndex++
+    if (target.take !== undefined && rowIndex > target.take) continue
     if (mode === 'position' && rowIndex !== position) continue
     if (mode === 'condition' && !conditionMatches(row, condition!)) continue
     if (identity && key !== identity.expected) continue

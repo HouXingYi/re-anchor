@@ -50,7 +50,12 @@ function commonRegion(elements: Element[]) {
 }
 
 /** 行号会变。只提取用户描述能印证、且所有已选行一致的字段值。 */
-function tableSelection(elements: Element[], intent: string) {
+export function tableSelection(
+  elements: Element[],
+  intent: string,
+  repeated: boolean,
+  take?: number,
+) {
   const rows = elements.map((el) => el.closest('tr'))
   const first = rows[0]
   if (
@@ -75,8 +80,10 @@ function tableSelection(elements: Element[], intent: string) {
     )
       conditions.push({ css, op: 'equals', value })
   }
+  // 前 N 与行条件不能同时表达。必须在原生和语义候选分流前拒绝，避免条件失效后仍屏蔽。
+  if (take && conditions.length) throw Error('UNVERIFIED')
   const [firstField, ...rest] = conditions
-  if (rest.length > 3 || (!firstField && elements.length === 1)) return
+  if (rest.length > 3 || (!firstField && elements.length === 1 && !repeated)) return
   const condition = firstField && { ...firstField, ...(rest.length && { and: rest }) }
   return {
     units: { css: 'tbody > tr' },
@@ -89,13 +96,15 @@ export function semanticCandidate(
   elements: Element[],
   intent: string,
   adapter: LocalRootAdapter,
+  take?: number,
+  row = tableSelection(elements, intent, !!take, take),
 ): Candidate | undefined {
   const first = elements[0]
   if (!first || first.matches('a[href],[role=link]')) return
   const role = roleOf(first)
   if (!elements.every((el) => el.localName === first.localName && roleOf(el) === role)) return
   const region = commonRegion(elements)
-  const row = tableSelection(elements, intent)
+  if (take && (!region || (!row && elements.length < 2))) return
   const tag = CSS.escape(first.localName)
   const name = safeText(accessibleName(first))
   const title = first.getAttribute('title')
@@ -132,6 +141,7 @@ export function semanticCandidate(
     ...row,
     target: {
       cardinality: row ? 'onePerUnit' : elements.length > 1 ? 'many' : 'one',
+      ...(take && { take }),
       css: [css],
       must,
       exclude: [],
@@ -146,16 +156,20 @@ export function semanticCandidate(
   const candidate = {
     fingerprint,
     count: elements.length,
-    name: row?.condition
-      ? '按行内条件匹配'
-      : row
-        ? '每行一个'
-        : d && !name
-          ? '按图标形状匹配'
-          : '按控件与所属区域匹配',
-    explanation: row?.condition
-      ? '逐行核对字段，所有条件同时满足时才选中。'
-      : '在所属区域逐个验证控件，页面中的排序变化不会改变选择。',
+    name: take
+      ? '前 ' + take + ' 项'
+      : row?.condition
+        ? '按行内条件匹配'
+        : row
+          ? '每行一个'
+          : d && !name
+            ? '按图标形状匹配'
+            : '按控件与所属区域匹配',
+    explanation: take
+      ? '按所属区域的文档顺序核对，不足指定数量时停止匹配。'
+      : row?.condition
+        ? '逐行核对字段，所有条件同时满足时才选中。'
+        : '在所属区域逐个验证控件，页面中的排序变化不会改变选择。',
   }
   const expected = new Set(elements)
   if (agrees(candidate, adapter, expected)) return candidate

@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join, delimiter } from 'node:path'
 import { agentDirectory, desktopDirectory, root } from './paths.mjs'
 
-export const projects = ['matcher', 'testing', 'extension', 'desktop']
-const workspace = [...projects, 'web']
+export const projects = ['matcher', 'extension', 'desktop']
+const workspace = [...projects, 'testing', 'web']
 export const project = (name) => join(root, 're-anchor-' + name)
 export const devDirectory = join(root, '.local', 'dev')
 const windows = process.platform === 'win32'
@@ -78,12 +78,11 @@ export async function setup(processes, force = false) {
   )
 }
 
-// Both esbuild bundles inline the SDK. Their stamps must include its inputs.
+// The extension bundle inlines the SDK, so its stamp includes the matcher inputs.
 export function buildKeys(inputs) {
   return {
     ...inputs,
     extension: hash(inputs.extension + inputs.matcher),
-    testing: hash(inputs.testing + inputs.matcher),
   }
 }
 
@@ -93,7 +92,6 @@ export async function buildDesktop(processes) {
   )
   const bundles = {
     extension: ['relay.js', 'worker.js', 'content.js', 'manifest.json', 'relay.html'],
-    testing: ['index.cjs', 'runner.js', 'fixture.js'],
   }
   const keys = {}
   const outputs = {}
@@ -124,7 +122,7 @@ export async function buildDesktop(processes) {
     )
   }
   const changed = await build('matcher')
-  const rest = await Promise.allSettled(['extension', 'testing', 'desktop'].map(build))
+  const rest = await Promise.allSettled(['extension', 'desktop'].map(build))
   const failure = rest.find((result) => result.status === 'rejected')
   if (failure) throw failure.reason
   return changed || rest.some((result) => result.value)

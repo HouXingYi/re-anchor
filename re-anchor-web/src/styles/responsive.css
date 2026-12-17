@@ -10,16 +10,9 @@
     font-size: 13px;
     gap: 5px;
   }
-  .workspace,
-  .lab {
+  .workspace {
     gap: 8px;
     padding: 8px;
-  }
-  .stats > div {
-    padding: 0 10px;
-  }
-  .lab-content {
-    padding: 16px;
   }
 }
 @media (max-width: 920px) {
@@ -30,8 +23,7 @@
   .nav {
     gap: 10px;
   }
-  .nav nav svg,
-  .toolbar .ant-btn.fixture-link {
+  .nav nav svg {
     display: none;
   }
   .workspace:not(.wide) {
@@ -39,12 +31,5 @@
   }
   .unit {
     padding: 14px;
-  }
-  .stats {
-    grid-template-columns: repeat(3, 1fr);
-    row-gap: 14px;
-  }
-  .lab {
-    grid-template-columns: 204px minmax(0, 1fr);
   }
 }

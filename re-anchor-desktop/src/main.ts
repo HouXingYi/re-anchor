@@ -60,14 +60,11 @@ app
         else activateOnReady = true
         if (development && argv.includes('--ra-dev-restart')) restartClient?.()
       })
-      const { startFixtures } = await import('./lab')
-      const site = await startFixtures().catch((e) => {
-        if (e.code === 'EADDRINUSE') return startFixtures(0)
-        throw e
-      })
-      app.on('will-quit', site.close)
+      const { startHandshake } = await import('./handshake')
+      const handshake = await startHandshake()
+      app.on('will-quit', handshake.close)
       const studio = new (await import('./studio')).Studio(
-        site.origin,
+        handshake.origin,
         app.commandLine.hasSwitch('start-minimized'),
       )
       workbench = studio.win

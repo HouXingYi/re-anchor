@@ -1,8 +1,9 @@
 import { Button, Select } from 'antd'
-import { CircleCheck, CircleAlert, Eye, FlaskConical, LoaderCircle, RefreshCw } from 'lucide-react'
+import { CircleCheck, CircleAlert, Eye, LoaderCircle, RefreshCw } from 'lucide-react'
 import { useStudio } from '../shared/hooks'
 import { masks } from '../shared/rules'
 import { affected, routeProblem, type Board } from './board'
+import { requiresCandidateChoice } from './plan'
 import type { useVerification } from './verification'
 
 type Props = {
@@ -10,11 +11,14 @@ type Props = {
   url: string
   readOnly: boolean
   error: string
-  mark: boolean
   verification: ReturnType<typeof useVerification>
   apply: (next: Board) => void
-  save: () => void
-  addSample: () => void
+  editing: boolean
+  sharedChange: boolean
+  collectionFull: boolean
+  saving: boolean
+  confirm: () => void
+  saveDirect?: () => void
 }
 
 export function Footer({
@@ -22,15 +26,20 @@ export function Footer({
   url,
   readOnly,
   error,
-  mark,
   verification,
   apply,
-  save,
-  addSample,
+  editing,
+  sharedChange,
+  collectionFull,
+  saving,
+  confirm,
+  saveDirect,
 }: Props) {
   const { data, destination } = useStudio()
   const { route, targets, active } = board
   const entry = targets[active]
+  const popup = verification.popups?.[active]
+  const grid = verification.valid?.fingerprints[active]?.target.layoutGroup
   const enabled = data.policies.find((p) => p.id === route.policyId)?.enabled
   const effect = !enabled
     ? '启用策略后生效'
@@ -40,6 +49,17 @@ export function Footer({
   const others = affected(board, data)
   const problem = routeProblem(board, data, url) || verification.problem
   const canSave = !readOnly && !problem && !!verification.valid
+  let proofMessage = '当前页已高亮 ' + verification.count + ' 项'
+  if (targets.length === 1 && grid) {
+    const count = verification.count
+    if (count === 1) proofMessage = '已高亮 1 张卡片'
+    else if (grid.cells?.length) proofMessage = '已高亮 ' + count + ' 个卡位'
+    else if (grid.row) proofMessage = '已高亮第 ' + grid.row + ' 行 · ' + count + ' 张卡片'
+    else if (grid.column) proofMessage = '已高亮第 ' + grid.column + ' 列 · ' + count + ' 张卡片'
+    else proofMessage = '已高亮整块区域 · ' + count + ' 张卡片'
+  }
+  if (popup === 'open') proofMessage = '已高亮所选悬浮范围'
+  if (popup === 'closed') proofMessage = '面板已收起 · 展开时已核验'
   return (
     <footer className="cap-footer">
       {entry && (
@@ -74,16 +94,14 @@ export function Footer({
                   {verification.masked ? (
                     <>
                       <Eye size={15} />
-                      正在预览{masks[entry.mask]}
+                      {popup === 'closed'
+                        ? '预览已开启 · 悬停展开查看'
+                        : '正在预览' + masks[entry.mask]}
                     </>
                   ) : (
                     <>
                       <CircleCheck size={15} />
-                      {targets.length === 1 && verification.valid.fingerprints[0].target.layoutGroup
-                        ? verification.count === 1
-                          ? '已高亮 1 张卡片'
-                          : '已高亮整块区域 · ' + verification.count + ' 张卡片'
-                        : '当前页已高亮 ' + verification.count + ' 项'}
+                      {proofMessage}
                     </>
                   )}
                   {targets.length > 1 &&
@@ -92,7 +110,7 @@ export function Footer({
                       : ' · ' + targets.length + ' 个目标')}
                 </strong>
                 <small>
-                  {verification.masked && entry.mask === 'transparent'
+                  {verification.masked && popup !== 'closed' && entry.mask === 'transparent'
                     ? '外观不变，无法点击'
                     : effect}
                 </small>
@@ -103,42 +121,51 @@ export function Footer({
                 正在检查当前页…
               </span>
             )}
-            {!verification.valid && !verification.checking && (
-              <button className="link" disabled={readOnly} onClick={verification.retry}>
-                <RefreshCw size={13} />
-                重新检查
-              </button>
-            )}
+            {!verification.valid &&
+              !verification.checking &&
+              popup !== 'invalid' &&
+              !requiresCandidateChoice(entry.fields) && (
+                <button className="link" disabled={readOnly} onClick={verification.retry}>
+                  <RefreshCw size={13} />
+                  重新检查
+                </button>
+              )}
           </div>
         </>
       )}
-      <div className="line">
-        <Button
-          className="cap-sample"
-          icon={<FlaskConical size={15} />}
-          title="保留当前页面样本，供测试实验室使用"
-          data-testid="sample-draft"
-          disabled={readOnly || !!(entry && verification.checking)}
-          onClick={addSample}
-        >
-          {mark ? '标注并加入测试集' : '加入测试集'}
-        </Button>
+      <div className="line cap-footer-actions">
         {entry && (
-          <Button
-            className="flex"
-            type="primary"
-            data-testid="save-target"
-            disabled={!canSave}
-            onClick={save}
-          >
-            {others.length && route.scope === 'all'
-              ? '确认修改共享规则'
-              : destination.replace
-                ? '确认覆盖并保存'
-                : '确认并保存'}
-          </Button>
+          <div className="actions cap-save-actions">
+            <Button
+              className="flex"
+              type="primary"
+              data-testid="confirm-target"
+              disabled={!canSave || collectionFull}
+              onClick={confirm}
+            >
+              {editing ? '确认修改并返回清单' : '加入清单'}
+            </Button>
+            {saveDirect && (
+              <Button
+                className="flex"
+                data-testid="save-target"
+                disabled={!canSave}
+                loading={saving}
+                title="仅保存当前目标"
+                onClick={saveDirect}
+              >
+                直接保存
+              </Button>
+            )}
+          </div>
         )}
       </div>
+      {collectionFull && <small className="warn">采集清单已满，请先保存或移出部分目标。</small>}
+      {entry && sharedChange && (
+        <small className="warn">
+          {editing ? '确认修改' : '加入清单'}后，清单目标会共用修改后的网址和保存位置。
+        </small>
+      )}
     </footer>
   )
 }

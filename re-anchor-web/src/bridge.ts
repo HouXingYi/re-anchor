@@ -36,14 +36,6 @@ export function fault(error: unknown) {
     .slice(0, 400)
 }
 
-export async function clipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    throw Error('剪贴板不可用，请选中文本后按 Ctrl+C')
-  }
-}
-
 export async function stopPreview() {
   await Promise.allSettled([invoke('matcher.block', { enabled: false }), invoke('matcher.clear')])
 }

@@ -2,12 +2,12 @@
 
 根目录执行 `pnpm dev` 持续开发，或通过 `pnpm local` 启动已有构建。`pnpm start` 只启动已构建的 Electron，需要另行启动业务服务。
 
-- [main.ts](src/main.ts) 启动内置示例站点与单实例工作台，Windows 托盘负责隐藏、唤醒和退出。
-- [studio.ts](src/studio.ts) 仅接受工作台主文档经 preload 发送的 IPC。[account.ts](src/account.ts) 管理当前服务、昵称会话及账号隔离。可通过 `RA_API_URL` 或便携版旁的 `server.json` 配置集中式服务。网页拿不到工作台 API。
-- [window-pages.ts](src/window-pages.ts) 管理浏览、手动修复、实验室视图与环境分区。切换工作区保留浏览位置。修复使用相同环境的独立页面，离开修复工作区时释放。
-- [policies.ts](src/policies.ts) 为启用规则编译正则。[browser.ts](src/browser.ts) 在顶层 URL、文档代次或策略变化后重新筛选。命中统计异步提交。
-- [configure.ts](src/configure.ts) 在用户发送时采集页面索引和视口，核对模型使用的节点编号，拒绝跨页面的过期结果。
-- [blind.ts](src/blind.ts) 在隔离的模拟页面上检查归档回答，单独调用当前模型时仅发送该场景。
-- [lab.ts](src/lab.ts) 只加载内置站点的测试路径，使用单独的内存分区。根据节点身份比较实际与预期。模型测试不写回业务目标。
+- [main.ts](src/main.ts) 启动单实例工作台。最小回环服务只提供带 nonce 的 `/handshake`，用来绑定扩展报告的 Chromium 标签身份。Windows 托盘负责隐藏、唤醒和退出。
+- [studio.ts](src/studio.ts) 仅接受工作台主文档经 preload 发送的 IPC。「浏览与采集」挂载原生浏览视图，「访问策略」可在 Web 沙箱 iframe 查看冻结快照。切换时保留浏览位置。 [快照视图](../re-anchor-web/src/shared/FrozenView.tsx)
+- [account.ts](src/account.ts) 管理集中服务地址、昵称会话和账号隔离。客户端通过 `GET /workspace` 取得隐式工作区，浏览器分区按服务、账号与工作区 ID 隔离。可通过 `RA_API_URL` 或便携版旁的 `server.json` 配置集中式服务。
+- [policies.ts](src/policies.ts) 为启用规则编译正则。[browser.ts](src/browser.ts) 在顶层 URL、文档代次或策略变化后重新筛选。扩展本地处理 DOM 更新、命中检测和屏蔽。
+- [configure.ts](src/configure.ts) 在用户发送时采集当前网页索引与视口，并核对建议中的节点和文档编号。`RA_AI_DIAGNOSTICS=1` 可在进程输出查看当次请求阶段和错误分类。 [分析诊断](src/analysis-diagnostics.ts)
 
-测试命令见[主说明](../README.md)。`pnpm package:win` 生成未签名便携开发版。构建后使用 `node deploy/local.mjs --check-package` 检验可执行文件资源、托盘唤醒、二次启动和关闭。Playwright 只用于测试。
+[test-fixtures.ts](src/test-fixtures.ts) 和 [test-blind.ts](src/test-blind.ts) 提供离线夹具和回归辅助模块。仓库根目录执行 `pnpm fixtures` 或 `pnpm check:local`，详见[开发测试](../re-anchor-testing/README.md)。
+
+`pnpm package:win` 生成未签名的 Windows 便携开发版，内置 React 产物和扩展。打包排除测试模块、合成站点和 Playwright。构建后使用 `node deploy/local.mjs --check-package` 检验可执行文件资源、托盘唤醒、二次启动和关闭。

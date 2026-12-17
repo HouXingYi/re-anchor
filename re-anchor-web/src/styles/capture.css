@@ -6,6 +6,9 @@
   --pad: clamp(12px, 1vw, 18px);
   container-type: inline-size;
 }
+.capture-round {
+  height: 100%;
+}
 .cap-workbench .panel-title {
   padding: 11px var(--pad);
   min-height: 49px;
@@ -54,30 +57,20 @@
 }
 .cap-guide {
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 17px;
-  text-align: center;
-  border-radius: 12px;
-  background: linear-gradient(#f8fbff, #eff5ff);
-  border: 1px solid #dae6fc;
-}
-.capture-example {
-  width: min(62%, 176px);
-  filter: drop-shadow(0 3px 5px #2857b51a);
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #f8fbff;
+  border: 1px solid #e0eaf8;
 }
 .cap-guide p {
-  max-width: 282px;
   color: #506581;
-  margin-bottom: 5px;
-  line-height: 1.7;
+  line-height: 1.5;
 }
 .cap-guide .ant-btn-primary {
-  min-height: 37px;
-}
-.cap-picking {
-  min-height: 100%;
-  align-content: center;
+  justify-self: start;
+  width: auto;
+  min-height: 32px;
 }
 .cap-picking kbd {
   color: #506581;
@@ -103,7 +96,7 @@
   display: grid;
   align-content: center;
   justify-content: center;
-  background: linear-gradient(to bottom, white 45%, #d4dfea 45%, #d4dfea 56%, #f9fbff 56%);
+  background: linear-gradient(to bottom, #f9fbff 45%, #d4dfea 45%, #d4dfea 56%, white 56%);
   color: #8c9db6;
   cursor: row-resize;
   touch-action: none;
@@ -180,6 +173,10 @@
 }
 .cap-row .ant-input-number {
   width: 100%;
+}
+.cap-match-scope {
+  display: grid;
+  gap: 2px;
 }
 .cap-mask-tools {
   display: flex;
@@ -272,6 +269,13 @@
 .cap-thinking {
   color: var(--blue);
 }
+.cap-conversation-target {
+  min-width: 0;
+  color: #395d96;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cap-thinking {
   display: flex;
   align-items: center;
@@ -334,6 +338,28 @@
 .cap-choices small {
   font-size: 12px;
   color: #526c92;
+}
+.cap-reference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.cap-reference-actions button[aria-pressed='true'],
+.cap-reference {
+  border-color: #8aacfc;
+  color: #244c9b;
+  background: #f0f5ff;
+}
+.cap-reference {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 3px 8px;
+  border: 1px dashed #8aacfc;
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .cap-user {
   align-self: flex-end;
@@ -412,12 +438,14 @@
 .cap-footer .ant-btn {
   height: 36px;
 }
-.cap-footer .cap-sample {
-  color: #445977;
-  padding-inline: 12px;
+.cap-footer-actions {
+  flex-wrap: wrap;
 }
-.cap-footer .cap-sample:disabled {
-  color: var(--muted);
+.cap-save-actions {
+  flex: 1 1 auto;
+}
+.cap-save-actions > .ant-btn {
+  min-width: max-content;
 }
 @media (max-height: 840px) {
   .cap-settings {
@@ -429,12 +457,6 @@
   .cap-guide {
     gap: 6px;
     padding: 12px;
-  }
-  .cap-guide h2 {
-    font-size: 15px;
-  }
-  .capture-example {
-    width: 124px;
   }
   .cap-conversation {
     padding-block: 6px;
@@ -549,18 +571,6 @@ fieldset.unit {
 .field .ant-input {
   line-height: 1.67;
 }
-.analysis-card {
-  display: grid;
-  gap: 8px;
-  color: #2a4675;
-  background: var(--accent);
-  padding: 15px;
-  border-radius: 10px;
-}
-.analysis-card ul {
-  margin: 4px 0 0;
-  padding-left: 17px;
-}
 .snapshot {
   display: grid;
   gap: 14px;
@@ -584,15 +594,6 @@ fieldset.unit {
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--paper);
-}
-.unit .snapshot {
-  grid-template-columns: 1fr;
-}
-.unit .snapshot img {
-  max-height: 170px;
-}
-.unit .snapshot figure:has(+ figure) img {
-  max-height: 95px;
 }
 .unit details > summary {
   font-size: 13px;

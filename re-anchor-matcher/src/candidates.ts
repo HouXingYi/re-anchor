@@ -95,7 +95,7 @@ export function candidateSearch(
     }
 
     // 即使直接 CSS 命中唯一，也要检查行内竞争者，以免忽略近似并列。
-    if (target.signals.length && target.cardinality !== 'many') {
+    if (target.signals.length && target.cardinality !== 'many' && !target.popup) {
       for (const candidate of boundary.querySelectorAll(fallback)) {
         if (--budget < 0) return undefined
         consider(candidate, false)

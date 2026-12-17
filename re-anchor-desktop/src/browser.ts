@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContentsView } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Route } from '../../contracts/relay'
+import type { CaptureAttestation, FP } from '../../contracts/policy'
 import { address, Emit, Input, until, sleep } from './common'
 import { installNavigation } from './navigation'
 import { cropArea, type ActiveTarget } from './policies'
@@ -9,7 +10,6 @@ import { BrowserProfile, log, sandbox } from './profile'
 const pageEvents = new Set([
   'capture.picked',
   'policy.status',
-  'policy.observation',
   'matcher.changed',
   'matcher.stale',
   'matcher.blocked',
@@ -22,6 +22,7 @@ export class Page {
   tab?: number
   readonly view: WebContentsView
   private picking = false
+  private openedImages = new Map<string, { viewport?: string }>()
   private selectTargets?: (url: string) => ActiveTarget[]
   private applied = ''
   private generation = 0
@@ -52,7 +53,10 @@ export class Page {
         ),
     })
     this.wc.on('will-prevent-unload', (e) => e.preventDefault())
-    this.wc.on('did-start-loading', () => this.changed())
+    this.wc.on('did-start-loading', () => {
+      this.openedImages.clear()
+      this.changed()
+    })
     this.wc.on('did-stop-loading', () => this.changed())
     this.wc.on('page-title-updated', () => this.changed())
     this.wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
@@ -142,6 +146,8 @@ export class Page {
   onEvent(type: string, payload: unknown) {
     if (type === 'capture.picked' || type === 'capture.cancelled') {
       if (!this.picking) return
+      const evidenceId = (payload as { evidenceId?: string } | null)?.evidenceId
+      if (type === 'capture.picked' && evidenceId) this.rememberOpening(evidenceId)
       void this.command(type === 'capture.picked' ? 'capture.stop' : 'capture.cancel').catch(
         () => {},
       )
@@ -150,6 +156,51 @@ export class Page {
       this.emit('service.error', { message: '有一条元素指纹无法应用，请检查其选择器和范围。' })
     if (pageEvents.has(type)) this.emit(type, payload)
   }
+  private rememberOpening(evidenceId: string) {
+    const image: { viewport?: string } = {}
+    this.openedImages.set(evidenceId, image)
+    if (this.openedImages.size > 40)
+      this.openedImages.delete(this.openedImages.keys().next().value!)
+    // Start capture while the pointer is still in the guest. Discard the image if the
+    // compositor returns after the instance has closed or the view has changed.
+    void this.wc
+      .capturePage()
+      .then(async (frame) => {
+        if (frame.isEmpty() || this.openedImages.get(evidenceId) !== image) return
+        const proof = await this.attested(evidenceId)
+        if (proof.visible && this.openedImages.get(evidenceId) === image)
+          image.viewport = 'data:image/jpeg;base64,' + frame.toJPEG(80).toString('base64')
+      })
+      .catch(() => {})
+  }
+
+  async attested(evidenceId: string, fingerprint?: FP): Promise<CaptureAttestation> {
+    const route = this.main
+    if (!route || this.wc.isDestroyed()) throw Error('网页尚未就绪，请重新打开页面。')
+    const url = this.wc.getURL()
+    let proof: CaptureAttestation
+    try {
+      proof = (await this.command('capture.attested', {
+        id: evidenceId,
+        fingerprint,
+      })) as CaptureAttestation
+    } catch (error) {
+      throw Error('采集时的悬浮目标已无法核验，请重新展开并点选。', { cause: error })
+    }
+    if (
+      this.wc.isDestroyed() ||
+      this.main?.documentEpoch !== route.documentEpoch ||
+      this.wc.getURL() !== url ||
+      proof.pick.evidenceId !== evidenceId ||
+      proof.report.decision !== 'matched' ||
+      proof.report.count !== 1 ||
+      proof.snapshot.expected.length !== 1
+    )
+      throw Error('悬浮目标的现场已变化，请重新展开并点选。')
+    const viewport = this.openedImages.get(evidenceId)?.viewport
+    return { ...proof, snapshot: { ...proof.snapshot, url, ...(viewport && { viewport }) } }
+  }
+
   async viewport() {
     // On Windows a just-resized native view can temporarily have no compositor surface.
     for (const delay of [0, 80, 240]) {
@@ -168,6 +219,13 @@ export class Page {
       const frames = [...this.profile.routes.values()].filter((frame) => frame.tab === this.tab)
       if (this.picking && !frames.length) throw Error('页面尚未连接')
       await Promise.all(frames.map((r) => this.profile.send(r, method, payload)))
+      if (
+        this.picking &&
+        this.view.getVisible() &&
+        !this.wc.isDestroyed() &&
+        BrowserWindow.getFocusedWindow()?.contentView.children.includes(this.view)
+      )
+        this.wc.focus()
       return {}
     }
     const route = this.main

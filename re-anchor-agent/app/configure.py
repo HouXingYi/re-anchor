@@ -1,15 +1,31 @@
 """One conversation turn over the current, editable draft and a bounded element index."""
 
+from base64 import b64decode
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
-
-from .models import Appearance, Snapshot
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 Mask = Literal["overlay", "blur", "transparent"]
 NodeId = Annotated[str, Field(min_length=1, max_length=48)]
 MAX_TARGETS = 32
 MAX_ELEMENTS = 300
+
+
+class Snapshot(BaseModel):
+    viewport: str | None = None
+
+    @field_validator("viewport")
+    @classmethod
+    def local_image(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        header, _, data = value.partition(",")
+        if header not in ("data:image/jpeg;base64", "data:image/png;base64"):
+            raise ValueError("only local images")
+        raw = b64decode(data, validate=True)
+        if not raw.startswith(b"\xff\xd8\xff" if "jpeg" in header else b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("invalid image")
+        return value
 
 
 class Rect(BaseModel):
@@ -30,11 +46,17 @@ class Element(BaseModel):
     rect: Rect
 
 
+class SelectionHint(BaseModel):
+    id: NodeId | None = None
+    name: str = Field(max_length=180)
+    role: str = Field(max_length=32)
+    rect: Rect
+
+
 class DraftTarget(BaseModel):
     name: str = Field(max_length=160)
     mask: Mask
     fingerprint: dict
-    appearance: Appearance
 
 
 class Draft(BaseModel):
@@ -72,17 +94,25 @@ class ConfigureInput(BaseModel):
     url: str = Field(max_length=8192, pattern="^https?://")
     snapshot: Snapshot
     elements: list[Element] = Field(max_length=MAX_ELEMENTS)
-    candidates: list = Field(default_factory=list, max_length=0)
     draft: Draft | None = None
     history: list[Message] = Field(default_factory=list, max_length=12)
     correction: Correction | None = None
     truncated: bool = False
+    singleTarget: bool = False
+    selection: SelectionHint | None = None
+    reference: SelectionHint | None = None
 
     @model_validator(mode="after")
     def validate_evidence(self):
         by_id = {element.id: element for element in self.elements}
         if not self.intent.strip() or len(by_id) != len(self.elements):
             raise ValueError("ambiguous evidence")
+        if self.singleTarget and self.draft and len(self.draft.targets) > 1:
+            raise ValueError("too many targets for one round")
+        if self.selection and self.selection.id and self.selection.id not in by_id:
+            raise ValueError("invalid selection reference")
+        if self.reference and self.reference.id and self.reference.id not in by_id:
+            raise ValueError("invalid reference sample")
         # Parents can occur after their descendants in the shortlist.
         checked: set[str] = set()
         for node in self.elements:
@@ -111,13 +141,13 @@ class Advice(BaseModel):
     status: Literal["found", "absent", "clarify", "update"]
     reason: str = Field(min_length=1, max_length=4096)
     question: str | None = None
+    needsReference: bool | None = None
     choices: list[Choice] = Field(default_factory=list, max_length=3)
     groups: list[Group] = Field(default_factory=list, max_length=MAX_TARGETS)
     action: Literal["append", "replace", "update", "remove"] | None = None
     indices: list[int] = Field(default_factory=list, max_length=MAX_TARGETS)
     pattern: str | None = Field(default=None, max_length=4096)
     mask: Mask | None = None
-    appearance: Appearance | None = None
 
 
 class ConfigureResult(Advice):
@@ -145,11 +175,15 @@ def _clarification(data: ConfigureInput, advice: Advice, source: str) -> Configu
     if includes_id(reason) or advice.status not in ("clarify", "absent"):
         reason = "需要先确认要屏蔽的目标。"
     if not question or includes_id(question):
-        question = "你想屏蔽哪一个？" if len(choices) >= 2 else "你想屏蔽哪个区域或控件？"
+        if advice.needsReference:
+            question = "请在网页上点选一个能帮助定位的区域或控件。"
+        else:
+            question = "你想屏蔽哪一个？" if len(choices) >= 2 else "你想屏蔽哪个区域或控件？"
     return ConfigureResult(
         status="clarify",
         reason=reason,
         question=question,
+        needsReference=advice.needsReference,
         choices=choices if len(choices) >= 2 else [],
         source=source,
     )
@@ -157,7 +191,7 @@ def _clarification(data: ConfigureInput, advice: Advice, source: str) -> Configu
 
 def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> ConfigureResult:
     """Check model references against this turn. No identifiers come from history or saved cases."""
-    if advice.status == "clarify" or advice.question or advice.choices:
+    if advice.status == "clarify" or advice.needsReference or advice.question or advice.choices:
         return _clarification(data, advice, source)
     if advice.status == "absent":
         return ConfigureResult(status="absent", reason=advice.reason, source=source)
@@ -178,13 +212,36 @@ def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> Config
     if advice.status == "found":
         if not advice.groups or advice.action not in (None, "append", "replace"):
             raise ValueError("invalid grouping")
-        advice.action = advice.action or "append"
         available = {element.id for element in data.elements}
         for group in advice.groups:
             for node in group.ids:
                 if node not in available:
                     raise ValueError("unknown or repeated node")
                 available.remove(node)
+        if data.singleTarget and len(advice.groups) > 1:
+            choices = (
+                [
+                    Choice(id=group.ids[0], label=group.name.strip()[:80])
+                    for group in advice.groups[:3]
+                ]
+                if all(len(group.ids) == 1 and group.name.strip() for group in advice.groups)
+                else []
+            )
+            return _clarification(
+                data,
+                Advice(
+                    status="clarify",
+                    reason="这一轮涉及多个独立目标。",
+                    question="这一轮想先配置哪一项？确认后可以继续采集其他目标。",
+                    choices=choices,
+                ),
+                source,
+            )
+        if data.singleTarget and count and advice.action != "replace":
+            advice.action = "replace"
+            advice.reason = "已重新定位当前目标，请核对页面上的高亮范围。"
+        else:
+            advice.action = advice.action or "append"
         replacing = advice.action == "replace"
         if replacing and not count:
             raise ValueError("nothing to replace")
@@ -195,15 +252,7 @@ def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> Config
         if advice.groups or advice.action not in (None, "update", "remove"):
             raise ValueError("unexpected mutation")
         advice.action = advice.action or "update"
-        if advice.action == "remove" and (
-            not count or advice.mask or advice.appearance or advice.pattern
-        ):
+        if advice.action == "remove" and (not count or advice.mask or advice.pattern):
             raise ValueError("invalid removal")
-
-    if advice.appearance and advice.appearance.kind == "region":
-        # Element discovery provides labels and geometry, not raw DOM selectors.
-        css = advice.appearance.css
-        if not css or not draft or not any(t.appearance.css == css for t in draft.targets):
-            raise ValueError("unknown region")
 
     return ConfigureResult(**advice.model_dump(), source=source)

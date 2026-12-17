@@ -20,7 +20,6 @@ const source = dirname(require('electron'))
 const out = join(root, 'out', 'ReAnchor-win-' + process.arch)
 const app = join(out, 'resources', 'app')
 const host = join(app, 're-anchor-desktop', 'dist')
-const lib = join(app, 'node_modules', '@re-anchor', 'testing')
 
 // Vite hashes its assets. Copying the new dist alone leaves old workbench releases in the package.
 function prunePreviousAssets() {
@@ -61,30 +60,46 @@ function copyRuntime() {
 }
 
 function copyDesktop() {
-  const legacyLibrary = join(app, 'node_modules', 'playwright-core')
-  if (existsSync(legacyLibrary)) {
-    const expected = join(
-      realpathSync(root),
-      'out',
-      'ReAnchor-win-' + process.arch,
-      'resources',
-      'app',
-      'node_modules',
-      'playwright-core',
-    )
-    if (realpathSync(legacyLibrary) !== expected) throw Error('便携版旧依赖目录不在预期位置')
-    rmSync(legacyLibrary, { recursive: true })
+  const appPath = join(
+    realpathSync(root),
+    'out',
+    'ReAnchor-win-' + process.arch,
+    'resources',
+    'app',
+  )
+  for (const folder of [
+    ['node_modules', 'playwright-core'],
+    ['node_modules', '@re-anchor', 'testing'],
+  ]) {
+    const previous = join(app, ...folder)
+    if (existsSync(previous)) {
+      if (realpathSync(previous) !== join(appPath, ...folder))
+        throw Error('便携版旧依赖目录不在预期位置')
+      rmSync(previous, { recursive: true })
+    }
   }
-  for (const removed of ['playwright-driver', 'replay-transport', 'replay', 'execute-path']) {
+  for (const removed of [
+    'playwright-driver',
+    'replay-transport',
+    'replay',
+    'execute-path',
+    'lab',
+    'blind',
+    'ai-traces',
+  ]) {
     const legacy = join(host, removed + '.js')
-    if (existsSync(legacy) && realpathSync(legacy) === legacy) unlinkSync(legacy)
+    if (
+      existsSync(legacy) &&
+      realpathSync(legacy) === join(appPath, 're-anchor-desktop', 'dist', removed + '.js')
+    )
+      unlinkSync(legacy)
   }
   // Derive production modules from source, never copy obsolete files left behind in dist.
   const tests = new Set(['smoke.js', 'integration.js', 'workbench-test.js'])
   for (const entry of readdirSync(join(desktop, 'src'), { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.ts') || entry.name.endsWith('.d.ts')) continue
     const file = entry.name.slice(0, -3) + '.js'
-    if (tests.has(file) || file.endsWith('.test.js')) continue
+    if (tests.has(file) || file.startsWith('test-') || file.endsWith('.test.js')) continue
     copyFileSync(join(desktop, 'dist', file), join(host, file))
   }
   for (const file of tests) if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')
@@ -94,11 +109,6 @@ function copyWorkbench() {
   for (const dir of ['re-anchor-web', 're-anchor-extension'])
     cpSync(join(root, dir, 'dist'), join(app, dir, 'dist'), { recursive: true })
   prunePreviousAssets()
-  cpSync(join(root, 're-anchor-testing', 'dist'), lib, { recursive: true })
-  writeFileSync(
-    join(lib, 'package.json'),
-    JSON.stringify({ name: '@re-anchor/testing', main: 'index.cjs' }),
-  )
 }
 
 function writeEntryPoint() {

@@ -35,7 +35,15 @@ def receipt(response):
     ):
         assert private not in raw
     meta = json.loads(raw)
-    assert meta["elapsedMs"] >= 0
+    assert meta.keys() <= {
+        "mode",
+        "provider",
+        "attempted",
+        "httpStatus",
+        "networkError",
+        "connectionRetries",
+        "errorCode",
+    }
     return meta
 
 
@@ -65,17 +73,20 @@ def test_fixture_never_reads_key(secret, monkeypatch):
 
 def evidence():
     return {
-        "operation": "capture",
+        "operation": "configure",
         "url": "https://example.com/a?page=10#edit",
         "intent": "屏蔽编辑",
-        "snapshot": {
-            "url": "https://example.com/a",
-            "html": '<button data-ra-id="123">编辑</button>',
-            "viewport": "data:image/jpeg;base64,/9j/AA==",
-            "crop": "data:image/png;base64,iVBORw0KGgo=",
-        },
-        "fingerprint": {"target": {"css": ["button"]}},
-        "candidates": [],
+        "snapshot": {"viewport": "data:image/jpeg;base64,/9j/AA=="},
+        "elements": [
+            {
+                "id": "44",
+                "name": "编辑",
+                "role": "button",
+                "region": "商品",
+                "context": "商品 1",
+                "rect": {"x": 125, "y": -10, "width": 80, "height": 30},
+            }
+        ],
     }
 
 
@@ -89,21 +100,38 @@ def test_fixture_and_disabled(secret, monkeypatch):
     response = client.post("/analyze", json=evidence())
     info = receipt(response)
     assert info["mode"] == "fixture" and not info["attempted"]
-    assert set(info) == {"mode", "model", "provider", "attempted", "elapsedMs"}
-    reply = response.json()
-    assert reply["source"] == "fixture"
-    assert reply["pattern"] == r"^https://example\.com/a\?page=10#edit$"
-    for operation in ("test", "repair"):
-        data = evidence() | {"operation": operation}
-        assert client.post("/analyze", json=data).status_code == 422
-        data["before"] = {"snapshot": data["snapshot"], "fingerprint": data["fingerprint"]}
-        assert client.post("/analyze", json=data).status_code == 200
-    bad = evidence()
-    bad["snapshot"]["crop"] = "http://localhost/"
-    rejected = client.post("/analyze", json=bad)
+    assert info == {"mode": "fixture", "provider": "kimi", "attempted": False}
+    assert response.json()["source"] == "fixture"
+    assert response.json()["groups"] == [{"name": "编辑", "ids": ["44"]}]
+
+
+@pytest.mark.parametrize("operation", ["capture", "repair", "test"])
+def test_removed_operations_never_reach_the_model(secret, monkeypatch, operation):
+    calls = stub_kimi(secret, monkeypatch, {})
+    data = evidence() | {"operation": operation, "before": {"fingerprint": {}}}
+    rejected = TestClient(app).post("/analyze", json=data)
+    assert rejected.status_code == 422
+    assert receipt(rejected)["errorCode"] == "INVALID_INPUT"
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "https://example.com/",
+        "data:image/jpeg;base64,AA==",
+        "data:image/png;base64,/9j/AA==",
+        "data:image/png;base64,#",
+    ],
+)
+def test_invalid_screenshots_are_rejected_before_request(secret, monkeypatch, image):
+    calls = stub_kimi(secret, monkeypatch, {})
+    data = evidence() | {"snapshot": {"viewport": image}}
+    rejected = TestClient(app).post("/analyze", json=data)
     assert rejected.status_code == 422
     assert receipt(rejected)["errorCode"] == "INVALID_INPUT"
     assert not receipt(rejected)["attempted"]
+    assert not calls
 
 
 def stub_kimi(secret, monkeypatch, result, *, transport=None):
@@ -137,61 +165,7 @@ def stub_kimi(secret, monkeypatch, result, *, transport=None):
     return calls
 
 
-@pytest.mark.parametrize("operation", ["capture", "repair", "test"])
-def test_multimodal_transport(secret, monkeypatch, operation):
-    result = {
-        "intent": "屏蔽编辑",
-        "candidateIndex": 0,
-        "mode": "condition",
-        "condition": {
-            "css": ".state",
-            "op": "equals",
-            "value": "待发货",
-            "and": [{"css": ".stock", "op": "gt", "value": "3"}],
-        },
-        "position": None,
-        "pattern": "edit",
-        "appearance": {"kind": "region", "css": "#editor", "reason": "编辑窗口打开"},
-        "css": "button",
-        "confidence": 85,
-        "reason": "标题匹配",
-        "risks": [],
-        "question": None,
-    }
-    calls = stub_kimi(secret, monkeypatch, result)
-    data = evidence() | {"operation": operation}
-    if operation != "capture":
-        data["before"] = {"snapshot": data["snapshot"], "fingerprint": data["fingerprint"]}
-    response = TestClient(app).post("/analyze", json=data)
-    assert response.status_code == 200, response.text
-    assert len(calls) == 1
-    call = calls[0]
-    assert str(call.url) == "https://api.moonshot.cn/v1/chat/completions"
-    assert call.headers["authorization"] == "Bearer local-model-test"
-    body = json.loads(call.content)
-    assert body["model"] == "kimi-k3.1-pro"
-    assert body["response_format"]["type"] == "json_schema"
-    assert sum(
-        1
-        for msg in body["messages"]
-        if isinstance(msg["content"], list)
-        for part in msg["content"]
-        if part["type"] == "image_url"
-    ) == (2 if operation == "capture" else 4)
-    assert "internal-only" not in response.text
-    assert response.json()["confidence"] == 85
-    assert response.json()["condition"] == result["condition"]
-    info = receipt(response)
-    assert info["mode"] == "external" and info["attempted"]
-    assert info["provider"] == "kimi" and info["model"] == "kimi-k3.1-pro-serving-version"
-    assert info["httpStatus"] == 200 and info["requestId"] == "provider-request-42"
-    assert info["completionId"] == "turn1"
-    assert info["inputTokens"] == 456 and info["outputTokens"] == 128
-    assert json.loads(info["content"]) == result
-    assert "errorCode" not in info
-
-
-def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, monkeypatch):
+def test_configure_one_call_includes_edits_and_ignores_surplus_snapshot_fields(secret, monkeypatch):
     result = {
         "status": "found",
         "reason": "新增编辑按钮",
@@ -200,18 +174,8 @@ def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, mon
     }
     calls = stub_kimi(secret, monkeypatch, result)
     data = evidence()
-    data["operation"] = "configure"
-    data["snapshot"]["expected"] = ["known-answer"]
-    data["elements"] = [
-        {
-            "id": "44",
-            "name": "编辑",
-            "role": "button",
-            "region": "商品",
-            "context": "商品 1",
-            "rect": {"x": 125, "y": -10, "width": 80, "height": 30},
-        }
-    ]
+    data["snapshot"].update(expected=["known-answer"], html='<button data-ra-id="123"/>')
+    data["candidates"] = []
     data["draft"] = {
         "activeIndex": 0,
         "pattern": "^https://example[.]com/a.*",
@@ -220,7 +184,6 @@ def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, mon
                 "name": "删除",
                 "fingerprint": {"target": {"css": [".manual"]}},
                 "mask": "blur",
-                "appearance": {"kind": "page", "reason": "常驻"},
             }
         ],
     }
@@ -231,10 +194,19 @@ def test_configure_one_call_includes_manual_edits_and_no_lab_answers(secret, mon
     response = TestClient(app).post("/analyze", json=data)
     assert response.status_code == 200, response.text
     assert response.json()["groups"] == result["groups"]
-    assert json.loads(receipt(response)["content"]) == result
+    assert receipt(response) == {
+        "mode": "external",
+        "provider": "kimi",
+        "attempted": True,
+        "httpStatus": 200,
+        "connectionRetries": 0,
+    }
     assert response.json()["source"] == "external"
     assert len(calls) == 1
+    assert str(calls[0].url) == "https://api.moonshot.cn/v1/chat/completions"
+    assert calls[0].headers["authorization"] == "Bearer local-model-test"
     body = json.loads(calls[0].content)
+    assert body["model"] == "kimi-k3.1-pro"
     assert body["response_format"]["type"] == "json_schema"
     assert body["response_format"]["json_schema"]["strict"]
     parts = body["messages"][-1]["content"]
@@ -339,15 +311,12 @@ def test_configure_stale_page_ids_are_rejected_without_retry(secret, monkeypatch
         "groups": [{"name": "编辑", "ids": ["stale"]}],
     }
     calls = stub_kimi(secret, monkeypatch, result)
-    response = TestClient(app).post(
-        "/analyze", json=evidence() | {"operation": "configure", "elements": []}
-    )
+    response = TestClient(app).post("/analyze", json=evidence())
     assert response.status_code == 422
     assert response.json() == {"code": "INVALID_EVIDENCE"}
     info = receipt(response)
     assert info["errorCode"] == "INVALID_EVIDENCE"
-    assert info["httpStatus"] == 200 and info["requestId"] == "provider-request-42"
-    assert json.loads(info["content"]) == result
+    assert info["httpStatus"] == 200
     assert len(calls) == 1
 
 
@@ -379,7 +348,7 @@ def test_model_list_stays_on_provider_and_hides_errors(secret, status):
     assert not requests[0].content
 
 
-def test_http_error_includes_provider_status_and_id_without_body(secret, monkeypatch):
+def test_http_error_includes_provider_status_without_private_fields(secret, monkeypatch):
     def reject(request):
         return httpx.Response(
             429,
@@ -393,7 +362,6 @@ def test_http_error_includes_provider_status_and_id_without_body(secret, monkeyp
     info = receipt(response)
     assert info["errorCode"] == "PROVIDER_HTTP"
     assert info["attempted"] and info["httpStatus"] == 429
-    assert info["requestId"] == "rejected123"
     assert "content" not in info and "inputTokens" not in info
 
 
@@ -415,19 +383,22 @@ def test_transport_failure_is_not_a_provider_receipt(secret, monkeypatch):
     assert "httpStatus" not in info and "requestId" not in info
 
 
-@pytest.mark.parametrize(
-    "reason", ["授权 local-model-test", "data:image/jpeg;base64,AA==", "仅" * 920]
-)
-def test_private_or_oversize_content_is_omitted_but_usage_survives(secret, monkeypatch, reason):
-    result = {"status": "absent", "reason": reason}
-    stub_kimi(secret, monkeypatch, result)
-    response = TestClient(app).post(
-        "/analyze", json=evidence() | {"operation": "configure", "elements": []}
-    )
-    assert response.status_code == 200
-    info = receipt(response)
-    assert "content" not in info and info["truncated"]
-    assert info["inputTokens"] == 456 and info["requestId"] == "provider-request-42"
+def test_single_target_keeps_current_selection_in_the_multimodal_request(secret, monkeypatch):
+    data = evidence()
+    data["singleTarget"] = True
+    data["selection"] = {key: data["elements"][0][key] for key in ("id", "name", "role", "rect")}
+    data["intent"] = "我刚点中的这个"
+    data["snapshot"] = {"viewport": "data:image/png;base64,iVBORw0KGgo="}
+    result = {"status": "found", "reason": "编辑按钮", "groups": [{"name": "编辑", "ids": ["44"]}]}
+    calls = stub_kimi(secret, monkeypatch, result)
+    response = TestClient(app).post("/analyze", json=data)
+    assert response.status_code == 200 and len(calls) == 1
+    body = json.loads(calls[0].content)
+    assert "一次只配置一条屏蔽规则" in str(body["messages"][0])
+    parts = body["messages"][-1]["content"]
+    assert json.loads(parts[0]["text"])["selection"] == data["selection"]
+    assert parts[-1]["image_url"]["url"] == data["snapshot"]["viewport"]
+    assert "appearance" not in body["response_format"]["json_schema"]["schema"]["properties"]
 
 
 def test_bad_model_output_keeps_provider_receipt_and_never_dumps_reasoning(secret, monkeypatch):
@@ -437,16 +408,13 @@ def test_bad_model_output_keeps_provider_receipt_and_never_dumps_reasoning(secre
     info = receipt(response)
     assert info["errorCode"] == "PROVIDER_OUTPUT"
     assert info["attempted"] and info["httpStatus"] == 200
-    assert "content" not in info and info["truncated"]
-    assert info["inputTokens"] == 456 and info["requestId"] == "provider-request-42"
+    assert "internal-only" not in response.text
 
 
 def test_invalid_regex_from_the_model_is_visible_to_local_validation(secret, monkeypatch):
     pattern = "^https://www(?!xxx)question我误入了无意义字符串，需重写"
     result = {"status": "update", "action": "update", "pattern": pattern, "reason": "提议调整范围"}
     stub_kimi(secret, monkeypatch, result)
-    response = TestClient(app).post(
-        "/analyze", json=evidence() | {"operation": "configure", "elements": []}
-    )
+    response = TestClient(app).post("/analyze", json=evidence())
     info = receipt(response)
-    assert info["httpStatus"] == 200 and json.loads(info["content"])["pattern"] == pattern
+    assert info["httpStatus"] == 200 and response.json()["pattern"] == pattern

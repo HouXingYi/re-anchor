@@ -145,6 +145,36 @@ test('元素名称变化、跨组移动使旧证据失效，父区域可容忍�
   assert.deepEqual(result, ['header', false, false])
 })
 
+test('点选层级提供当前文档的锚点，节点内容更换或移除时停止沿用', async (t) => {
+  const page = await fixture(
+    t,
+    '<article><button>首次选择</button><button>独立按钮</button></article>',
+  )
+  const result = await page.evaluate(() => {
+    const picked = document.querySelector('button')
+    const layer = window.index.remember(picked)
+    const original = window.index.discover('屏蔽刚点的按钮', false, layer)
+    picked.textContent = '替换后的按钮'
+    const replaced = window.index.discover('屏蔽刚点的按钮', false, layer).selection
+    picked.remove()
+    const removed = window.index.discover('屏蔽刚点的按钮', false, layer).selection
+    return {
+      name: original.selection?.name,
+      correctCandidate: original.elements.find((item) => item.id === original.selection?.id)?.name,
+      newId: original.selection?.id !== layer,
+      replaced,
+      removed,
+    }
+  })
+  assert.deepEqual(result, {
+    name: '首次选择',
+    correctCandidate: '首次选择',
+    newId: true,
+    replaced: undefined,
+    removed: undefined,
+  })
+})
+
 test('单文档和跨文档截断后所有父编号都可用，优先保留明确要求的目标', async (t) => {
   const page = await fixture(
     t,
@@ -165,6 +195,32 @@ test('单文档和跨文档截断后所有父编号都可用，优先保留明�
     checkHierarchy(list)
     assert.equal(list.length, 300)
     assert.ok(list.some((item) => item.role === 'button' && item.name === '打印明细'))
+  }
+})
+
+test('大页面的本地与跨文档候选预算均保留本轮点选的控件', async (t) => {
+  const page = await fixture(
+    t,
+    '<button>详情</button>'.repeat(340) + '<button id="picked">本轮选中</button>',
+  )
+  const { doc, merged, id } = await page.evaluate(() => {
+    const layer = window.index.remember(document.querySelector('#picked'))
+    const { elements: doc, selection } = window.index.discover('屏蔽刚点的详情', false, layer)
+    const others = Array.from({ length: 300 }, (_, i) => ({
+      ...doc[0],
+      id: 'external-' + i,
+    }))
+    return {
+      doc,
+      merged: window.shortlist([...others, ...doc], '屏蔽刚点的详情', selection?.id),
+      id: selection?.id,
+    }
+  })
+  assert.ok(id)
+  for (const list of [doc, merged]) {
+    checkHierarchy(list)
+    assert.equal(list.length, 300)
+    assert.equal(list.find((item) => item.id === id)?.name, '本轮选中')
   }
 })
 

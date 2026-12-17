@@ -7,6 +7,7 @@ import static io.reanchor.server.infra.Problem.require;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.reanchor.server.infra.Problem;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -46,6 +47,21 @@ public final class Fingerprint {
         var target = fingerprint.path("target");
         String cardinality = validateTarget(target);
         if (target.has("layoutGroup")) validateLayoutGroup(fingerprint, cardinality);
+        if (target.has("popup")) validatePopup(fingerprint, cardinality);
+        if (target.has("take")) {
+            number(target, "take", 1, 32);
+            require(
+                    Set.of("many", "onePerUnit").contains(cardinality)
+                            && fingerprint.has("region")
+                            && !fingerprint.has("identity")
+                            && !fingerprint.has("position")
+                            && !fingerprint.has("condition")
+                            && !target.has("layoutGroup")
+                            && !target.has("popup")
+                            && (!fingerprint.has("mode")
+                                    || "many".equals(fingerprint.path("mode").asText())),
+                    "前若干项须来自同一明确的匹配范围");
+        }
         String coverage = validateVerification(fingerprint.path("verify"));
         int count = validateUnits(fingerprint, cardinality, coverage);
         for (String name : List.of("must", "exclude", "signals")) {
@@ -87,7 +103,7 @@ public final class Fingerprint {
     }
 
     private static String validateTarget(JsonNode target) {
-        shape(target, "css", "signals", "must", "exclude", "cardinality", "layoutGroup");
+        shape(target, "css", "signals", "must", "exclude", "cardinality", "layoutGroup", "popup", "take");
         var selectors = list(target.path("css"), MAX_SELECTORS);
         require(!selectors.isEmpty(), "至少一个候选选择器");
         for (var css : selectors)
@@ -106,13 +122,44 @@ public final class Fingerprint {
                                 || fingerprint.path("mode").asText().equals("many")),
                 "组合区域应在同一限定区域内匹配多个元素");
         var group = fingerprint.at("/target/layoutGroup");
-        shape(group, "anchorCss", "side", "rows", "columns", "row", "column");
+        shape(group, "anchorCss", "side", "rows", "columns", "row", "column", "cells");
         text(group, "anchorCss", MAX_STRING_LENGTH);
         require(Set.of("left", "right").contains(text(group, "side", 5)), "组合区域方向无效");
         int rows = number(group, "rows", 2, 6);
         int columns = number(group, "columns", 2, 6);
         if (group.has("row")) number(group, "row", 1, rows);
         if (group.has("column")) number(group, "column", 1, columns);
+        if (group.has("cells")) {
+            var cells = list(group.path("cells"), rows * columns);
+            require(!cells.isEmpty() && !group.has("row") && !group.has("column"), "指定卡位须独立于整行或整列");
+            var used = new HashSet<Integer>();
+            for (var cell : cells) {
+                shape(cell, "row", "column");
+                int row = number(cell, "row", 1, rows);
+                int column = number(cell, "column", 1, columns);
+                require(used.add((row - 1) * columns + column - 1), "指定卡位不能重复");
+            }
+        }
+    }
+
+    private static void validatePopup(JsonNode fingerprint, String cardinality) {
+        require(
+                cardinality.equals("one")
+                        && fingerprint.has("region")
+                        && !fingerprint.path("region").has("heading")
+                        && !fingerprint.has("units")
+                        && !fingerprint.has("identity")
+                        && !fingerprint.path("target").has("layoutGroup")
+                        && (!fingerprint.has("mode")
+                                || fingerprint.path("mode").asText().equals("specific")),
+                "悬浮目标须在同一面板内匹配单个元素");
+        var popup = fingerprint.at("/target/popup");
+        shape(popup, "triggerCss", "relation", "containerCss");
+        text(popup, "triggerCss", MAX_STRING_LENGTH);
+        String relation = text(popup, "relation", 16);
+        require(Set.of("idref", "container").contains(relation), "悬浮面板与触发器关联无效");
+        if (relation.equals("container")) text(popup, "containerCss", MAX_STRING_LENGTH);
+        else require(!popup.has("containerCss"), "显式关联不应有容器");
     }
 
     private static String validateVerification(JsonNode verify) {

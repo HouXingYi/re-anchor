@@ -1,19 +1,11 @@
-import type {
-  Analysis,
-  Appearance,
-  Candidate,
-  Condition,
-  FP,
-  Mode,
-  PickedTarget,
-} from '../contracts'
+import type { Candidate, Condition, FP, Mode, PickedTarget } from '../contracts'
 import { modeOf } from '../shared/rules'
 
 export type Draft = {
   index: number
   intent: string
   css: string
-  appearance: Appearance
+  unconfirmedCss?: string
   mode: Mode
   position: number
   condition: Condition
@@ -23,22 +15,27 @@ export function candidatesOf(pick: PickedTarget): Candidate[] {
     ? pick.candidates
     : [{ name: '点选元素', fingerprint: pick.fingerprint }]
 }
-export function makeDraft(pick: PickedTarget, advice?: Analysis): Draft {
-  const choices = candidatesOf(pick)
-  const index = advice && choices[advice.candidateIndex] ? advice.candidateIndex : 0
-  const fp = choices[index].fingerprint
-  const css = advice?.css?.trim() || fp.target.css[0] || ''
+export function makeDraft(pick: PickedTarget): Draft {
+  const fp = candidatesOf(pick)[0].fingerprint
+  const css = fp.target.css[0] || ''
+  const kind = pick.clarification?.kind
+  const unresolved = kind === 'ambiguous' || (kind === 'region' && !pick.candidates.length)
   return {
-    index,
+    index: 0,
     css,
-    intent: advice?.intent || pick.intent || fp.intent,
-    appearance: advice?.appearance || pick.appearance || { kind: 'none' },
-    mode: advice?.mode || modeOf(fp),
-    position: advice?.position || fp.position || 1,
-    condition: advice?.condition || fp.condition || { css: ':scope', op: 'contains', value: '' },
+    ...(unresolved && { unconfirmedCss: css.trim() }),
+    intent: pick.intent || fp.intent,
+    mode: unresolved ? 'specific' : modeOf(fp),
+    position: fp.position || 1,
+    condition: fp.condition || { css: ':scope', op: 'contains', value: '' },
   }
 }
+export function requiresCandidateChoice(draft: Draft) {
+  return draft.unconfirmedCss !== undefined && draft.unconfirmedCss === draft.css.trim()
+}
+
 export function draftProblem(d: Draft) {
+  if (requiresCandidateChoice(d)) return '点选范围待确认。'
   if (d.intent.trim().length > 4096) return '屏蔽意图最多 4096 个字符。'
   if (!d.intent.trim()) return '请描述你想屏蔽的目标。'
   if (!d.css.trim()) return '请选择候选方案或补充 CSS。'
@@ -61,10 +58,6 @@ export function draftProblem(d: Draft) {
         return '大小比较需要填写数字。'
     }
   }
-  if (d.appearance.kind === 'region' && !d.appearance.css?.trim())
-    return '请填写独立的上级区域 CSS，或选择不参与统计。'
-  if (d.appearance.kind === 'region' && (d.appearance.css?.length ?? 0) > 2048)
-    return '出现条件 CSS 最多 2048 个字符。'
   return ''
 }
 export function toFingerprint(choices: Candidate[], draft: Draft): FP {
@@ -72,6 +65,10 @@ export function toFingerprint(choices: Candidate[], draft: Draft): FP {
   const fp: FP = { ...original, mode: draft.mode, intent: draft.intent.trim() }
   delete fp.position
   delete fp.condition
+  if (original.target.take !== undefined && draft.mode !== 'many') {
+    fp.target = { ...original.target }
+    delete fp.target.take
+  }
   if (draft.mode === 'position') fp.position = draft.position
   if (draft.mode === 'condition') {
     fp.condition = { ...draft.condition }

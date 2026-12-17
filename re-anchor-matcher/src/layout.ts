@@ -104,7 +104,9 @@ export function adjacentGrid(anchor: Element, side: LayoutGroup['side']) {
 }
 
 export function layoutSize(layout: LayoutGroup) {
-  return (layout.row ? 1 : layout.rows) * (layout.column ? 1 : layout.columns)
+  return (
+    layout.cells?.length ?? (layout.row ? 1 : layout.rows) * (layout.column ? 1 : layout.columns)
+  )
 }
 
 export function resolveLayoutGroup(parent: Element, layout: LayoutGroup) {
@@ -113,6 +115,12 @@ export function resolveLayoutGroup(parent: Element, layout: LayoutGroup) {
   if (anchors.length !== 1) return
   const grid = adjacentGrid(anchors[0], layout.side)
   if (!grid || grid.rows !== layout.rows || grid.columns !== layout.columns) return
+  if (layout.cells) {
+    const selected = new Set(
+      layout.cells.map(({ row, column }) => (row - 1) * grid.columns + column - 1),
+    )
+    return grid.nodes.filter((_, index) => selected.has(index))
+  }
   return grid.nodes.filter(
     (_, i) =>
       (!layout.row || Math.floor(i / grid.columns) + 1 === layout.row) &&

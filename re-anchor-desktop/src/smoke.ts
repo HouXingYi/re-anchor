@@ -1,9 +1,10 @@
 import { BrowserWindow } from 'electron'
 import assert = require('node:assert/strict')
 import { Page } from './browser'
+import { startHandshake } from './handshake'
 import { BrowserProfile, partition } from './profile'
 import { Input, until, sleep } from './common'
-import { startFixtures, baseline, runCases } from './lab'
+import { startFixtures, baseline, runCases } from './test-fixtures'
 
 function fixtureOrigin(page: Pick<Page, 'wc'>) {
   const url = new URL(page.wc.getURL())
@@ -83,6 +84,7 @@ async function pick(page: Page, events: Input[], selector: string, depth = 0) {
 
 export async function test() {
   const site = await startFixtures(0)
+  const handshake = await startHandshake()
   const profile = new BrowserProfile('smoke')
   const win = new BrowserWindow({ show: false, width: 1250, height: 1100 })
   const events: Input[] = []
@@ -91,7 +93,7 @@ export async function test() {
     const page = new Page(profile, (type, payload) => events.push({ type, payload }))
     win.contentView.addChildView(page.view)
     page.view.setBounds({ x: 0, y: 0, width: 1170, height: 1050 })
-    await page.bind(site.origin)
+    await page.bind(handshake.origin)
     const origin = site.origin
     const url = origin + '/orders?ready=1#loaded'
     const query = (script: string) => page.wc.executeJavaScript(script)
@@ -122,10 +124,7 @@ export async function test() {
           mask,
           url,
           revision: 1,
-          visits: 0,
-          hits: 0,
           fingerprint: fp,
-          appearance: { kind: 'page' },
         },
       ])
       await sleep(250)
@@ -133,7 +132,11 @@ export async function test() {
       await sleep(70)
       assert.equal(await query('document.body.dataset.callbacks'), undefined, mask)
       if (mask === 'transparent')
-        assert.ok(events.slice(start).some((e) => e.type === 'policy.observation' && e.payload.hit))
+        assert.ok(
+          events
+            .slice(start)
+            .some((e) => e.type === 'policy.status' && e.payload.ids.includes('edit')),
+        )
     }
     page.policies(() => [])
     await sleep(180)
@@ -166,6 +169,7 @@ export async function test() {
   } finally {
     profile.close()
     win.destroy()
+    handshake.close()
     site.close()
   }
 }

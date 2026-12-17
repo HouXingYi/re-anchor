@@ -24,13 +24,15 @@ before(async () => {
         const adapter=createDOMAdapter(document)
         const guards=policyGuards(adapter,display,()=>{},()=>{})
         const session=previewSession(adapter,display,()=>{})
-        const selection=picker('9-12-13',()=>{},()=>({origin:location.origin,pathPrefix:'/',roots:[]}),display.hover,adapter,guards.blocked)
+        const events=[]
+        const selection=picker('9-12-13',(type,payload)=>events.push({type,payload}),()=>({origin:location.origin,pathPrefix:'/',roots:[]}),display.hover,adapter,guards.blocked)
+        addEventListener('click', event => selection.handle(event, event.composedPath()[0]), true)
         const discover=()=>selection.discover('大图旁的卡片').elements.filter(e=>e.context.startsWith('组合区域') || e.context.startsWith('按位置'))
         const resolve=item=>selection.resolve([{name:item.name,ids:[item.id]}],item.name)
         const match=fp=>{const result=adapter.query(compile(fp),'verify');return result.targets.map(ref=>adapter.resolve(ref).id)}
         const freeze=fp=>snapshot(adapter,fp)
         const boxes=()=>Array.from(shadow.children,el=>[el.style.left,el.style.top,el.style.width,el.style.height,el.textContent])
-        Object.assign(window,{selection,guards,session,discover,resolve,match,freeze,boxes,compile})
+        Object.assign(window,{selection,guards,session,discover,resolve,match,freeze,boxes,compile,events})
       `,
     },
     bundle: true,
@@ -61,6 +63,149 @@ async function open(t, mirror = false) {
   await page.addScriptTag({ content: bundle })
   return page
 }
+
+async function pick(page, selector, hovered) {
+  await page.evaluate(() => {
+    events.length = 0
+    selection.pick()
+  })
+  const target = page.locator(selector)
+  if (hovered) {
+    await target.hover()
+    const { x, y, width, height } = await page.locator(hovered).boundingBox()
+    const border = [[x + 'px', y + 'px', width + 'px', height + 'px', '']]
+    await page.waitForFunction(
+      (expected) => JSON.stringify(boxes()) === expected,
+      JSON.stringify(border),
+    )
+  }
+  await target.click()
+  const event = await page.evaluate(() => events[0])
+  assert.equal(event?.type, 'capture.picked', JSON.stringify(event))
+  return event.payload
+}
+
+test('手动点选第二张卡的封面或标题可确认同一卡位，换内容后保留卡位', async (t) => {
+  const page = await open(t)
+  await page.locator('#tile1').evaluate((card) => {
+    card.innerHTML = `<a id="cover" href="/item1" style="display:block"><img alt="" width="200" height="40" style="display:block"></a>
+      <h3 style="margin:0"><a id="title" href="/item1">第二条推荐</a></h3>
+      <button id="more-actions" type="button" aria-label="更多操作"><span aria-hidden="true">⋯</span></button>`
+  })
+
+  const cover = await pick(page, '#cover img', '#tile1')
+  const slot = cover.fingerprint.target.layoutGroup
+  assert.ok(slot, '默认指纹应识别为卡位')
+  assert.deepEqual([slot.side, slot.row, slot.column], ['right', 1, 2])
+  assert.equal(cover.candidates[0].count, 1)
+  assert.deepEqual(await page.evaluate((fp) => match(fp), cover.fingerprint), ['tile1'])
+  await page.evaluate((fingerprint) => session.preview({ fingerprint }), cover.fingerprint)
+  await page.waitForFunction(() => boxes().length === 1)
+  assert.deepEqual(await page.evaluate(() => boxes()), [['630px', '0px', '200px', '112px', '']])
+  await page.evaluate(() => session.clear())
+
+  const coverLayer = cover.layers.find(({ name }) => name.startsWith('链接'))
+  assert.ok(coverLayer, '仍然可以选择封面链接所在层级')
+  assert.deepEqual(
+    await page.evaluate((id) => match(selection.layer(id).fingerprint), coverLayer.id),
+    ['cover'],
+  )
+
+  const title = await pick(page, '#title', '#tile1')
+  assert.deepEqual(title.fingerprint.target.layoutGroup, slot)
+  assert.deepEqual(await page.evaluate((fp) => match(fp), title.fingerprint), ['tile1'])
+
+  const button = await pick(page, '#more-actions span', '#more-actions')
+  assert.deepEqual(await page.evaluate((fp) => match(fp), button.fingerprint), ['more-actions'])
+
+  const replay = await page.evaluate((fp) => {
+    const card = document.querySelector('#tile1')
+    const replacement = card.cloneNode()
+    replacement.id = 'new-tile'
+    replacement.innerHTML = '<a href="/another-item">换一换后的推荐</a>'
+    card.replaceWith(replacement)
+    const refreshed = match(fp)
+    document.querySelector('#shelf').style.gridTemplateColumns = 'repeat(4,200px)'
+    return { refreshed, changedLayout: match(fp) }
+  }, cover.fingerprint)
+  assert.deepEqual(replay, { refreshed: ['new-tile'], changedLayout: [] })
+})
+
+test('第二卡已屏蔽时仍可点选和发现第三卡，排除涉及第二卡的范围', async (t) => {
+  const page = await open(t)
+  await page.evaluate(() => {
+    const before = discover()
+    const second = resolve(before.find((e) => e.name.includes('第1行第2列'))).picks[0]
+    window.previousGrid = before[0]
+    guards.apply([
+      {
+        id: 'second-card',
+        enabled: true,
+        revision: 1,
+        fingerprint: second.fingerprint,
+        mask: 'overlay',
+      },
+    ])
+  })
+  await page.waitForFunction(() => guards.blocked(document.querySelector('#tile1')))
+
+  const third = await pick(page, '#tile2')
+  assert.deepEqual(third.fingerprint.target.layoutGroup, {
+    anchorCss: 'section.hero',
+    side: 'right',
+    rows: 2,
+    columns: 3,
+    row: 1,
+    column: 3,
+  })
+  assert.deepEqual(await page.evaluate((fp) => match(fp), third.fingerprint), ['tile2'])
+
+  const options = await page.evaluate(() => discover())
+  assert.ok(options.some((e) => e.name.includes('第2行整行')))
+  assert.ok(options.every((e) => !e.parentId || options.some((parent) => parent.id === e.parentId)))
+  assert.ok(options.every((e) => !/6 张卡片|第1行整行|第1行第2列|第2列整列/.test(e.name)))
+  const found = options.find((e) => e.name.includes('第1行第3列'))
+  assert.ok(found)
+  assert.deepEqual(
+    await page.evaluate((item) => match(resolve(item).picks[0].fingerprint), found),
+    ['tile2'],
+  )
+  assert.equal(await page.evaluate(() => resolve(previousGrid).issues[0].code), 'stale')
+})
+
+test('卡片中的非链接节点已屏蔽时不把它扩大成整卡', async (t) => {
+  const page = await open(t)
+  await page.evaluate(() => {
+    document
+      .querySelector('#tile1')
+      .insertAdjacentHTML('beforeend', '<span id="caption">说明</span>')
+    const second = discover().find((e) => e.name.includes('第1行第2列'))
+    const { scope } = resolve(second).picks[0].fingerprint
+    guards.apply([
+      {
+        id: 'second-card-caption',
+        enabled: true,
+        revision: 1,
+        fingerprint: {
+          schemaVersion: 1,
+          enginePolicy: 'dom-v1',
+          intent: '定位说明',
+          mode: 'specific',
+          scope,
+          target: { cardinality: 'one', css: ['#caption'], must: [], signals: [], exclude: [] },
+          verify: { ready: 'documentReady', coverage: 'target', empty: 'reject' },
+        },
+        mask: 'overlay',
+      },
+    ])
+  })
+  await page.waitForFunction(() => guards.blocked(document.querySelector('#caption')))
+  assert.equal(await page.evaluate(() => guards.blocked(document.querySelector('#tile1'))), false)
+  const options = await page.evaluate(() => discover().map((e) => e.name))
+  assert.ok(options.some((name) => name.includes('第1行第3列')))
+  assert.ok(options.every((name) => !/6 张卡片|第1行整行|第1行第2列|第2列整列/.test(name)))
+  assert.equal((await pick(page, '#tile1')).fingerprint.target.layoutGroup, undefined)
+})
 
 test('一个区域高亮和遮罩，逐项拦截，保留大图和下方同类卡片，冻结后仍命中', async (t) => {
   const page = await open(t)
@@ -163,8 +308,176 @@ test('换内容或刷新卡片后规则可复用，AI 等待期间已替换的�
     counts.push(match(fp).length)
     shelf.style.gridTemplateColumns = ''
     document.querySelector('#tile2').innerHTML = '<input type="password">'
-    counts.push(match(fp).length, discover().length)
-    return counts
+    counts.push(match(fp).length)
+    return { counts, remaining: discover().map((item) => item.name) }
   })
-  assert.deepEqual(results, [6, 'stale', 6, 0, 0, 0, 0, 0])
+  assert.deepEqual(results.counts, [6, 'stale', 6, 0, 0, 0, 0])
+  assert.ok(results.remaining.some((name) => name.includes('第1行第2列')))
+  assert.ok(
+    results.remaining.every((name) => !/6 张卡片|第1行整行|第1行第3列|第3列整列/.test(name)),
+  )
+})
+
+test('卡位层级能在原卡、同行、同列、整块之间切换，整块不含轮播和下方卡片', async (t) => {
+  const page = await open(t)
+  const picked = await pick(page, '#tile1')
+  const scope = (name) => picked.layers.find((l) => l.name.includes(name)).id
+  const whole = scope('整块')
+  const select = (id) =>
+    page.evaluate((id) => {
+      const pick = selection.layer(id)
+      return [
+        pick.layerId,
+        match(pick.fingerprint),
+        pick.layers,
+        freeze(pick.fingerprint).expected.length,
+      ]
+    }, id)
+  for (const [id, indices] of [
+    [whole, [0, 1, 2, 3, 4, 5]],
+    [scope('第1行整行'), [0, 1, 2]],
+    [scope('第2列整列'), [1, 4]],
+    [picked.layerId, [1]],
+  ]) {
+    assert.deepEqual(await select(id), [
+      id,
+      indices.map((index) => 'tile' + index),
+      picked.layers,
+      indices.length,
+    ])
+  }
+  const [selectionHint, reference] = await page.evaluate(
+    ([active, other]) => {
+      const result = selection.discover('前两个卡位', false, active, other)
+      return [result.selection, result.reference].map(
+        (hint) => result.elements.find((e) => e.id === hint.id).name,
+      )
+    },
+    [picked.layerId, whole],
+  )
+  assert.match(selectionHint, /第1行第2列/)
+  assert.match(reference, /右侧的 6 张/)
+  await page.locator('#tile0').evaluate((el) => el.replaceWith(el.cloneNode(true)))
+  await assert.rejects(select(whole), /STALE_ELEMENT/)
+  assert.equal(
+    await page.evaluate((id) => selection.discover('test', false, undefined, id).reference, whole),
+    undefined,
+  )
+  assert.deepEqual((await select(picked.layerId))[1], ['tile1'])
+})
+
+test('点击真正卡片间隙时高亮并选中连续整块，左右镜像均可，局部已有屏蔽时拒绝扩大', async (t) => {
+  for (const mirror of [false, true]) {
+    const page = await open(t, mirror)
+    const left = mirror ? 0 : 420
+    await page.evaluate(() => selection.pick())
+    await page.mouse.move(left + 205, 50)
+    await page.waitForFunction(
+      (x) => JSON.stringify(boxes()) === JSON.stringify([[x + 'px', '0px', '620px', '234px', '']]),
+      left,
+    )
+    await page.mouse.click(left + 205, 50)
+    const picked = await page.evaluate(() => events.at(-1))
+    assert.equal(picked.type, 'capture.picked')
+    assert.equal(picked.payload.candidates[0].count, 6)
+    assert.equal(picked.payload.fingerprint.target.layoutGroup.side, mirror ? 'left' : 'right')
+    assert.deepEqual(await page.evaluate((fp) => match(fp), picked.payload.fingerprint), [
+      'tile0',
+      'tile1',
+      'tile2',
+      'tile3',
+      'tile4',
+      'tile5',
+    ])
+    await page.evaluate(() => {
+      const fp = resolve(discover().find((item) => item.name.includes('第1行第2列'))).picks[0]
+        .fingerprint
+      guards.preview(fp)
+    })
+    await page.waitForFunction(() => guards.blocked(document.querySelector('#tile1')))
+    const third = await pick(page, '#tile2')
+    assert.ok(third.layers.every((l) => !l.name.includes('整块') && !l.name.includes('第1行整行')))
+    await page.evaluate(() => {
+      events.length = 0
+      selection.pick()
+    })
+    await page.mouse.click(left + 205, 50)
+    assert.equal(await page.evaluate(() => events[0].type), 'capture.error')
+  }
+})
+
+test('同一视觉网格内精确合并指定卡位，前 N 必须是正确前缀，非连续集合分开绘制', async (t) => {
+  const page = await open(t)
+  const result = await page.evaluate(() => {
+    const items = discover()
+    const id = (name) => items.find((item) => item.name.includes(name)).id
+    const get = (ids, intent = '指定位置') => selection.resolve([{ name: '选择卡位', ids }], intent)
+    const first = id('第1行第1列'),
+      second = id('第1行第2列'),
+      last = id('第2行第3列')
+    const whole = items[0].id
+    const row = id('第1行整行'),
+      column = id('第1列整列')
+    const prefix = '前两个卡位'
+    const pick = get([second, first], prefix).picks[0]
+    const mixed = get([row, column]).picks[0]
+    const scattered = get([last, first]).picks[0]
+    const chosen = selection.discover('当前组合', false, scattered.layerId)
+    const normalized = get([row, id('第2行整行')]).picks[0]
+    const mismatch = [[whole], [row], [first], [second, last], [first, second, last]].map(
+      (ids) => get(ids, prefix).picks.length,
+    )
+    const replay = resolve(chosen.elements.find((item) => item.id === chosen.selection.id)).picks[0]
+    session.preview(scattered)
+    return {
+      cells: pick.fingerprint.target.layoutGroup.cells,
+      firstTwo: match(pick.fingerprint),
+      mismatched: mismatch,
+      whole: normalized.fingerprint.target.layoutGroup,
+      overlap: match(mixed.fingerprint),
+      selected: match(replay.fingerprint),
+      snap: freeze(scattered.fingerprint).expected.length,
+    }
+  })
+  assert.deepEqual(result.cells, [
+    { row: 1, column: 1 },
+    { row: 1, column: 2 },
+  ])
+  assert.deepEqual(result.firstTwo, ['tile0', 'tile1'])
+  assert.deepEqual(result.mismatched, [0, 0, 0, 0, 0])
+  assert.deepEqual(result.whole, { anchorCss: 'section.hero', side: 'right', rows: 2, columns: 3 })
+  assert.deepEqual(result.overlap, ['tile0', 'tile1', 'tile2', 'tile3'])
+  assert.deepEqual(result.selected, ['tile0', 'tile5'])
+  assert.equal(result.snap, 2)
+  await page.waitForFunction(() => boxes().length === 2)
+  assert.deepEqual(await page.evaluate(() => boxes().map((b) => b[2])), ['200px', '200px'])
+})
+
+test('不同大图的卡位、普通控件与组合编号不能混为一条，原参照仍需存活', async (t) => {
+  const page = await open(t)
+  const checks = await page.evaluate(() => {
+    const shelf = document.querySelector('#shelf')
+    const other = shelf.cloneNode(true)
+    shelf.style.cssText = other.style.cssText =
+      'display:grid;width:1040px;grid-template-columns:repeat(5,200px);gap:10px;grid-auto-rows:112px'
+    other.id = 'second-shelf'
+    for (const el of other.querySelectorAll('[id]')) el.id = 'second-' + el.id
+    shelf.after(other)
+    const { elements } = selection.discover('右侧卡组')
+    const options = elements.filter((e) => e.name.includes('第1行第1列'))
+    const ordinary = elements.find((e) => e.role === 'link')
+    const refs = options.map((e) => e.id)
+    const resolve = (ids, ref) => selection.resolve([{ name: '所选项', ids }], '', undefined, ref)
+    const current = resolve([refs[0]]).picks[0]
+    const before = [resolve(refs).picks.length, resolve([refs[0], ordinary.id]).picks.length]
+    document.querySelector('#tile0').replaceWith(document.querySelector('#tile0').cloneNode(true))
+    let after
+    try {
+      resolve([refs[1]], current.layerId)
+    } catch (e) {
+      after = e.message
+    }
+    return [before, after]
+  })
+  assert.deepEqual(checks, [[0, 0], 'STALE_REFERENCE'])
 })

@@ -1,6 +1,5 @@
 package io.reanchor.server.infra;
 
-import static com.baomidou.mybatisplus.core.toolkit.StringUtils.underlineToCamel;
 import static io.reanchor.server.infra.Json.array;
 import static io.reanchor.server.infra.Json.hex;
 import static io.reanchor.server.infra.Json.obj;
@@ -18,7 +17,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.JdbcUtils;
 import org.springframework.stereotype.Repository;
+import org.springframework.util.StringUtils;
 
 @Repository
 public class Store {
@@ -78,7 +79,7 @@ public class Store {
 
     private static String propertyName(String label) {
         if (label.endsWith("_json")) label = label.substring(0, label.length() - "_json".length());
-        return underlineToCamel(label);
+        return StringUtils.uncapitalize(JdbcUtils.convertUnderscoreNameToPropertyName(label));
     }
 
     private static void putScalar(ObjectNode out, String field, ResultSet rs, int column, int type)

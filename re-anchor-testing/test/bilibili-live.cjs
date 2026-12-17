@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { buildSync } = require('esbuild')
 const { api, sleep, until } = require('../../re-anchor-desktop/dist/common')
-const { startFixtures } = require('../../re-anchor-desktop/dist/lab')
+const { startHandshake } = require('../../re-anchor-desktop/dist/handshake')
 const { Studio } = require('../../re-anchor-desktop/dist/studio')
 const { account } = require('../../re-anchor-desktop/dist/account')
 const cases = require('./bilibili.cases.json')
@@ -109,8 +109,8 @@ async function main() {
   if ((await api('/capabilities')).mode !== 'external')
     throw Error('需要隔离的测试工作台和外部 Kimi 服务')
   console.log('将向 Kimi 提交公开页面截图和候选元素，用例数', selected.length)
-  const site = await startFixtures(0)
-  const studio = new Studio(site.origin, true)
+  const handshake = await startHandshake()
+  const studio = new Studio(handshake.origin, true)
   const { win } = studio
   win.setContentSize(1920, 986)
   win.setSkipTaskbar(true)
@@ -118,10 +118,33 @@ async function main() {
   win.setIgnoreMouseEvents(true)
   win.showInactive()
   await studio.start()
+  await until(() =>
+    win.webContents.executeJavaScript(
+      "document.querySelector('#start-address')?.offsetWidth || undefined",
+    ),
+  )
+  const section = selected[0]?.page
+  const initial = urls[section]
+  await win.webContents.executeJavaScript(
+    `(() => {
+      const input = document.querySelector('#start-address')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(initial)})
+      input.dispatchEvent(new Event('input', {bubbles:true}))
+    })()`,
+  )
+  await until(() =>
+    win.webContents.executeJavaScript(`(() => {
+    const submit = document.querySelector('.start-address button[type=submit]')
+    if (submit && !submit.disabled) { submit.click(); return true }
+  })()`),
+  )
   const view = await until(() => win.contentView.children.find((c) => c instanceof WebContentsView))
   const guest = view.webContents
   guest.setAudioMuted(true)
-  await until(() => (guest.getURL() === site.origin + '/' && !guest.isLoading()) || undefined)
+  await until(
+    () =>
+      (guest.getURL().startsWith('https://www.bilibili.com/') && !guest.isLoading()) || undefined,
+  )
   const page = studio.pages.current()
   const failures = []
   for (const [section, url] of Object.entries(urls)) {

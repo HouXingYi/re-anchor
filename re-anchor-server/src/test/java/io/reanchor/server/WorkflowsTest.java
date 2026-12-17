@@ -103,10 +103,6 @@ class WorkflowsTest {
         return get("/studio?envId=" + env);
     }
 
-    private JsonNode todos() throws Exception {
-        return listing().path("todos");
-    }
-
     private JsonNode details() throws Exception {
         return get("/targets/" + target);
     }
@@ -119,7 +115,6 @@ class WorkflowsTest {
              "fingerprint":{"schemaVersion":1,"enginePolicy":"dom-v1","intent":"商品删除","scope":{"origin":"https://shop.test","pathPrefix":"/","roots":[]},
              "target":{"css":[".remove"],"cardinality":"one","must":[],"exclude":[],"signals":[{"kind":"name","equals":"删除","weight":4}]},
              "verify":{"ready":"documentReady","empty":"reject","coverage":"target"}},
-             "appearance":{"kind":"region","css":"#dialog","reason":"打开确认弹窗"},
              "snapshot":{"html":"<button data-ra-id='n1'>删除</button>","expected":["n1"],"url":"https://shop.test/products?id=9#/list","viewport":"data:image/jpeg;base64,YWJj","crop":"data:image/jpeg;base64,Zm9v"}}
             """);
         data.withArray("/fingerprint/target/css").removeAll().add(selector);
@@ -128,8 +123,10 @@ class WorkflowsTest {
 
     @BeforeEach
     void setup() throws Exception {
-        auth = post("/login", obj().put("name", "测试用户")).path("token").asText();
-        env = key(post("/environments", obj().put("name", "开发环境")), "id");
+        auth = post("/login", obj().put("name", "测试用户" + id().substring(0, 12)))
+                .path("token")
+                .asText();
+        env = key(get("/workspace"), "id");
         var saved =
                 post("/policies", obj().put("name", "商品管理").put("envId", env).put("enabled", true));
         policy = key(saved, "id");
@@ -142,6 +139,15 @@ class WorkflowsTest {
                                 .put("policyId", policy)),
                 "id");
         target = key(post("/targets", capture(".original")), "id");
+    }
+
+    private void legacyWorkspace(String id) throws Exception {
+        db.write(
+                "insert into environment(id,owner_id,name,partition_key,state) values(?,?,?,?,'ACTIVE')",
+                id,
+                key(get("/me"), "id"),
+                "历史工作区",
+                "persist:ra-" + id);
     }
 
     @Test
@@ -185,33 +191,36 @@ class WorkflowsTest {
         var me = get("/me");
         assertThat(me.has("token")).isFalse();
         assertThat(me.get("id")).isEqualTo(login.get("id"));
-        String mine = key(post("/environments", obj().put("name", "我的环境")), "id");
+        var mine = get("/workspace");
         var other = post("/login", obj().put("name", "abc"));
         assertThat(other.get("id")).isEqualTo(me.get("id"));
         assertThat(other.get("token")).isNotEqualTo(login.get("token"));
         post("/logout", null);
         send("GET", "/me", null, id(), 401);
         auth = other.path("token").asText();
-        assertThat(get("/environments/" + mine).path("name").asText()).isEqualTo("我的环境");
+        assertThat(get("/workspace")).isEqualTo(mine);
         assertThat(get("/me")).isEqualTo(me);
-        db.write("update login_session set expires_at=? where token_hash=?", db.now(), hash(bytes(auth)));
+        db.write(
+                "update login_session set expires_at=? where token_hash=?",
+                java.sql.Timestamp.from(db.instant().minusSeconds(1)),
+                hash(bytes(auth)));
         send("GET", "/me", null, id(), 401);
     }
 
     @Test
     void onlyValidSessionsCanAccessBusinessRoutes() throws Exception {
         auth = null;
-        for (String path :
-                new String[] {"/me", "/environments", "/studio?envId=" + env, "/capabilities", "/targets/" + target}) {
+        for (String path : new String[] {
+            "/me", "/workspace", "/workspace/" + env, "/studio?envId=" + env, "/capabilities", "/targets/" + target
+        }) {
             send("GET", path, null, id(), 401);
         }
         send("POST", "/analyze", obj(), id(), 401);
         send("POST", "/captures", obj(), id(), 401);
-        send("POST", "/observations", obj(), id(), 401);
         auth = "0".repeat(64);
-        send("GET", "/environments", null, id(), 401);
+        send("GET", "/workspace", null, id(), 401);
         auth = "local";
-        send("GET", "/environments", null, id(), 401);
+        send("GET", "/workspace", null, id(), 401);
     }
 
     @Test
@@ -246,54 +255,36 @@ class WorkflowsTest {
 
     @Test
     void otherAccountCannotReadMutateOrDeleteByResourceIds() throws Exception {
-        active(true);
-        for (int n = 0; n < 3; n++) event("miss" + n, false);
-        String todoId = key(todos().get(0), "id");
-        String sample = key(post("/targets/" + target + "/sample", obj()), "id");
         String firstUser = auth;
         var sharedKey = id();
-        var body = obj().put("name", "同名环境");
-        var first = send("POST", "/environments", body, sharedKey, 200);
+        var first = send("POST", "/policies", obj().put("envId", env).put("name", "同名策略"), sharedKey, 200);
         auth = post("/login", obj().put("name", "第二人" + id().substring(0, 10)))
                 .path("token")
                 .asText();
-        assertThat(get("/environments")).isEmpty();
-        var second = send("POST", "/environments", body, sharedKey, 200);
+        String other = key(get("/workspace"), "id");
+        assertThat(other).isNotEqualTo(env);
+        assertThat(get("/workspace?resumeEnvId=" + env)).isEqualTo(get("/workspace"));
+        var second = send("POST", "/policies", obj().put("envId", other).put("name", "同名策略"), sharedKey, 200);
         assertThat(first.get("id")).isNotEqualTo(second.get("id"));
         assertThat(second.has("duplicate")).isFalse();
-        assertThat(get("/environments")).hasSize(1);
-        for (String path : new String[] {
-            "/studio?envId=" + env,
-            "/environments/" + env,
-            "/targets/" + target,
-            "/cases/" + sample,
-            "/reports?envId=" + env
-        }) send("GET", path, null, id(), 404);
-        for (String path : new String[] {
-            "/environments/" + env, "/policies/" + policy, "/rules/" + rule, "/targets/" + target, "/cases/" + sample
-        }) {
+        for (String path : new String[] {"/studio?envId=" + env, "/workspace/" + env, "/targets/" + target})
+            send("GET", path, null, id(), 404);
+        for (String path : new String[] {"/policies/" + policy, "/rules/" + rule, "/targets/" + target}) {
             send("PATCH", path, obj().put("name", "改名"), id(), 404);
             send("DELETE", path, null, id(), 404);
         }
-        send("DELETE", "/todos/" + todoId, null, id(), 404);
-        for (String path : new String[] {
-            "/targets/" + target + "/repair", "/targets/" + target + "/recapture", "/targets/" + target + "/sample"
-        }) send("POST", path, capture(".other").put("revision", 1), id(), 404);
+        send("POST", "/targets/" + target + "/recapture", capture(".other").put("revision", 1), id(), 404);
         send("POST", "/targets", capture(".other"), id(), 404);
         send("POST", "/rules", obj().put("policyId", policy), id(), 404);
-        for (String path : new String[] {"/policies", "/cases", "/reports"})
-            send("POST", path, obj().put("envId", env), id(), 404);
+        send("POST", "/policies", obj().put("envId", env), id(), 404);
         var data = batch();
         data.putArray("targets").add(capture(".other"));
         send("POST", "/captures", data, id(), 404);
-        data.put("envId", key(second, "id"));
+        data.put("envId", other);
         send("POST", "/captures", data, id(), 404);
-        assertThat(yes(event("intruder", true), "recorded")).isFalse();
         auth = firstUser;
-        assertThat(todos()).hasSize(1);
-        assertThat(details().path("visits").asInt()).isEqualTo(3);
+        assertThat(key(get("/workspace"), "id")).isEqualTo(env);
         assertThat(details().path("revision").asInt()).isOne();
-        assertThat(get("/cases/" + sample).path("source").asText()).isEqualTo("snapshot");
     }
 
     private ObjectNode batch() {
@@ -351,7 +342,8 @@ class WorkflowsTest {
 
     @Test
     void batchCannotMoveExistingTargetsAcrossRulesOrEnvironments() throws Exception {
-        var other = key(post("/environments", obj().put("name", "另一个环境")), "id");
+        var other = id();
+        legacyWorkspace(other);
         var draft = batch().put("envId", other);
         var edited = capture(".changed").put("id", target).put("revision", 1);
         draft.putArray("targets").add(edited);
@@ -394,7 +386,7 @@ class WorkflowsTest {
     }
 
     @Test
-    void allScopeChecksRevisionBeforeChangingOtherTargetsAndResetsOnce() throws Exception {
+    void allScopeChecksRevisionBeforeChangingOtherTargetsAndUpdatesRevisionOnce() throws Exception {
         var sibling = key(post("/targets", capture(".other")), "id");
         var data = batch().put("scope", "all");
         var edited = capture(".changed").put("id", target).put("revision", 2);
@@ -409,193 +401,96 @@ class WorkflowsTest {
     }
 
     @Test
-    void failedCaptureCanBeLabeledLaterWithoutPublishingATarget() throws Exception {
-        var data = capture(".bad").put("envId", env);
-        data.remove("fingerprint");
-        data.withArray("/snapshot/expected").removeAll();
-        data.putObject("report").put("reason", "未匹配到元素");
-        var path = "/cases/" + key(post("/cases", data), "id");
-        assertThat(get(path).has("fingerprint")).isFalse();
-        assertThat(get(path).at("/snapshot/expected")).isEmpty();
-        var marks = obj();
-        var labels = marks.putArray("expected").add("absent");
-        send("PATCH", path, marks, id(), 422);
-        labels.removeAll().add("n1").add("n1");
-        send("PATCH", path, marks, id(), 422);
-        labels.removeAll().add("n1");
-        assertThat(patch(path, marks).path("source").asText()).isEqualTo("snapshot");
-        assertThat(get(path).at("/snapshot/expected")).isEqualTo(labels);
-        assertThat(get(path).at("/report/reason").asText()).isEqualTo("未匹配到元素");
-        assertThat(listing().path("targets")).hasSize(1);
-    }
+    void firstWorkspaceResolutionReusesExistingPoliciesAndLetsAnOwnerResumeAnotherLegacyWorkspace() throws Exception {
+        auth = post("/login", obj().put("name", "历史用户" + id().substring(0, 12)))
+                .path("token")
+                .asText();
+        var empty = "a-" + id();
+        var populated = "z-" + id();
+        legacyWorkspace(empty);
+        legacyWorkspace(populated);
+        var existing = post("/policies", obj().put("envId", populated).put("name", "历史策略"));
+        assertThat(key(get("/workspace?resumeEnvId=" + empty), "id")).isEqualTo(empty);
+        assertThat(key(get("/workspace"), "id")).isEqualTo(populated);
+        assertThat(get("/studio?envId=" + empty).path("policies")).isEmpty();
+        assertThat(get("/studio?envId=" + populated).at("/policies/0")).isEqualTo(existing);
+        assertThat(key(get("/workspace/" + empty), "id")).isEqualTo(empty);
 
-    private void active(boolean value) throws Exception {
-        patch("/policies/" + policy, obj().put("enabled", value));
-    }
-
-    private JsonNode event(String opportunity, boolean hit) throws Exception {
-        return post(
-                "/observations",
-                obj().put("targetId", target)
-                        .put("revision", 1)
-                        .put("opportunityId", opportunity)
-                        .put("hit", hit));
+        post("/policies", obj().put("envId", empty).put("name", "其他历史策略"));
+        assertThat(key(get("/workspace"), "id")).isEqualTo(populated);
+        assertThat(key(get("/workspace?resumeEnvId=" + id()), "id")).isEqualTo(populated);
     }
 
     @Test
-    void studioReturnsOnlyThisEnvironmentAndNoImages() throws Exception {
+    void simultaneousFirstAccessCreatesOneWorkspacePerAccount() throws Exception {
+        var login = post("/login", obj().put("name", "并发用户" + id().substring(0, 12)));
+        auth = login.path("token").asText();
+        var ready = new CyclicBarrier(2);
+        Callable<JsonNode> resolve = () -> {
+            ready.await(10, TimeUnit.SECONDS);
+            return get("/workspace");
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(resolve);
+            var second = pool.submit(resolve);
+            var workspace = first.get(15, TimeUnit.SECONDS);
+            assertThat(workspace).isEqualTo(second.get(15, TimeUnit.SECONDS));
+            assertThat(workspace.path("name").asText()).isEqualTo("默认工作区");
+            assertThat(get("/workspace")).isEqualTo(workspace);
+        }
+        assertThat(db.list("select id from environment where owner_id=?", key(login, "id")))
+                .hasSize(1);
+    }
+
+    @Test
+    void studioReturnsOnlyThisWorkspaceAndNoImages() throws Exception {
         var data = listing();
         assertThat(data.path("targets")).hasSize(1);
         assertThat(data.at("/targets/0/ruleId").asText()).isEqualTo(rule);
         assertThat(data.at("/rules/0/pattern").asText()).contains("[?]id=", "#/list");
-        assertThat(data.toString()).doesNotContain("base64", "snapshot");
+        assertThat(data.toString()).doesNotContain("base64", "snapshot", "cases", "todos", "appearance", "health");
         assertThat(details().at("/snapshot/expected/0").asText()).isEqualTo("n1");
-        var other = key(post("/environments", obj().put("name", "另一个环境")), "id");
+        var other = id();
+        legacyWorkspace(other);
         assertThat(get("/studio?envId=" + other).path("targets")).isEmpty();
-        patch("/environments/" + env, obj().put("name", "重命名"));
-        assertThat(get("/environments/" + env).path("name").asText()).isEqualTo("重命名");
-        send("DELETE", "/environments/" + env + "?partitionCleared=true", null, id(), 409);
         remove("/policies/" + policy);
         assertThat(listing().path("targets")).isEmpty();
         assertThat(listing().path("rules")).isEmpty();
-        remove("/environments/" + env + "?partitionCleared=true");
     }
 
     @Test
-    void uniqueOpportunityAndTenSampleWindow() throws Exception {
-        assertThat(yes(event("off", false), "recorded")).isFalse();
-        active(true);
-        assertThat(yes(event("once", false), "recorded")).isTrue();
-        assertThat(yes(event("once", true), "recorded")).isTrue();
-        assertThat(yes(event("once", false), "recorded")).isFalse();
-        assertThat(yes(event("once", true), "recorded")).isFalse();
-        for (int i = 0; i < 10; i++) event("op" + i, i % 2 == 0);
-        var state = details();
-        assertThat(state.path("visits").asInt()).isEqualTo(11);
-        assertThat(state.path("hits").asInt()).isEqualTo(6);
-        assertThat(state.path("health").asInt()).isEqualTo(50);
-        assertThat(state.path("lastHitAt").asText()).endsWith("Z");
-        assertThat(todos()).isEmpty();
-        patch("/targets/" + target, obj().put("enabled", false).put("mask", "blur"));
-        assertThat(yes(event("off-2", true), "recorded")).isFalse();
-        assertThat(details().path("mask").asText()).isEqualTo("blur");
-        patch("/targets/" + target, parse("{\"enabled\":true,\"appearance\":{\"kind\":\"none\"}}"));
-        assertThat(yes(
-                        post(
-                                "/observations",
-                                obj().put("targetId", target)
-                                        .put("revision", 2)
-                                        .put("opportunityId", "disabled")
-                                        .put("hit", true)),
-                        "recorded"))
-                .isFalse();
-    }
-
-    @Test
-    void threeMissesCreateOneTodoAndThreeHitsResolveIt() throws Exception {
-        active(true);
-        event("a", false);
-        event("b", false);
-        assertThat(todos()).isEmpty();
-        event("c", false);
-        assertThat(todos()).hasSize(1);
-        event("d", false);
-        event("e", true);
-        event("f", true);
-        assertThat(todos()).hasSize(1);
-        event("g", true);
-        assertThat(todos()).isEmpty();
-        event("h", false);
-        event("i", false);
-        event("j", false);
-        assertThat(todos()).hasSize(1);
-        event("j", true);
-        assertThat(todos()).isEmpty();
-    }
-
-    @Test
-    void ignoredMissesNeedAFreshStreak() throws Exception {
-        active(true);
-        for (int n = 0; n < 3; n++) event("miss" + n, false);
-        remove("/todos/" + key(todos().get(0), "id"));
-        event("ignored", false);
-        assertThat(todos()).isEmpty();
-        event("ok", true);
-        for (int n = 0; n < 3; n++) event("again" + n, false);
-        assertThat(todos()).hasSize(1);
-    }
-
-    @Test
-    void confirmedRepairReplacesTargetAndFreezesBothCases() throws Exception {
-        active(true);
-        for (int n = 0; n < 3; n++) event("miss" + n, false);
-        var sample = post("/targets/" + target + "/sample", obj());
+    void recaptureReplacesFingerprintAndSnapshotAndRejectsStaleRevisions() throws Exception {
         var data = capture(".new").put("revision", 1);
-        data.putObject("report").put("confidence", 88);
         data.withObject("/snapshot")
                 .put("html", "<a data-ra-id='x'>移除</a>")
-                .withArray("expected")
-                .removeAll()
+                .putArray("expected")
                 .add("x");
+        var path = "/targets/" + target + "/recapture";
         String request = id();
-        var path = "/targets/" + target + "/repair";
-        var result = send("POST", path, data, request, 200);
-        assertThat(result.path("revision").asInt()).isEqualTo(2);
-        assertThat(result.has("snapshot")).isFalse();
-        assertThat(result.path("health").isNull()).isTrue();
-        assertThat(result.path("hits").asInt()).isZero();
-        assertThat(result.path("visits").asInt()).isZero();
-        assertThat(todos()).isEmpty();
-        assertThat(yes(event("obsolete", true), "recorded")).isFalse();
+        var saved = send("POST", path, data, request, 200);
+        assertThat(saved.path("revision").asInt()).isEqualTo(2);
+        assertThat(saved.has("snapshot")).isFalse();
+        assertThat(saved.has("appearance")).isFalse();
+        assertThat(saved.has("health")).isFalse();
         assertThat(yes(send("POST", path, data, request, 200), "duplicate")).isTrue();
         send("POST", path, data, id(), 409);
-        send("POST", path, data.put("revision", 2), request, 409);
-        assertThat(listing().path("cases")).hasSize(2);
-        var repaired = details();
-        assertThat(repaired.at("/snapshot/expected/0").asText()).isEqualTo("x");
-        assertThat(repaired.at("/report/confidence").asInt()).isEqualTo(88);
-        var first = listing().path("cases").get(0);
-        if (!"healing".equals(first.path("source").asText()))
-            first = listing().path("cases").get(1);
-        assertThat(first.path("source").asText()).isEqualTo("healing");
-        send("PATCH", "/cases/" + key(first, "id"), parse("{\"expected\":[]}"), id(), 422);
-        remove("/rules/" + rule);
-        var healed = get("/cases/" + key(first, "id"));
-        assertThat(healed.at("/before/fingerprint/target/css/0").asText()).isEqualTo(".original");
-        assertThat(healed.at("/before/snapshot/expected/0").asText()).isEqualTo("n1");
-        assertThat(healed.at("/fingerprint/target/css/0").asText()).isEqualTo(".new");
-        var manual = get("/cases/" + key(sample, "id"));
-        assertThat(manual.at("/fingerprint/target/css/0").asText()).isEqualTo(".original");
-        remove("/cases/" + key(sample, "id"));
-        assertThat(listing().path("cases")).hasSize(1);
+        send("POST", path, data.deepCopy().put("revision", 2), request, 409);
+
+        var bad = capture(".bad").put("revision", 2);
+        bad.withArray("/snapshot/expected").removeAll().add("missing");
+        send("POST", path, bad, id(), 422);
+        var current = details();
+        assertThat(current.at("/fingerprint/target/css/0").asText()).isEqualTo(".new");
+        assertThat(current.at("/snapshot/expected/0").asText()).isEqualTo("x");
+        assertThat(current.path("revision").asInt()).isEqualTo(2);
     }
 
     @Test
-    void aBadRepairRollsBackAndRecaptureIsNotAnAiCase() throws Exception {
-        var data = capture(".new").put("revision", 1);
-        var targetPath = "/targets/" + target;
-        send("POST", targetPath + "/repair", data, id(), 422);
-        data.putObject("report").put("confidence", 90).put("question", "您要哪一个入口？");
-        send("POST", targetPath + "/repair", data, id(), 422);
-        data.putObject("report").put("confidence", 90);
-        data.putObject("appearance").put("kind", "region");
-        send("POST", targetPath + "/repair", data, id(), 422);
-        assertThat(listing().path("cases")).isEmpty();
-        assertThat(details().at("/fingerprint/target/css/0").asText()).isEqualTo(".original");
-        post(targetPath + "/recapture", capture(".manual").put("revision", 1));
-        assertThat(details().at("/fingerprint/target/css/0").asText()).isEqualTo(".manual");
-        assertThat(details().has("report")).isFalse();
-        assertThat(listing().path("cases")).isEmpty();
-    }
-
-    @Test
-    void changedPatternStartsNewWindowAndCascadesDelete() throws Exception {
-        active(true);
-        event("visit", true);
+    void changedPatternAdvancesTargetRevisionAndDeletesStillCascade() throws Exception {
         patch("/rules/" + rule, obj().put("pattern", "^https://shop[.]test/.*$"));
-        assertThat(details().path("visits").asInt()).isZero();
-        assertThat(yes(event("late", true), "recorded")).isFalse();
-        remove("/targets/" + target);
+        assertThat(details().path("revision").asInt()).isEqualTo(2);
+        send("POST", "/targets/" + target + "/recapture", capture(".stale").put("revision", 1), id(), 409);
+        remove("/rules/" + rule);
         assertThat(listing().path("targets")).isEmpty();
     }
 
@@ -648,6 +543,35 @@ class WorkflowsTest {
     }
 
     @Test
+    void requiresExactSnapshotCountsForCellSetsAndFirstMatches() throws Exception {
+        var data = layoutCapture();
+        var target = data.withObject("/fingerprint/target");
+        var group = data.withObject("/fingerprint/target/layoutGroup");
+        var cells = group.putArray("cells");
+        cells.addObject().put("row", 1).put("column", 1);
+        cells.addObject().put("row", 1).put("column", 3);
+        send("POST", "/targets", data, id(), 422);
+        var expected = data.withArray("/snapshot/expected");
+        expected.removeAll().add("n1").add("n3");
+        assertThat(post("/targets", data).at("/fingerprint/target/layoutGroup/cells"))
+                .isEqualTo(cells);
+        group.put("row", 1);
+        send("POST", "/targets", data, id(), 422);
+        group.remove("row");
+        cells.addObject().put("row", 1).put("column", 1);
+        send("POST", "/targets", data, id(), 422);
+
+        target.remove("layoutGroup");
+        target.put("take", 3);
+        send("POST", "/targets", data, id(), 422);
+        target.put("take", 2);
+        assertThat(post("/targets", data).at("/fingerprint/target/take").intValue())
+                .isEqualTo(2);
+        data.withObject("/fingerprint").remove("region");
+        send("POST", "/targets", data, id(), 422);
+    }
+
+    @Test
     void savesOneLayoutGroupAndRejectsInvalidBoundaries() throws Exception {
         var data = layoutCapture();
         var fp = data.withObject("/fingerprint");
@@ -675,6 +599,30 @@ class WorkflowsTest {
         cards.put("cardinality", "one");
         send("POST", "/targets", data, id(), 422);
         cards.put("cardinality", "many");
+        fp.remove("region");
+        send("POST", "/targets", data, id(), 422);
+    }
+
+    @Test
+    void savesAReferencedPopupAndRejectsUnboundedPopupRules() throws Exception {
+        var data = capture("#upload-panel");
+        var fp = data.withObject("/fingerprint");
+        fp.putObject("region").put("css", "#upload-panel").put("cardinality", "one");
+        var target = fp.withObject("/target");
+        var popup = target.putObject("popup").put("triggerCss", "#upload").put("relation", "idref");
+        assertThat(post("/targets", data).at("/fingerprint/target/popup")).isEqualTo(popup);
+
+        popup.put("containerCss", ".upload");
+        send("POST", "/targets", data, id(), 422);
+        popup.put("relation", "container");
+        assertThat(post("/targets", data).at("/fingerprint/target/popup")).isEqualTo(popup);
+        popup.remove("containerCss");
+        send("POST", "/targets", data, id(), 422);
+
+        popup.put("relation", "idref");
+        target.put("cardinality", "many");
+        send("POST", "/targets", data, id(), 422);
+        target.put("cardinality", "one");
         fp.remove("region");
         send("POST", "/targets", data, id(), 422);
     }
@@ -709,26 +657,18 @@ class WorkflowsTest {
     }
 
     @Test
-    void reportsPreserveSdkAndData() throws Exception {
-        var data = obj().put("envId", env).put("sdkVersion", "0.2.0");
-        data.putArray("results").addObject().put("name", "编辑").put("result", "pass");
-        var saved = post("/reports", data);
-        assertThat(get("/reports?envId=" + env).get(0)).isEqualTo(saved);
-    }
-
-    @Test
-    void analyzeIsSynchronousAndDoesNotStartARepair() throws Exception {
-        var input = capture(".new").put("operation", "repair");
-        input.set("before", details());
-        var result = post("/analyze", input);
-        assertThat(result.path("confidence").asInt()).isEqualTo(83);
-        assertThat(analyzed).isEqualTo(input);
+    void analyzeOnlyForwardsConfigurationWithoutSavingACapture() throws Exception {
         var draft = obj().put("operation", "configure").put("intent", "屏蔽删除按钮");
         draft.putArray("elements").addObject().put("id", "n1");
-        post("/analyze", draft);
+        var result = post("/analyze", draft);
+        assertThat(result.path("confidence").asInt()).isEqualTo(83);
+        assertThat(analyzed).isEqualTo(draft);
+        for (var operation : new String[] {"capture", "repair", "test"}) {
+            send("POST", "/analyze", draft.deepCopy().put("operation", operation), id(), 422);
+        }
         assertThat(analyzed).isEqualTo(draft);
         assertThat(details().path("revision").asInt()).isOne();
-        assertThat(listing().path("cases")).isEmpty();
+        assertThat(listing().path("targets")).hasSize(1);
     }
 
     @Test
@@ -770,7 +710,18 @@ class WorkflowsTest {
         java.nio.file.Files.writeString(java.nio.file.Path.of("target", "spring-openapi.json"), document.toString());
         var openapi = document.path("paths");
         assertThat(openapi.has("/api/v1/studio")).isTrue();
-        assertThat(openapi.has("/api/v1/runs")).isFalse();
-        assertThat(openapi.has("/api/v1/schedules")).isFalse();
+        assertThat(openapi.has("/api/v1/workspace")).isTrue();
+        assertThat(openapi.has("/api/v1/targets/{id}/recapture")).isTrue();
+        for (var path : new String[] {
+            "/runs",
+            "/schedules",
+            "/environments",
+            "/observations",
+            "/todos/{id}",
+            "/cases",
+            "/reports",
+            "/targets/{id}/repair",
+            "/targets/{id}/sample"
+        }) assertThat(openapi.has("/api/v1" + path)).isFalse();
     }
 }

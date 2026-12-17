@@ -27,11 +27,11 @@ try {
         throw 'Unable to establish an idle maintenance window.'
     }
     $schema = Get-Scalar 'SELECT version FROM flyway_schema_history WHERE success=1 AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1'
-    if ($schema -cnotin @('5','6','7')) { throw 'This backup tool requires schema V5, V6 or V7.' }
+    if ($schema -cnotin @('5','6','7','8')) { throw 'This backup tool requires schema V5 through V8.' }
     $counts = Get-Inventory $schema
     $options = 'mysqldump --protocol=socket -u ra_app --default-character-set=utf8mb4 --single-transaction --quick --hex-blob --max-allowed-packet=64M --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --skip-add-locks '
     $dumpCommand = $options + 're_anchor > ' + $temp
-    if ($schema -in @('6','7')) {
+    if ($schema -in @('6','7','8')) {
         # Keep the session table definition but never transfer login sessions.
         $dumpCommand = $options + '--ignore-table=re_anchor.login_session re_anchor > ' + $temp +
             ' && ' + $options + '--no-data re_anchor login_session >> ' + $temp

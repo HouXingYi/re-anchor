@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { compareCase } = require('../dist/lab')
+const { compareCase } = require('../dist/test-fixtures')
 
 test('相同命中数不能掩盖重复和漏选', () => {
   const result = compareCase({ actual: ['A', 'A'], decision: 'matched' }, ['A', 'B'], false)

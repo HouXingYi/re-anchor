@@ -8,7 +8,7 @@ import { Studio } from './Studio'
 import { Logo } from './WorkspaceNav'
 
 export function AccountGate() {
-  // Only mount the workbench (and its environment/AI requests) after sign-in.
+  // Only load the account workspace and AI capabilities after sign-in.
   const [account, setAccount] = useState<Account | null>()
   const [problem, report] = useState('')
   const [pending, wait] = useState(false)

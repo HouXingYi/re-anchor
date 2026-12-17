@@ -1,12 +1,14 @@
 const { _electron: electron } = require('playwright')
 const { execFile } = require('node:child_process')
 const { join, relative } = require('node:path')
-const { mkdtempSync, readFileSync } = require('node:fs')
+const { existsSync, mkdtempSync, readFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { createHash } = require('node:crypto')
 const assert = require('node:assert/strict')
 const { setTimeout: delay } = require('node:timers/promises')
 const { promisify } = require('node:util')
+
+const { startFixtures } = require('../dist/index.cjs')
 
 const runExecutable = promisify(execFile)
 
@@ -83,18 +85,22 @@ async function check() {
   const icon = await verifyExecutable(dir)
   const profile = mkdtempSync(join(tmpdir(), 're-anchor-packaged-'))
   const profileArg = '--user-data-dir=' + profile
-  const app = await electron.launch({
-    executablePath: join(dir, 'ReAnchor.exe'),
-    cwd: dir,
-    args: [profileArg],
-    timeout: 18000,
-  })
-  const launcher = app.process()
+  const site = await startFixtures(0)
+  let app
+  let launcher
   try {
+    app = await electron.launch({
+      executablePath: join(dir, 'ReAnchor.exe'),
+      cwd: dir,
+      args: [profileArg],
+      timeout: 18000,
+    })
+    launcher = app.process()
     const ui = await app.firstWindow({ timeout: 16000 })
     await ui.getByTestId('login-name').fill('便携版验收', { timeout: 12000 })
     await ui.getByTestId('login-submit').click()
-    await ui.getByTestId('start-fixture').click({ timeout: 12000 })
+    await ui.getByLabel('网页地址').fill(site.origin + '/', { timeout: 12000 })
+    await ui.getByRole('button', { name: '打开网页' }).click()
     await ui.getByTestId('pick').waitFor({ state: 'attached', timeout: 12000 })
     const brand = ui.locator('img[src*="re-anchor"]')
     await brand.waitFor({ state: 'visible' })
@@ -107,19 +113,20 @@ async function check() {
     assert.ok(taskbar.equals(icon), 'Windows 任务栏必须使用新图标对应的资源')
     assert.equal(await ui.evaluate(() => typeof window.reAnchor.request), 'function')
     await verifyTrayRestore(app, ui, dir, profileArg)
-    await ui.locator('nav button').filter({ hasText: '测试实验室' }).click({ timeout: 8000 })
-    await ui.getByTestId('blind').click({ timeout: 8000 })
-    await ui.getByTestId('blind-run').click({ timeout: 8000 })
-    await ui
-      .getByTestId('blind-result')
-      .getByText(/检查通过/)
-      .waitFor({ timeout: 8000 })
+    assert.deepEqual(
+      (await ui.locator('nav button').allTextContents()).map((name) => name.trim()),
+      ['浏览与采集', '访问策略'],
+    )
+    const resources = join(dir, 'resources', 'app')
+    assert.equal(existsSync(join(resources, 'node_modules', '@re-anchor', 'testing')), false)
+    assert.equal(existsSync(join(resources, 're-anchor-desktop', 'dist', 'lab.js')), false)
   } finally {
-    await app.close()
+    await app?.close()
+    site.close()
   }
   assert.equal(launcher.exitCode, 0, '主动退出时主进程应正常结束')
   console.log(
-    'Windows 便携开发版已通过图标、工作台通信、无点选专项、托盘隐藏、再次启动恢复点选与退出检查',
+    'Windows 便携开发版已通过图标、工作台通信、双模块菜单、托盘隐藏、再次启动恢复点选与退出检查',
   )
 }
 check().catch((e) => {

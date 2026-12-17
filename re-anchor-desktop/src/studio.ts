@@ -1,5 +1,4 @@
-import { traces } from './ai-traces'
-import { blindList, runBlind } from './blind'
+import { logAnalysis } from './analysis-diagnostics'
 import { assist } from './configure'
 import type { ConfigInput } from '../../contracts/policy'
 import { app, BrowserWindow, ipcMain } from 'electron'
@@ -8,7 +7,6 @@ import { pathToFileURL } from 'node:url'
 import { api, exposedPath, id, Input, root, Space } from './common'
 import { taskbarDetails } from './taskbar'
 import { WindowPages } from './window-pages'
-import { scenarios, runLab } from './lab'
 import { account, asUser, signedIn } from './account'
 import { assets, consumeLocation, development, restart } from './development'
 
@@ -18,14 +16,12 @@ const captureCommands = new Set([
   'capture.layer',
   'capture.hint',
   'matcher.clear',
-  'matcher.propose',
   'capture.pick',
   'capture.cancel',
   'capture.snapshot',
   'matcher.block',
 ])
-const workspaces = new Set<Space>(['browse', 'policies', 'healing', 'testing'])
-const home = 'http://127.0.0.1:4173/'
+const workspaces = new Set<Space>(['browse', 'policies'])
 
 function resetPreview(method: string, payload: Input) {
   return (
@@ -106,7 +102,6 @@ export class Studio {
   }
   restartClient() {
     const location = this.pages.location()
-    if (location?.url === this.origin + '/') location.url = home
     void restart(this.win, location).catch(() =>
       this.emit('service.error', { message: '无法记录当前页面，请退出后再启动客户端。' }),
     )
@@ -145,10 +140,7 @@ export class Studio {
     // On expiry the native pages close before React unmounts the old workspace.
     if (
       !signedIn() &&
-      ((method === 'view.bounds' && payload.visible === false) ||
-        method === 'snapshot.hide' ||
-        method === 'testing.hide' ||
-        resetPreview(method, payload))
+      ((method === 'view.bounds' && payload.visible === false) || resetPreview(method, payload))
     )
       return
     const pages = this.pages
@@ -166,12 +158,10 @@ export class Studio {
         return this.pages.recentPage(id(payload.envId))
       case 'view.environment':
         return this.pages.useEnvironment(id(payload.envId))
-      case 'ai.logs':
-        return traces.list()
-      case 'ai.clear':
-        return traces.clear()
       case 'ai.review':
-        return traces.review(id(payload.id), payload.verdict, payload.reason)
+        if (['accepted', 'rejected', 'skipped'].includes(payload.verdict))
+          logAnalysis(id(payload.id), { phase: 'draft', outcome: payload.verdict })
+        return
       case 'api': {
         const verb = payload.method || 'GET'
         const path = exposedPath(payload.path, verb)
@@ -189,35 +179,14 @@ export class Studio {
         return this.switchWorkspace(payload.workspace)
       case 'view.bounds':
         return this.pages.resize(payload)
-      case 'environment.clear':
-        return this.pages.clearEnvironment(id(payload.envId))
-      case 'testing.blindList':
-        return blindList
-      case 'testing.blind': {
-        if (this.space !== 'testing') throw Error('请在测试实验室中运行')
-        return runBlind(this.origin, id(payload.id), payload.live === true)
-      }
-      case 'testing.list':
-        return scenarios
-      case 'testing.show':
-      case 'snapshot.show':
-        return this.pages.showSample(payload)
-      case 'snapshot.marked':
-        return this.pages.marked()
-      case 'testing.hide':
-      case 'snapshot.hide':
-        return this.pages.hideSample()
-      case 'testing.run':
-      case 'testing.ai':
-        return runLab(this.origin, payload, method === 'testing.ai')
     }
     if (resetPreview(method, payload)) {
       return this.pages.resetPreview(method, payload)
     }
-    if (this.space !== 'browse' && this.space !== 'healing') throw Error('请先切换至浏览或修复页面')
+    if (this.space !== 'browse') throw Error('请先切换至浏览与采集')
     if (method === 'view.navigate') {
-      const page = await this.pages.open(id(payload.envId), this.space)
-      const url = payload.url === home ? this.origin + '/' : payload.url
+      const page = await this.pages.open(id(payload.envId))
+      const url = payload.url
       if (payload.reuse === true && url === page.wc.getURL() && !page.wc.isLoadingMainFrame())
         return page.changed()
       return page.navigate(url)
@@ -226,6 +195,8 @@ export class Studio {
     if (method === 'view.back') return page.wc.navigationHistory.goBack()
     if (method === 'view.forward') return page.wc.navigationHistory.goForward()
     if (method === 'view.reload') return page.wc.reload()
+    if (method === 'capture.attested')
+      return page.attested(id(payload.evidenceId), payload.fingerprint)
     if (method === 'capture.choose' && this.space === 'browse') {
       if (payload.url !== page.wc.getURL()) throw Error('页面已变化，请重新描述目标。')
       const name = String(payload.label).trim().slice(0, 80)

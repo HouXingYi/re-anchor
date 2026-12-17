@@ -51,7 +51,6 @@ function fromSaved(target: Target, url: string): Entry {
   const pick: PickedTarget = {
     name: target.name,
     intent: fp.intent,
-    appearance: target.appearance,
     fingerprint: { ...fp, scope: { ...fp.scope, origin: here.origin, pathPrefix: here.pathname } },
     candidates: [],
   }
@@ -128,7 +127,6 @@ export function removeEntries(board: Board, indices: number[]): Board {
 export const toTarget = (entry: Entry) => ({
   name: entry.name.trim(),
   mask: entry.mask,
-  appearance: entry.fields.appearance,
   fingerprint: toFingerprint(candidatesOf(entry.pick), entry.fields),
 })
 
@@ -157,14 +155,12 @@ export function applyAdvice(board: Board, advice: ConfigResult): Board {
   if (action === 'remove') return removeEntries(board, indices)
   const targets = board.targets.slice()
   let active = board.active
-  function applyFields(entry: Entry): Entry {
+  function applyMask(entry: Entry): Entry {
     const mask = advice.mask ?? entry.mask
-    const appearance = advice.appearance ?? entry.fields.appearance
-    if (mask === entry.mask && dequal(appearance, entry.fields.appearance)) return entry
-    return { ...entry, mask, fields: { ...entry.fields, appearance } }
+    return mask === entry.mask ? entry : { ...entry, mask }
   }
   if (action === 'update') {
-    for (const i of indices) targets[i] = applyFields(targets[i])
+    for (const i of indices) targets[i] = applyMask(targets[i])
   } else if (advice.picks.length) {
     const replacing = action === 'replace' ? indices : []
     if (replacing.length > advice.picks.length || (replacing.length && advice.unresolved?.length))
@@ -176,7 +172,7 @@ export function applyAdvice(board: Board, advice: ConfigResult): Board {
     active = replacing[0] ?? targets.length
     advice.picks.forEach((pick, i) => {
       const pos = replacing[i] ?? targets.length
-      targets[pos] = applyFields(pickedEntry(pick, targets[pos]))
+      targets[pos] = applyMask(pickedEntry(pick, targets[pos]))
     })
   } else return board
   if (targets.length > 32) throw Error('一次最多保存 32 个目标，请分批采集。')

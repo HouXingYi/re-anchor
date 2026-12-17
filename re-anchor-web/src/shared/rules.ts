@@ -1,4 +1,4 @@
-import type { Appearance, FP, Mode, Mask, Rule, Listing, Destination, Target } from '../contracts'
+import type { FP, Mode, Mask, Rule, Listing, Destination, Target } from '../contracts'
 export const defaultMask: Mask = 'overlay'
 export const masks: Record<Mask, string> = {
   transparent: '透明屏蔽',
@@ -11,17 +11,22 @@ export const modes: Record<Mode, string> = {
   many: '同类元素',
   condition: '按条件',
 }
-export const appearances: Record<Appearance['kind'], string> = {
-  page: '页面加载后',
-  region: '指定区域出现后',
-  none: '不参与统计',
-}
 export const modeOf = (fp: FP): Mode =>
   fp.mode ?? (fp.target?.cardinality === 'one' ? 'specific' : 'many')
 export function matchLabel(fp: FP) {
+  if (fp.target?.popup) return fp.region?.css === fp.target.css[0] ? '整个悬浮面板' : '面板内元素'
   const grid = fp.target?.layoutGroup
+  if (fp.target?.take && modeOf(fp) === 'many') return '按区域顺序 · 前 ' + fp.target.take + ' 项'
   if (!grid) return modes[modeOf(fp)]
   const side = grid.side === 'right' ? '大图右侧' : '大图左侧'
+  if (grid.cells?.length) {
+    const cells: { row: number; column: number }[] = grid.cells
+    const positions = cells
+      .slice(0, 3)
+      .map(({ row, column }) => '第 ' + row + ' 行第 ' + column + ' 列')
+    if (cells.length > positions.length) positions.push('等 ' + cells.length + ' 处')
+    return side + ' · ' + positions.join('、')
+  }
   const position =
     (grid.row ? '第 ' + grid.row + ' 行' : '') + (grid.column ? '第 ' + grid.column + ' 列' : '')
   return side + ' · ' + (position || grid.rows + ' 行 × ' + grid.columns + ' 列整块')
@@ -90,21 +95,6 @@ export function parentOf(data: Listing, target: Target) {
   const rule = data.rules.find((item) => item.id === target.ruleId)
   return { rule, policy: data.policies.find((item) => item.id === rule?.policyId) }
 }
-export function health(target: Target) {
-  if (target.appearance.kind === 'none') return '不统计'
-  if (target.health == null) return '暂无数据'
-  return target.health + '%'
-}
 export function ruleLabel(rule: Rule, url: string) {
   return (testPattern(rule.pattern, url).matches ? '✓ ' : '') + rule.name
-}
-export function time(value?: string) {
-  return value
-    ? new Date(value).toLocaleString('zh-CN', {
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : '—'
 }

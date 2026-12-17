@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { emptyListing, type ConfigResult, type PickedTarget } from '../contracts'
 import { commit, initialBoard, pickedEntry, step, type Board, type History } from './board'
-import { inspectAdvice, reviewTargets } from './advice'
+import { inspectAdvice, reviewTargets, roundAdvice } from './advice'
 import { correctedSelection, previewFailure, selectionFailure } from './correction'
 
 const url = 'https://www.example.com/video/BV1FtUpznEQM/?track=web&p=2'
@@ -49,7 +49,24 @@ describe('区域选择与本地核对', () => {
       reason: '需要补充说明。',
       content: '哪一排？',
       choices,
+      canPickReference: true,
     })
+  })
+  it('AI 可请求网页参考，澄清既不改动当前目标也不用先创建目标', () => {
+    const clarify: ConfigResult = {
+      ...found,
+      status: 'clarify',
+      question: '你指的是哪个表格？',
+      needsReference: true,
+    }
+    for (const board of [empty, draft]) {
+      const outcome = inspectAdvice(board, clarify, url, intent)
+      expect(outcome).toMatchObject({ verdict: 'skipped', canPickReference: true })
+      expect(outcome).not.toHaveProperty('accepted')
+    }
+    expect(
+      inspectAdvice(draft, { ...clarify, needsReference: false }, url, intent),
+    ).not.toHaveProperty('canPickReference')
   })
   it('只对可修正的定位失败提出重试，不改用户明确选择', () => {
     const stale: ConfigResult = { ...found, issues: [{ name: '栏目', code: 'stale' }] }
@@ -64,8 +81,7 @@ describe('区域选择与本地核对', () => {
       expect(selectionFailure({ ...found, issues: [{ name: '栏目', code }] })).toBeUndefined()
     expect(selectionFailure({ ...stale, picks: [entry('其他')] })).toBeUndefined()
     const proposal = prepare({ ...found, unresolved: [], picks: [entry('新导航')] })
-    expect(previewFailure(proposal, 0)).toBeUndefined()
-    expect(previewFailure(proposal, 1)).toEqual({ reason: 'incomplete', failedGroups: ['新导航'] })
+    expect(previewFailure(proposal, 0)).toEqual({ reason: 'incomplete', failedGroups: ['新导航'] })
   })
   it('纠错不能额外改网址与屏蔽方式，仍未识别整组就停下追问', () => {
     const next: ConfigResult = {
@@ -127,7 +143,7 @@ describe('应用 AI 建议前检查网址与目标', () => {
     expect(step(updated, true).present).toBe(draft)
     expect(updated.future).toEqual([])
   })
-  it('多目标预检失败时不应用，禁止显示模型成功文案或将底层错误写入日志', () => {
+  it('预检失败时不应用，禁止显示模型成功文案或将底层错误写入日志', () => {
     const proposal = prepare({
       ...advice,
       status: 'found',
@@ -135,15 +151,66 @@ describe('应用 AI 建议前检查网址与目标', () => {
       picks: [entry('投币')],
     })
     const failed = reviewTargets(proposal, {
-      problem: '第 2 个目标未匹配，页面原文',
+      problem: '当前目标未匹配，页面原文',
       diagnosis: '无法完成匹配验证。',
     })
     expect(failed?.verdict).toBe('rejected')
     expect(failed?.accepted).toBeUndefined()
-    expect(failed?.content).toContain('第 2 个目标')
+    expect(failed?.content).toContain('当前目标')
     expect(failed?.content).not.toContain('修改成功')
     expect(failed?.reason).not.toContain('页面原文')
     expect(draft.targets).toHaveLength(1)
+  })
+  it('点选后收到 AI 的追加建议时，改为核对同一条目标并保留原屏蔽方式和网址', () => {
+    const current = {
+      ...draft,
+      targets: [{ ...draft.targets[0], id: 'saved', revision: 3, mask: 'blur' as const }],
+    }
+    const replacement = entry('轮播右侧第一格')
+    replacement.fingerprint.target.mode = 'position'
+    const answer: ConfigResult = {
+      status: 'found',
+      action: 'append',
+      source: 'external',
+      reason: '已新增目标。',
+      picks: [replacement],
+      unresolved: [],
+    }
+    const proposal = prepare(answer, current, '换一换以后仍屏蔽第一格')
+    expect(proposal.next.route).toBe(current.route)
+    expect(proposal.next.targets).toHaveLength(1)
+    expect(proposal.next.targets[0]).toMatchObject({
+      id: 'saved',
+      revision: 3,
+      mask: 'blur',
+      pick: replacement,
+    })
+    expect(reviewTargets(proposal, { valid: {} })?.content).toContain('当前目标')
+    expect(reviewTargets(proposal, { valid: {} })?.content).not.toContain('新增')
+    expect(
+      roundAdvice(current, { ...answer, action: 'replace', indices: [0] }).indices,
+    ).toBeUndefined()
+  })
+  it('多个独立候选、未完全定位的候选和明确追加都不会改写本轮', () => {
+    const answer: ConfigResult = {
+      status: 'found',
+      action: 'append',
+      source: 'external',
+      reason: '已找到目标。',
+      picks: [entry('投币')],
+      unresolved: [],
+    }
+    for (const multi of [
+      { ...answer, picks: [entry('投币'), entry('收藏')] },
+      { ...answer, unresolved: ['收藏'] },
+    ])
+      expect(inspectAdvice(draft, multi, url, '屏蔽投币和收藏')).toMatchObject({
+        verdict: 'rejected',
+      })
+    expect(inspectAdvice(draft, answer, url, '追加投币')).toMatchObject({
+      verdict: 'skipped',
+      content: expect.stringContaining('加入采集清单'),
+    })
   })
   it('没有可验证的目标时不展示模型的成功声明', () => {
     const review = inspectAdvice(

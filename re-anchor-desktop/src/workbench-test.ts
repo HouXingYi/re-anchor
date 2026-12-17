@@ -3,7 +3,8 @@ import { WebContentsView } from 'electron'
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
 import { api, root, sleep, until, type Input } from './common'
-import { startFixtures, runLab } from './lab'
+import { startFixtures } from './test-fixtures'
+import { startHandshake } from './handshake'
 import { click } from './smoke'
 import { Studio } from './studio'
 import { Page } from './browser'
@@ -11,7 +12,8 @@ import { Page } from './browser'
 export async function workbenchTest() {
   assert.equal(process.env.RA_ALLOW_TEST_DATA, '1')
   const site = await startFixtures(0)
-  const studio = new Studio(site.origin, true)
+  const handshake = await startHandshake()
+  const studio = new Studio(handshake.origin, true)
   const win = studio.win,
     wc = win.webContents
   const run = (js: string) => wc.executeJavaScript(js)
@@ -50,7 +52,12 @@ export async function workbenchTest() {
     win.setIgnoreMouseEvents(true)
     win.showInactive()
     await studio.start()
-    const login = async (name: string, start = 'start-fixture') => {
+    await run(`window.testPolicyIds = []; window.reAnchor.subscribe(event => {
+      if (event.type === 'policy.status') window.testPolicyIds = event.payload.ids
+    }); true`)
+    const hit = (id: string) =>
+      until(() => run(`window.testPolicyIds.includes(${JSON.stringify(id)}) || undefined`))
+    const login = async (name: string, start?: 'start-recent') => {
       await until(
         async () =>
           await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
@@ -65,7 +72,20 @@ export async function workbenchTest() {
           await run("document.querySelector('[data-testid=start-page]')?.offsetWidth||undefined"),
       )
       assert.equal(win.contentView.children.length, 0)
-      await press(start)
+      if (start) await press(start)
+      else {
+        await run(`(() => {
+          const input = document.querySelector('#start-address')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(site.origin + '/')})
+          input.dispatchEvent(new Event('input', {bubbles: true}))
+        })()`)
+        await until(() =>
+          run(`(() => {
+          const button = document.querySelector('.start-address button[type=submit]')
+          if (button && !button.disabled) { button.click(); return true }
+        })()`),
+        )
+      }
       await until(
         async () =>
           await run("document.querySelector('[data-testid=pick]')?.offsetWidth||undefined"),
@@ -80,7 +100,7 @@ export async function workbenchTest() {
       )
       assert.equal(win.contentView.children.length, 0)
       assert.equal(await studio.dispatch('account.current', {}), null)
-      await assert.rejects(studio.dispatch('ai.logs', {}), /请先登录/)
+      await assert.rejects(studio.dispatch('api', { path: '/workspace' }), /请先登录/)
     }
     await until(
       async () =>
@@ -101,13 +121,28 @@ export async function workbenchTest() {
     const guest = view.webContents
     await until(() => (guest.getURL() === site.origin + '/' && !guest.isLoading()) || undefined)
     assert.equal(await guest.executeJavaScript('typeof window.reAnchor'), 'undefined')
-    await press('bookmark-toggle')
-    await until(
-      async () =>
-        await run(
-          "document.querySelector('[data-testid=bookmark-toggle]')?.textContent?.includes('已收藏')||undefined",
-        ),
+    assert.equal(
+      await run(`(() => {
+      const ai = document.querySelector('.cap-split .cap-conversation').getBoundingClientRect()
+      const settings = document.querySelector('.cap-split .cap-settings').getBoundingClientRect()
+      return ai.top < settings.top
+    })()`),
+      true,
     )
+    const bookmarked = (saved: boolean) =>
+      until(() =>
+        run(
+          `document.querySelector('[data-testid=bookmark-toggle]')?.getAttribute('aria-pressed') === '${saved}' || undefined`,
+        ),
+      )
+    await press('bookmark-toggle')
+    await bookmarked(true)
+    await press('bookmark-toggle')
+    await bookmarked(false)
+    assert.equal((await api('/bookmarks')).total, 1)
+    assert.equal(await run("!!document.querySelector('.ant-modal')"), false)
+    await press('bookmark-toggle')
+    await bookmarked(true)
     await press('browser-home')
     await until(
       async () =>
@@ -146,14 +181,215 @@ export async function workbenchTest() {
         9500,
         '没有看到本地验证结果',
       )
-    await ask('屏蔽待发货和北岸直营店')
-    assert.match(await proof(), /2 项/)
+    const cardFixture = `<div id="workbench-card-fixture">
+      <style>
+        #workbench-card-grid { display:grid; grid-template-columns:repeat(5,118px); grid-auto-rows:94px; gap:8px; width:622px }
+        #workbench-card-grid .feature-cover { grid-area:1 / 1 / 3 / 3 }
+        #workbench-card-grid .video-cover { display:block; height:58px }
+        #workbench-card-grid img { display:block; width:100%; height:100% }
+        #workbench-card-grid h3 { margin:0; font-size:14px }
+      </style>
+      <div id="workbench-card-grid">
+        <a class="feature-cover" href="/feature"><img alt="轮播图"></a>
+        ${Array.from(
+          { length: 6 },
+          (_, i) => `<div class="video-tile" data-card-index="${i}">
+            <a class="video-cover" href="/video/example-${i}" aria-label="推荐视频 ${i + 1} 的封面"><img alt=""></a>
+            <h3><a class="video-title" href="/video/example-${i}">推荐视频 ${i + 1}</a></h3>
+          </div>`,
+        ).join('')}
+      </div>
+    </div>`
+    await guest.executeJavaScript(`(() => {
+      document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(cardFixture)})
+      scrollTo(0, 0)
+    })()`)
+    const onPageEvent = Page.prototype.onEvent
+    let selectedCard: { page: Page; fingerprint: Input } | undefined
+    try {
+      Page.prototype.onEvent = function (type, payload) {
+        if (this.wc === guest && type === 'capture.picked') {
+          const { fingerprint } = payload as { fingerprint: Input }
+          selectedCard = { page: this, fingerprint }
+        }
+        return onPageEvent.call(this, type, payload)
+      }
+      await press('pick')
+      await click({ wc: guest }, '#workbench-card-grid [data-card-index="1"] .video-cover img')
+      assert.match(await proof(), /已高亮 1 张卡片/)
+    } finally {
+      Page.prototype.onEvent = onPageEvent
+    }
+    assert.ok(selectedCard)
+    assert.match(
+      await run(`document.querySelector('[data-testid="fixed-card-slot"]')?.textContent || ''`),
+      /换一换后仍屏蔽这里/,
+    )
+    await press('confirm-target')
+    await press('open-collection')
+    const cardRow = await until(
+      async () =>
+        await run(
+          `document.querySelector('[data-testid="collection-item"]')?.innerText || undefined`,
+        ),
+    )
+    assert.match(cardRow, /第\s*1\s*行第\s*2\s*列/)
+    assert.match(cardRow, /已核验 · 1 处/)
+    await press('collection-remove')
+    await press('collection-back')
+    const originalFetch = globalThis.fetch
+    const secondCardId = 'fixture-covered-second-card'
+    let secondCardBlocked = false
+    const fixedSlot = () =>
+      run(`document.querySelector('[data-testid="fixed-card-slot"]')?.textContent`)
+    const draftNameAtCard = () => run(`document.querySelector('[data-testid="draft-name"]')?.value`)
+    const thirdSlot = /第\s*1\s*行第\s*3\s*列/
+    const { page: cardPage, fingerprint } = selectedCard
+    try {
+      Page.prototype.onEvent = function (type, payload) {
+        if (this === cardPage && type === 'policy.status')
+          secondCardBlocked = (payload as { ids: string[] }).ids.includes(secondCardId)
+        return onPageEvent.call(this, type, payload)
+      }
+      await cardPage.command('policy.apply', {
+        url: guest.getURL(),
+        targets: [
+          {
+            id: secondCardId,
+            fingerprint,
+            enabled: true,
+            revision: 1,
+            mask: 'overlay',
+          },
+        ],
+      })
+      await until(() => secondCardBlocked || undefined, 7000, '第二张卡片没有进入实际屏蔽状态')
+      await press('pick')
+      await click({ wc: guest }, '#workbench-card-grid [data-card-index="2"] .video-cover img')
+      assert.match(await proof(), /已高亮 1 张卡片/)
+      assert.match(await draftNameAtCard(), thirdSlot)
+
+      const coverName = '推荐视频 3 的封面'
+      const expandedName = '第三张视频卡片的封面和标题'
+      const expandIntent = '扩大范围，包含下面的标题要一起屏蔽的'
+      let modelCalls = 0
+      globalThis.fetch = async (resource, init) => {
+        if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
+        const input = JSON.parse(String(init?.body))
+        const cover = input.elements.find(
+          (item: Input) => item.role === 'link' && item.name === coverName,
+        )
+        const title = input.elements.find(
+          (item: Input) => item.role === 'link' && item.name === '推荐视频 3',
+        )
+        assert.ok(cover?.id && title?.id)
+        const expand = input.intent === expandIntent
+        if (expand) assert.equal(input.selection?.id, cover.id)
+        modelCalls++
+        return Response.json({
+          status: 'found',
+          action: 'replace',
+          groups: [
+            {
+              name: expand ? expandedName : coverName,
+              ids: expand ? [cover.id, title.id] : [cover.id],
+            },
+          ],
+          source: 'fixture',
+          reason: expand ? '扩大同一卡片的范围。' : '选定这张卡片的封面。',
+        })
+      }
+      await ask('第三张先只屏蔽封面')
+      await until(async () => (await draftNameAtCard()) === coverName || undefined)
+      assert.match(await proof(), /已高亮 1 项/)
+      assert.equal(await fixedSlot(), undefined)
+
+      await ask(expandIntent)
+      await until(async () => (await fixedSlot())?.includes('换一换后仍屏蔽这里') || undefined)
+      assert.match(await proof(), /已高亮 1 张卡片/)
+      assert.match(await run(`document.querySelector('.cap-match-scope')?.textContent`), thirdSlot)
+      assert.equal(modelCalls, 2)
+      assert.equal(secondCardBlocked, true)
+    } finally {
+      globalThis.fetch = originalFetch
+      Page.prototype.onEvent = onPageEvent
+      await cardPage.command('policy.apply', { url: guest.getURL(), targets: [] })
+    }
+    await run(
+      "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='放弃草稿').click()",
+    )
+    const commandForReference = Page.prototype.command
+    const resolvedRequests: Input[] = []
+    let pickerStarts = 0
+    let verifiedCells: Input[] | undefined
+    const scopeIntent = '只匹配前两个推荐卡位，按画面从左到右'
+    try {
+      Page.prototype.command = async function (method, payload = {}) {
+        const result = await commandForReference.call(this, method, payload)
+        if (this === cardPage && method === 'capture.pick') pickerStarts++
+        if (method === 'matcher.preview' && payload.fingerprint?.target?.layoutGroup?.cells)
+          verifiedCells = payload.fingerprint.target.layoutGroup.cells
+        return result
+      }
+      await press('pick')
+      await until(() => pickerStarts === 1 || undefined)
+      await click({ wc: guest }, '#workbench-card-grid [data-card-index="0"] .video-cover img')
+      assert.match(await proof(), /已高亮 1 张卡片/)
+      globalThis.fetch = async (resource, init) => {
+        if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
+        const data = JSON.parse(String(init?.body))
+        resolvedRequests.push(data)
+        assert.equal(data.intent, scopeIntent)
+        const current = data.draft?.targets?.[0]?.fingerprint?.target?.layoutGroup
+        assert.equal(current.column, 1)
+        if (!data.reference) {
+          return Response.json({
+            status: 'clarify',
+            groups: [],
+            needsReference: true,
+            reason: '需要明确卡片区域。',
+            question: '请点一张同组卡片作为参考。',
+            source: 'fixture',
+          })
+        }
+        const first = data.elements.find(({ name }: Input) => /第1行第1列/.test(name))
+        const second = data.elements.find(({ name }: Input) => /第1行第2列/.test(name))
+        assert.ok(first?.id && second?.id)
+        assert.equal(data.reference.id, second.id)
+        return Response.json({
+          status: 'found',
+          action: 'replace',
+          groups: [{ name: '推荐区前两个卡位', ids: [first.id, second.id] }],
+          source: 'fixture',
+          reason: '核对前两个卡位。',
+        })
+      }
+      await ask(scopeIntent)
+      await press('pick-reference')
+      await until(() => pickerStarts === 2 || undefined)
+      await click({ wc: guest }, '#workbench-card-grid [data-card-index="1"] .video-cover img')
+      await until(async () => (await proof()).includes('2 个卡位') || undefined)
+      assert.match(await run("document.querySelector('.cap-reference')?.textContent"), /第2列/)
+      assert.equal(resolvedRequests.length, 2)
+      assert.deepEqual(verifiedCells, [
+        { row: 1, column: 1 },
+        { row: 1, column: 2 },
+      ])
+      await run(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='放弃草稿').click()",
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+      Page.prototype.command = commandForReference
+    }
+    await guest.executeJavaScript("document.getElementById('workbench-card-fixture').remove()")
+    await ask('屏蔽待发货')
+    assert.match(await proof(), /1 项/)
     const selectedMask = () =>
       run("document.querySelector('.cap-masks input:checked')?.closest('label')?.textContent")
     assert.equal(await selectedMask(), '遮罩')
     // Reproduce a model that claims success but mixes prose into the generated regex.
     const originalPattern = await run(`document.querySelector('[aria-label="完整网址正则"]').value`)
-    const originalFetch = globalThis.fetch
     try {
       globalThis.fetch = async (resource, init) => {
         if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
@@ -165,22 +401,7 @@ export async function workbenchTest() {
           reason: '错误地声称修改成功',
           pattern: '^https://www(?!xxx)question我误入了无意义字符串，需重写',
         }
-        const trace = {
-          mode: 'external',
-          model: 'test-model',
-          provider: 'test',
-          attempted: true,
-          httpStatus: 200,
-          requestId: 'test-request-001',
-          completionId: 'test-reply-001',
-          inputTokens: 201,
-          outputTokens: 102,
-          elapsedMs: 20,
-          content: JSON.stringify(reply),
-        }
-        return Response.json(reply, {
-          headers: { 'x-ra-trace': Buffer.from(JSON.stringify(trace)).toString('base64url') },
-        })
+        return Response.json(reply)
       }
       await ask('所有的视频都屏蔽这个')
       await until(
@@ -194,22 +415,6 @@ export async function workbenchTest() {
     } finally {
       globalThis.fetch = originalFetch
     }
-    const [denied, previous] = (await studio.dispatch('ai.logs', {})).records
-    assert.equal(previous.modelCall.mode, 'fixture')
-    assert.equal(previous.modelCall.attempted, false)
-    assert.equal(previous.review.verdict, 'accepted')
-    assert.equal(denied.review.verdict, 'rejected')
-    assert.equal(denied.modelCall.inputTokens, 201)
-    await press('ai-history')
-    await until(
-      async () =>
-        await run(
-          `document.querySelector('[data-testid="call-details"]')?.innerText.includes('test-request-001')||undefined`,
-        ),
-    )
-    await shot('ai-log')
-    await run(`document.querySelector('.ant-modal-close').click()`)
-    await until(() => view.getVisible() || undefined)
     await ask('改成模糊屏蔽')
     await until(
       async () =>
@@ -223,7 +428,7 @@ export async function workbenchTest() {
     await run(
       `Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='放弃草稿').click()`,
     )
-    const env = (await api('/environments'))[0]
+    const env = await api('/workspace')
     const listing = () => api('/studio?envId=' + env.id)
     assert.equal((await listing()).targets.length, 0)
     // The first lookup goes stale before resolution. Require a fresh index and
@@ -242,15 +447,15 @@ export async function workbenchTest() {
         }
         return command.call(this, method, payload)
       }
-      await ask('屏蔽待发货和北岸直营店')
-      assert.match(await proof(), /2 项/)
+      await ask('屏蔽待发货')
+      assert.match(await proof(), /1 项/)
       assert.deepEqual(explorations, [false, true])
       assert.notEqual(lookups[0], lookups[1])
       await press('undo')
       await until(
         async () => await run("!document.querySelector('[data-testid=proof]')||undefined"),
       )
-      await ask('屏蔽待发货和北岸直营店')
+      await ask('屏蔽待发货')
       await until(
         async () =>
           await run(
@@ -269,8 +474,39 @@ export async function workbenchTest() {
     await press('pick')
     await sleep(250)
     await click({ wc: guest }, '[data-act="pending"]')
-    await proof()
+    assert.match(await proof(), /已高亮 1 项/)
+    assert.equal(
+      await run(`document.querySelector('[data-testid="confirm-target"]')?.disabled`),
+      false,
+    )
     assert.equal(await selectedMask(), '遮罩')
+    // Give the local workbench a one-group answer that would previously append to the point pick.
+    try {
+      globalThis.fetch = async (resource, init) => {
+        if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
+        const input = JSON.parse(String(init?.body))
+        assert.equal(input.singleTarget, true)
+        const anchor = input.selection
+        assert.ok(anchor?.id && anchor.name.includes('待发货'), '当前真实点选未传入 AI')
+        return Response.json({
+          status: 'found',
+          action: 'append',
+          groups: [{ name: '待发货（本轮）', ids: [anchor.id] }],
+          source: 'fixture',
+          reason: '定位到当前点选。',
+        })
+      }
+      await ask('把刚点选的待发货按钮设成当前屏蔽目标')
+      await until(
+        async () =>
+          await run(
+            "document.querySelector('[data-testid=draft-name]')?.value==='待发货（本轮）'||undefined",
+          ),
+      )
+      assert.match(await proof(), /1 项/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
     await shot('confirm')
     // Preview is local to the draft. Its exit stays available in the collapsed view.
     await press('mask-preview')
@@ -297,7 +533,18 @@ export async function workbenchTest() {
       )
       await press(id)
     }
-    await press('save-target')
+    await press('confirm-target')
+    assert.equal((await listing()).targets.length, 0)
+    await press('open-collection')
+    await until(
+      async () =>
+        await run(
+          "document.querySelectorAll('[data-testid=collection-item]').length===1||undefined",
+        ),
+    )
+    assert.equal(guest.getURL(), site.origin + '/')
+    await press('collection-all')
+    await press('collection-save')
     const target = await until(async () => (await listing()).targets[0])
     assert.equal(target.mask, 'overlay')
     await until(async () => await run(`document.body.innerText.includes('已保存「')||undefined`))
@@ -308,111 +555,139 @@ export async function workbenchTest() {
     assert.match(await targetState(), /策略已停用/)
     await press('policy-switch')
     await until(async () => (await listing()).policies[0]?.enabled || undefined)
-    await until(
-      async () => (await listing()).targets[0]?.hits || undefined,
-      6500,
-      '启用后没有命中事件',
-    )
+    await hit(target.id)
     await until(async () => (await targetState())?.trim() === '已开启' || undefined)
-    await press('heal-target')
-    await sleep(750)
-    await press('start-heal')
+    const current = await api('/targets/' + target.id)
+    assert.equal(current.snapshot.expected.length, 1)
+    await press('policy-switch')
+    await until(async () => (await listing()).policies[0]?.enabled === false || undefined)
+    await until(() => run("document.querySelector('.target-name')?.offsetWidth || undefined"))
+    await run("document.querySelector('.target-name').click()")
+    await press('open-target-snapshot')
+    const frozen = await until(() =>
+      run(`(() => {
+      const frame = document.querySelector('[data-testid=target-snapshot] iframe')
+      if (frame) return { sandbox: frame.getAttribute('sandbox'), markup: frame.srcdoc }
+    })()`),
+    )
+    assert.equal(frozen.sandbox, '')
+    assert.equal((frozen.markup.match(/data-frozen-target=/g) ?? []).length, 1)
+    await until(
+      () => wc.mainFrame.frames.some((frame) => frame.url === 'about:srcdoc') || undefined,
+    )
+    await run(`document.querySelector('[data-testid=target-snapshot] [aria-label="返回"]').click()`)
+    await press('recapture-target')
+    const recaptureCommand = Page.prototype.command
+    let picking = false
+    try {
+      Page.prototype.command = async function (method, payload) {
+        const result = await recaptureCommand.call(this, method, payload)
+        if (this.wc === guest && method === 'capture.pick') picking = true
+        return result
+      }
+      await press('repick')
+      await until(() => picking || undefined)
+      await click({ wc: guest }, '[data-act="pending"]')
+      await until(() =>
+        run(`(() => {
+        const name = document.querySelector('[data-testid=draft-name]')?.value
+        return name && name !== ${JSON.stringify(current.name)} ? name : undefined
+      })()`),
+      )
+      assert.match(await proof(), /1 项/)
+    } finally {
+      Page.prototype.command = recaptureCommand
+    }
+    await press('save-target')
+    const recaptured = await until(async () => {
+      const detail = await api('/targets/' + target.id)
+      return detail.revision === current.revision + 1 ? detail : undefined
+    })
+    assert.equal(recaptured.mask, target.mask)
+    assert.equal(recaptured.snapshot.expected.length, 1)
+    const draftName = () => run("document.querySelector('[data-testid=draft-name]')?.value")
+    await ask('屏蔽重置')
+    assert.match(await proof(), /1 项/)
+    const queuedReset = await draftName()
+    await press('confirm-target')
+    await ask('屏蔽北岸直营店')
+    assert.match(await proof(), /1 项/)
+    const queuedStore = await draftName()
+    await press('confirm-target')
+    assert.ok(queuedReset && queuedStore && queuedReset !== queuedStore)
+
+    await press('pick')
+    await sleep(250)
+    await click({ wc: guest }, '[data-act="page1"]')
+    assert.match(await proof(), /1 项/)
+    const directName = await draftName()
+    assert.ok(directName && directName !== queuedReset && directName !== queuedStore)
+    assert.equal((await listing()).targets.length, 1)
+    await press('save-target')
+    const direct = await until(
+      async () => {
+        const { targets } = await listing()
+        if (targets.length === 2 && targets.some((item: Input) => item.id === target.id))
+          return targets.find((item: Input) => item.name === directName)
+      },
+      9500,
+      '直接保存没有单独提交当前目标',
+    )
+    assert.equal((await api('/targets/' + direct.id)).snapshot.expected.length, 1)
+
+    await press('pick')
+    await sleep(250)
+    await click({ wc: guest }, '[data-act="all"]')
+    await proof()
+    const unfinished = await run("document.querySelector('[data-testid=draft-name]')?.value")
+    assert.ok(unfinished)
+    await press('open-collection')
     await until(
       async () =>
         await run(
-          'document.querySelector(\'[data-testid="approve-heal"]\')?.disabled===false||undefined',
+          "document.querySelectorAll('[data-testid=collection-item]').length===2||undefined",
         ),
     )
-    assert.equal((await listing()).targets[0].revision, 1)
-    await shot('healing')
-    await press('approve-heal')
-    const item = await until(async () =>
-      (await listing()).cases.find((c: Input) => c.source === 'healing'),
+    const pendingNames = await run(
+      "[...document.querySelectorAll('[data-testid=collection-item] strong')].map((el) => el.textContent)",
     )
-    const current = await api('/targets/' + target.id)
-    assert.equal(current.revision, 2)
-    assert.equal(current.snapshot.expected.length, 1)
-    const persisted = await runLab(site.origin, item)
-    assert.ok(persisted.passed, JSON.stringify(persisted).slice(0, 360))
-    const isolated = await runLab(site.origin, item, true)
-    assert.ok(isolated.analysis?.source === 'fixture')
-    await sleep(450)
-    await go('测试实验室')
-    await press('run-case')
-    await sleep(850)
-    await shot('testing')
-    await press('run-all')
-    const report = await until(
-      async () => {
-        const reports = await api('/reports?envId=' + env.id)
-        return reports.find((value: Input) => value.results.length > 1)
-      },
-      32000,
-      '批量回归报告没有保存',
-    )
-    assert.equal(report.results.filter((r: Input) => !r.passed).length, 2)
-    assert.ok(report.results.find((r: Input) => r.id === item.id)?.passed)
-    assert.equal((await listing()).targets[0].revision, 2)
-    await shot('report')
-    await press('blind')
-    await press('blind-all')
+    assert.deepEqual(pendingNames.sort(), [queuedReset, queuedStore].sort())
+    assert.equal((await listing()).targets.length, 2)
+    assert.equal(guest.getURL(), site.origin + '/')
+    assert.ok(win.contentView.children.includes(view))
+    assert.equal(view.getVisible(), true)
+    await shot('collection')
+    await press('collection-select')
+    await press('collection-save')
+    await until(async () => (await listing()).targets.length === 3 || undefined)
     await until(
-      async () => await run(`document.body.innerText.includes('通过 12 项')||undefined`),
-      15000,
-      '专项的本地归档校验失败',
+      async () =>
+        await run(
+          "document.querySelectorAll('[data-testid=collection-item]').length===1||undefined",
+        ),
     )
-    console.log('12 个专项已验证，单独验证模拟模型')
-    const test = await studio.dispatch('testing.blind', { id: 'v3', live: true })
-    assert.equal(test.source, 'fixture')
-    assert.ok(test.urlOK)
-    console.log('开始核对静态样本标记')
-    await studio.dispatch('snapshot.show', { snapshot: current.snapshot, mark: true })
-    assert.deepEqual(await studio.dispatch('snapshot.marked', {}), current.snapshot.expected)
-    await studio.dispatch('snapshot.hide', {})
-    console.log('返回浏览与采集，检查失败留样')
-    await go('浏览与采集')
-    await ask('屏蔽这里没有的月球按钮')
-    await press('sample-draft')
-    const marker = await until(() => {
-      const view = win.contentView.children.find((c) => c instanceof WebContentsView) as
-        | WebContentsView
-        | undefined
-      if (view?.webContents.getURL() === site.origin + '/empty' && view.getVisible())
-        return view.webContents
-    })
-    await sleep(250)
-    await click({ wc: marker }, 'nav button:last-of-type')
-    await press('save-marks')
-    const standalone = await until(async () =>
-      (await listing()).cases.find((c: Input) => c.source === 'snapshot'),
-    )
-    assert.equal((await api('/cases/' + standalone.id)).snapshot.expected.length, 1)
-    assert.equal((await listing()).targets.length, 1)
-    await ask('屏蔽重置和北岸直营店')
-    assert.match(await proof(), /2 项/)
-    await press('save-target')
+    await press('collection-back')
+    assert.equal(await run("document.querySelector('[data-testid=draft-name]')?.value"), unfinished)
+    await press('open-collection')
+    await press('collection-all')
+    await press('collection-save')
     const batch = await until(
       async () => {
         const state = await listing()
-        if (state.targets.length === 3)
-          return state.targets.filter((t: Input) => t.id !== target.id)
+        if (state.targets.length === 4)
+          return state.targets.filter((t: Input) => t.id !== target.id && t.id !== direct.id)
       },
       9500,
-      '多目标事务未保存',
+      '清单剩余目标未保存',
     )
     for (const stored of batch) {
       const detail = await api('/targets/' + stored.id)
       assert.equal(detail.snapshot.expected.length, 1)
     }
-    const { records } = await studio.dispatch('ai.logs', {})
-    for (const operation of ['configure', 'repair', 'test', 'blind']) {
-      assert.ok(
-        records.some(
-          (r: Input) => r.operation === operation && r.modelCall?.mode === 'fixture' && r.review,
-        ),
-      )
-    }
-    assert.equal(records.filter((r: Input) => r.operation === 'blind').length, 1)
+    await press('collection-back')
+    await run(
+      "Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='放弃草稿').click()",
+    )
     await guest.executeJavaScript("localStorage.setItem('account-test', 'private')")
     await logout()
     await login('StudioB')
@@ -422,11 +697,10 @@ export async function workbenchTest() {
       () => (secondGuest.getURL() === site.origin + '/' && !secondGuest.isLoading()) || undefined,
     )
     assert.equal(await secondGuest.executeJavaScript("localStorage.getItem('account-test')"), null)
-    assert.equal((await studio.dispatch('ai.logs', {})).records.length, 0)
-    assert.notEqual((await api('/environments'))[0].id, env.id)
+    assert.notEqual((await api('/workspace')).id, env.id)
     await assert.rejects(listing())
     await assert.rejects(api('/targets/' + target.id))
-    await assert.rejects(studio.dispatch('environment.clear', { envId: env.id }))
+    await assert.rejects(api('/workspace/' + env.id))
     await assert.rejects(
       studio.dispatch('view.navigate', { envId: env.id, url: site.origin + '/' }),
     )
@@ -434,8 +708,7 @@ export async function workbenchTest() {
     await login('studioa', 'start-recent')
     assert.equal((await api('/bookmarks')).total, 2)
     assert.deepEqual(await studio.dispatch('account.current', {}), firstUser)
-    assert.equal((await listing()).targets.length, 3)
-    assert.equal((await studio.dispatch('ai.logs', {})).records.length, records.length)
+    assert.equal((await listing()).targets.length, 4)
     const restored = (win.contentView.children[0] as WebContentsView).webContents
     await until(
       () => (restored.getURL() === site.origin + '/' && !restored.isLoading()) || undefined,
@@ -444,10 +717,417 @@ export async function workbenchTest() {
       await restored.executeJavaScript("localStorage.getItem('account-test')"),
       'private',
     )
+    const tallPanels = [
+      { key: 'archive', label: '资料' },
+      { key: 'activity', label: '动态历史' },
+    ]
+    const menuFixture = `<div id="workbench-menus">
+      <style>
+        #workbench-menus { position:relative; height:38px; display:flex; gap:clamp(8px,12vw,126px) }
+        .workbench-menu-owner { position:relative }
+        .workbench-menu-owner button { height:32px }
+        .workbench-menu-panel { display:none; position:absolute; top:100%; left:0; width:150px; height:112px;
+          box-sizing:border-box; padding:12px; background:white; z-index:30 }
+        .workbench-menu-owner:hover .workbench-menu-panel { display:block }
+        .workbench-menu-panel.fixture-scroll-surface { width:205px; height:60vh; overflow-y:auto }
+        .fixture-scroll-surface strong { display:block; line-height:26px }
+        .fixture-scroll-surface a { display:block; line-height:37px }
+      </style>
+      ${['投稿', '消息']
+        .map(
+          (label, index) => `
+        <div class="workbench-menu-owner" id="workbench-menu-owner-${index}">
+          <button id="workbench-menu-trigger-${index}" aria-controls="workbench-menu-panel-${index}">${label}</button>
+          <div class="workbench-menu-panel menu-popover" id="workbench-menu-panel-${index}" aria-label="${label}面板">
+            <button id="workbench-menu-option-${index}">${label}管理</button>
+          </div>
+        </div>`,
+        )
+        .join('')}
+      ${tallPanels
+        .map(
+          ({ key, label }) => `<div class="workbench-menu-owner" id="fixture-owner-${key}">
+          <button id="workbench-menu-trigger-${key}">${label}</button>
+          <div class="workbench-menu-panel fixture-scroll-surface" id="workbench-menu-panel-${key}">
+            <strong>${label}目录</strong>
+            ${Array.from(
+              { length: 68 },
+              (_, i) => `<a href="/${key}/item-${i + 1}">${label}条目 ${i + 1}</a>`,
+            ).join('')}
+          </div>
+        </div>`,
+        )
+        .join('')}
+    </div>`
+    await restored.executeJavaScript(`(() => {
+      document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(menuFixture)})
+      scrollTo(0,0)
+      window.menuClicks = 0
+      window.triggerClicks = 0
+      document.querySelector('#workbench-menu-option-0').onclick = () => ++window.menuClicks
+      document.querySelector('#workbench-menu-trigger-0').onclick = () => ++window.triggerClicks
+    })()`)
+    const move = async (selector: string) => {
+      const point = await restored.executeJavaScript(`(() => {
+        const r=document.querySelector('${selector}').getBoundingClientRect()
+        return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2)}
+      })()`)
+      const cdp = restored.debugger
+      if (!cdp.isAttached()) {
+        cdp.attach()
+        await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+      }
+      await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+    }
+    const closeMenus = async () => {
+      const y = await restored.executeJavaScript('Math.floor(innerHeight * .9)')
+      await restored.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: 2,
+        y,
+      })
+    }
+    const menuTrigger = (key: string) => '#workbench-menu-trigger-' + key
+    const menuPanel = (key: string) => '#workbench-menu-panel-' + key
+    const showMenu = async (key: string) => {
+      await move(menuTrigger(key))
+      await until(
+        async () =>
+          (await restored.executeJavaScript(
+            `document.querySelector('${menuPanel(key)}').offsetHeight`,
+          )) || undefined,
+      )
+    }
+    const closedMenu = async (panel: string) => {
+      await closeMenus()
+      await until(async () =>
+        (await restored.executeJavaScript(`document.querySelector('${panel}').offsetHeight`)) === 0
+          ? true
+          : undefined,
+      )
+    }
+    const menuOutline = async (panel: string, style: RegExp) => {
+      const corners = await restored.executeJavaScript(`(() => {
+        const {left,top,right,bottom} = document.querySelector('${panel}').getBoundingClientRect()
+        return [left,top,right,top,right,bottom,left,bottom]
+      })()`)
+      const cdp = restored.debugger
+      await until(
+        async () => {
+          const { root } = await cdp.sendCommand('DOM.getDocument', { depth: -1, pierce: true })
+          const html = root.children.find((node: Input) => node.nodeName === 'HTML')
+          const overlay = html.children.find(
+            (node: Input) => node.shadowRoots?.length && node.attributes?.includes('inert'),
+          )
+          for (const box of overlay?.shadowRoots[0]?.children ?? []) {
+            if (!style.test(box.attributes.join('|'))) continue
+            const geometry = await cdp
+              .sendCommand('DOM.getBoxModel', { nodeId: box.nodeId })
+              .catch(() => undefined)
+            if (
+              geometry?.model.border.every(
+                (value: number, i: number) => Math.abs(value - corners[i]) < 1,
+              )
+            )
+              return true
+          }
+        },
+        6000,
+        '未找到与悬浮面板边界重合的覆盖层 ' + panel,
+      )
+    }
+    const savePathsReady = () =>
+      until(() =>
+        run(`['confirm-target','save-target'].every(id=>{
+          const button=document.querySelector('[data-testid="'+id+'"]')
+          return button?.offsetWidth && !button.disabled
+        }) || undefined`),
+      )
+    const menuStatus = (text: string) =>
+      until(() =>
+        run(
+          `document.querySelector('[data-testid="proof"]')?.textContent.includes(${JSON.stringify(text)}) || undefined`,
+        ),
+      )
+    const startMenuPicker = async (button: string) => {
+      const original = Page.prototype.command
+      let ready = false
+      try {
+        Page.prototype.command = async function (method, payload) {
+          const result = await original.call(this, method, payload)
+          if (this.wc === restored && method === 'capture.pick') ready = true
+          return result
+        }
+        await press(button)
+        await until(() => ready || undefined, 6000, '内置网页未收到点选命令')
+      } finally {
+        Page.prototype.command = original
+      }
+    }
+    async function pickTallPanel(key: string, button = 'pick') {
+      const panel = menuPanel(key)
+      await startMenuPicker(button)
+      await showMenu(key)
+      const dimensions = await restored.executeJavaScript(`(() => {
+        const node=document.querySelector('${panel}')
+        return { fraction:node.offsetHeight/innerHeight, scroll:node.scrollHeight, links:node.querySelectorAll('a').length }
+      })()`)
+      assert.ok(
+        dimensions.fraction > 0.52 && dimensions.fraction < 0.85,
+        JSON.stringify(dimensions),
+      )
+      assert.ok(dimensions.scroll > 2400 && dimensions.links > 64, JSON.stringify(dimensions))
+      const heading = panel + ' strong'
+      await move(heading)
+      await menuOutline(panel, /rgb\(7, 87, 255\)|#0757ff/)
+      await click({ wc: restored }, heading)
+      await menuOutline(panel, /rgb\(239, 73, 0\)|#ef4900/)
+      await menuStatus('已高亮所选悬浮范围')
+      await closedMenu(panel)
+      await menuStatus('面板已收起')
+      await savePathsReady()
+    }
+
+    const directMenuKey = tallPanels[0].key
+    await pickTallPanel(directMenuKey)
+    await press('mask-preview')
+    await menuStatus('预览已开启')
+    await showMenu(directMenuKey)
+    await menuOutline(menuPanel(directMenuKey), /rgb\(229, 234, 243\)|#e5eaf3/)
+    await menuStatus('正在预览')
+    await closedMenu(menuPanel(directMenuKey))
+    await menuStatus('预览已开启')
+    await restored.executeJavaScript(`(() => {
+      const panel=document.querySelector('${menuPanel(directMenuKey)}')
+      panel.replaceWith(panel.cloneNode(true))
+    })()`)
+    await showMenu(directMenuKey)
+    await menuOutline(menuPanel(directMenuKey), /rgb\(229, 234, 243\)|#e5eaf3/)
+    await menuStatus('正在预览')
+    await closedMenu(menuPanel(directMenuKey))
+    await savePathsReady()
+    await press('save-target')
+    const directPopup = await until(
+      async () => {
+        const { targets } = await listing()
+        return targets.find((item: Input) => item.fingerprint.target.popup)
+      },
+      9500,
+      '关闭的纵向滚动面板未能直接保存',
+    )
+    assert.equal(directPopup.fingerprint.target.popup.relation, 'container')
+    assert.equal((await api('/targets/' + directPopup.id)).snapshot.expected.length, 1)
+
+    const queuedMenuKey = tallPanels[1].key
+    await pickTallPanel(queuedMenuKey)
+    await restored.executeJavaScript(`(() => {
+      const trigger=document.querySelector('${menuTrigger(queuedMenuKey)}')
+      trigger.replaceWith(trigger.cloneNode(true))
+    })()`)
+    // A rerender can replace the trigger with an identical node while the menu is closed.
+    await run(`document.querySelector('[data-testid="confirm-target"]')?.click()`)
+    await until(() =>
+      run(
+        `/重新(?:悬停|展开)|无法核验/.test(document.querySelector('.cap-state')?.textContent) || undefined`,
+      ),
+    )
+    assert.equal(
+      (await listing()).targets.filter((item: Input) => item.fingerprint.target.popup).length,
+      1,
+    )
+    await pickTallPanel(queuedMenuKey, 'repick')
+    await press('confirm-target')
+
+    for (const index of [0, 1]) {
+      await startMenuPicker('pick')
+      const key = String(index)
+      const panel = menuPanel(key)
+      await showMenu(key)
+      if (index === 0) {
+        await click({ wc: restored }, panel)
+      } else {
+        await restored.debugger.sendCommand('Input.dispatchKeyEvent', {
+          type: 'rawKeyDown',
+          key: 'F8',
+          code: 'F8',
+          windowsVirtualKeyCode: 119,
+        })
+      }
+      await closedMenu(panel)
+      assert.match(await proof(), /展开时|悬浮/)
+
+      if (index === 0) {
+        let usedOpening = false
+        try {
+          globalThis.fetch = async (resource, init) => {
+            if (!String(resource).endsWith('/api/v1/analyze')) return originalFetch(resource, init)
+            const input = JSON.parse(String(init?.body))
+            assert.ok(input.selection?.id && input.selection.name.includes('投稿'))
+            assert.ok(input.elements.some((item: Input) => item.id === input.selection.id))
+            usedOpening = true
+            return Response.json({
+              status: 'found',
+              action: 'replace',
+              groups: [{ name: '投稿面板', ids: [input.selection.id] }],
+              source: 'fixture',
+              reason: '调整这次采集的悬浮面板。',
+              mask: 'blur',
+            })
+          }
+          await ask('把刚采集的投稿面板改成模糊')
+          await until(async () => (await selectedMask()) === '模糊' || undefined)
+          assert.ok(usedOpening)
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }
+      await press('confirm-target')
+    }
+    await press('open-collection')
+    const popupRows = await run(
+      `[...document.querySelectorAll('[data-testid="collection-item"]')].map(el=>el.innerText)`,
+    )
+    assert.equal(popupRows.length, 3)
+    for (const row of popupRows) assert.match(row, /展开时已核验|面板已收起/)
+    await press('collection-all')
+    await press('collection-save')
+    const popups = await until(
+      async () => {
+        const { targets } = await listing()
+        const saved = targets.filter(
+          (item: Input) => item.id !== directPopup.id && item.fingerprint.target.popup,
+        )
+        return saved.length === 3 ? saved : undefined
+      },
+      9500,
+      '三个互斥面板关闭后未能一起保存',
+    )
+    for (const popup of popups) {
+      const saved = await api('/targets/' + popup.id)
+      assert.equal(saved.snapshot.expected.length, 1)
+    }
+    const state = await listing()
+    const popupRule = state.rules.find((rule: Input) => rule.id === popups[0].ruleId)
+    if (!state.policies.find((policy: Input) => policy.id === popupRule.policyId)?.enabled) {
+      await studio.dispatch('api', {
+        method: 'PATCH',
+        path: '/policies/' + popupRule.policyId,
+        body: { enabled: true },
+      })
+    }
+    await move('#workbench-menu-trigger-0')
+    await hit(popups.find((popup: Input) => popup.mask === 'blur').id)
+    await click({ wc: restored }, '#workbench-menu-option-0')
+    assert.equal(await restored.executeJavaScript('window.menuClicks'), 0)
+    await click({ wc: restored }, '#workbench-menu-trigger-0')
+    assert.equal(await restored.executeJavaScript('window.triggerClicks'), 1)
+    console.log('悬浮采集：滚动面板高亮、收起后直接和批量保存、触发器换新拒绝、重开预览通过')
+
+    await press('collection-back')
+    const guardedKey = 'guarded'
+    const guardedTrigger = menuTrigger(guardedKey)
+    const guardedPanel = menuPanel(guardedKey)
+    const guardedOption = '#fixture-guarded-option'
+    await restored.executeJavaScript(`(() => {
+      document.body.insertAdjacentHTML('afterbegin', ${JSON.stringify(`<div id="fixture-guarded-owner">
+        <style>
+          #fixture-guarded-owner { position:relative; width:max-content; height:34px }
+          ${guardedTrigger} { height:34px }
+          ${guardedPanel} { display:none; position:absolute; top:100%; left:0; width:168px;
+            height:114px; padding:10px; box-sizing:border-box; background:white; z-index:40 }
+          #fixture-guarded-owner[data-hover]:hover ${guardedPanel} { display:block }
+          ${guardedPanel} strong { display:block; line-height:26px }
+        </style>
+        <button id="${guardedTrigger.slice(1)}" aria-controls="${guardedPanel.slice(1)}">写作工具</button>
+        <div id="${guardedPanel.slice(1)}" aria-label="写作工具面板">
+          <strong>写作工具目录</strong>
+          <button id="${guardedOption.slice(1)}">打开草稿</button>
+        </div>
+      </div>`)});
+      scrollTo(0,0)
+      window.guardedTriggerClicks=0
+      window.guardedPanelClicks=0
+      document.querySelector('${guardedTrigger}').onclick=()=>++window.guardedTriggerClicks
+      document.querySelector('${guardedOption}').onclick=()=>++window.guardedPanelClicks
+    })()`)
+    const existingTargets = new Set((await listing()).targets.map((item: Input) => item.id))
+    await startMenuPicker('pick')
+    await click({ wc: restored }, guardedTrigger)
+    await savePathsReady()
+    await press('save-target')
+    const triggerGuard = await until(
+      async () => {
+        const { targets } = await listing()
+        return targets.find((item: Input) => !existingTargets.has(item.id))
+      },
+      9500,
+      '触发按钮未保存为独立目标',
+    )
+    assert.equal(triggerGuard.fingerprint.target.popup, undefined)
+    const triggerState = await listing()
+    const triggerRule = triggerState.rules.find((rule: Input) => rule.id === triggerGuard.ruleId)
+    assert.ok(triggerRule)
+    if (
+      !triggerState.policies.find((policy: Input) => policy.id === triggerRule.policyId)?.enabled
+    ) {
+      await studio.dispatch('api', {
+        method: 'PATCH',
+        path: '/policies/' + triggerRule.policyId,
+        body: { enabled: true },
+      })
+    }
+    await hit(triggerGuard.id)
+    await menuOutline(guardedTrigger, /rgb\(229, 234, 243\)|#e5eaf3/)
+    await click({ wc: restored }, guardedTrigger)
+    assert.equal(await restored.executeJavaScript('window.guardedTriggerClicks'), 0)
+    await restored.executeJavaScript(
+      "document.querySelector('#fixture-guarded-owner').dataset.hover=''",
+    )
+    await closedMenu(guardedPanel)
+
+    await startMenuPicker('pick')
+    await showMenu(guardedKey)
+    const guardedHeading = guardedPanel + ' strong'
+    await move(guardedHeading)
+    await menuOutline(guardedPanel, /rgb\(7, 87, 255\)|#0757ff/)
+    await click({ wc: restored }, guardedHeading)
+    await menuOutline(guardedPanel, /rgb\(239, 73, 0\)|#ef4900/)
+    await menuStatus('已高亮所选悬浮范围')
+    await closedMenu(guardedPanel)
+    await menuStatus('面板已收起')
+    await savePathsReady()
+    await press('save-target')
+    const guardedPopup = await until(
+      async () => {
+        const { targets } = await listing()
+        return targets.find(
+          (item: Input) => item.id !== triggerGuard.id && !existingTargets.has(item.id),
+        )
+      },
+      9500,
+      '触发按钮已屏蔽的面板收起后未能独立保存',
+    )
+    assert.equal(guardedPopup.fingerprint.target.popup.relation, 'idref')
+    assert.equal((await api('/targets/' + guardedPopup.id)).snapshot.expected.length, 1)
+    const guardedState = await listing()
+    assert.deepEqual(
+      guardedState.targets.find((item: Input) => item.id === triggerGuard.id),
+      triggerGuard,
+    )
+
+    await showMenu(guardedKey)
+    await hit(guardedPopup.id)
+    await hit(triggerGuard.id)
+    await click({ wc: restored }, guardedOption)
+    await click({ wc: restored }, guardedTrigger)
+    assert.equal(await restored.executeJavaScript('window.guardedPanelClicks'), 0)
+    assert.equal(await restored.executeJavaScript('window.guardedTriggerClicks'), 0)
+    console.log('悬浮采集：触发按钮已有生效屏蔽，仍可独立选中并保存面板，原规则保持生效')
+
     // Simulate a revoked server session while the workbench is already mounted.
     try {
       globalThis.fetch = async () => Response.json({ code: 'LOGIN_REQUIRED' }, { status: 401 })
-      await assert.rejects(studio.dispatch('api', { path: '/environments' }), /登录已失效/)
+      await assert.rejects(studio.dispatch('api', { path: '/workspace' }), /登录已失效/)
       await until(
         async () =>
           await run("document.querySelector('[data-testid=login-name]')?.offsetWidth||undefined"),
@@ -456,21 +1136,22 @@ export async function workbenchTest() {
       assert.equal(await studio.dispatch('account.current', {}), null)
       await studio.dispatch('view.bounds', { visible: false })
       await assert.rejects(studio.dispatch('view.bounds', { visible: true }), /请先登录/)
-      await assert.rejects(studio.dispatch('api', { path: '/environments' }), /请先登录/)
+      await assert.rejects(studio.dispatch('api', { path: '/workspace' }), /请先登录/)
     } finally {
       globalThis.fetch = originalFetch
     }
-    console.log('昵称登录、退出、跨账号拒绝、网站存储和 AI 记录隔离通过')
-    console.log('错误网址未写入草稿，调用记录和本地验证已核对')
-    console.log('整组保存及逐个快照核验通过')
-    console.log('无点选对话、修改、撤销重做、十二个归档样例、模拟模型及冻结标注通过')
-    console.log('真实 IPC：点选、AI、默认停用、即时生效、人工覆盖及前后快照归档、单例与AI测试通过')
+    console.log('昵称登录、退出、跨账号拒绝、网站存储隔离通过')
+    console.log('错误网址未写入草稿，本地验证已核对')
+    console.log('当前目标直接保存、清单保留、整组保存及逐个快照核验通过')
+    console.log('无点选对话、修改、撤销重做和模拟模型通过')
+    console.log('真实 IPC：点选、AI、默认停用、即时生效、快照和策略生效通过')
   } catch (error) {
     console.error((await run('document.body.innerText')).slice(-900))
     await shot('failure')
     throw error
   } finally {
     win.destroy()
+    handshake.close()
     site.close()
   }
 }

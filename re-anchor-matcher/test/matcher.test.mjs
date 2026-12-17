@@ -140,6 +140,106 @@ test('多条件仅在同一行求交集，额外属性纳入观察，拒绝嵌�
   assert.deepEqual(keys, [['03'], ['02', '03']])
 })
 
+test('前两行绑定当前列表顺序，缺少应命中操作时整体停止', async (t) => {
+  const config = { ...fp, mode: 'many', target: { ...fp.target, take: 2 } }
+  assert.throws(() => matcher.compile({ ...config, region: undefined }), /INVALID_FINGERPRINT/)
+  assert.throws(
+    () => matcher.compile({ ...config, mode: 'position', position: 1 }),
+    /INVALID_FINGERPRINT/,
+  )
+  const page = await fixture(t, section + '<aside>' + row('04') + '</aside>', config)
+  const checked = await page.evaluate(async () => {
+    const move = document.querySelector('[data-key="01"]')
+    const thirdButton = document.querySelector('[data-key="03"] .edit')
+    const eventBefore = a.checkTarget(plan, [thirdButton])
+    const first = (await read()).keys
+    move.parentElement.append(move)
+    const moved = (await read('live')).keys
+    const eventAfter = a.checkTarget(plan, [thirdButton])
+    document.querySelector('[data-key="02"] .edit').remove()
+    const missing = (await read('live')).keys
+    return { first, moved, eventBefore, eventAfter, missing }
+  })
+  assert.deepEqual(checked, {
+    first: ['01', '02'],
+    moved: ['02', '03'],
+    eventBefore: 'exclude',
+    eventAfter: 'match',
+    missing: [],
+  })
+})
+
+test('组合区域精确匹配指定卡位，保留所选位置之间的独立项', async (t) => {
+  const { units, ...base } = fp
+  const group = {
+    anchorCss: '.hero',
+    side: 'right',
+    rows: 2,
+    columns: 3,
+    cells: [
+      { row: 1, column: 3 },
+      { row: 1, column: 1 },
+    ],
+  }
+  const config = {
+    ...base,
+    mode: 'many',
+    target: {
+      cardinality: 'many',
+      css: ['.tile'],
+      must: [],
+      exclude: [],
+      signals: [],
+      layoutGroup: group,
+    },
+    verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+  }
+  for (const layoutGroup of [
+    { ...group, row: 1 },
+    { ...group, cells: [] },
+    {
+      ...group,
+      cells: [
+        { row: 1, column: 1 },
+        { row: 1, column: 1 },
+      ],
+    },
+    { ...group, cells: [{ row: 3, column: 1 }] },
+  ])
+    assert.throws(() => matcher.compile({ ...config, target: { ...config.target, layoutGroup } }))
+  const tiles = ['01', '02', '03', '04', '05', '06']
+    .map((key) => '<article class="tile" data-key="' + key + '"><button>打开</button></article>')
+    .join('')
+  const page = await fixture(
+    t,
+    '<style>section{display:grid;grid-template-columns:repeat(5,120px);grid-auto-rows:90px;gap:8px}.hero{grid-area:1/1/3/3}</style>' +
+      '<section><div class="hero">轮播</div>' +
+      tiles +
+      '</section>',
+    config,
+  )
+  const checked = await page.evaluate(async () => {
+    const result = a.query(plan, 'verify')
+    const selected = result.targets.map((ref) => a.resolve(ref))
+    const middle = document.querySelector('[data-key="02"] button')
+    const right = document.querySelector('[data-key="03"] button')
+    const centerOutside = a.checkTarget(plan, [middle, middle.parentElement])
+    const rightInside = a.checkTarget(plan, [right, right.parentElement])
+    return {
+      keys: selected.map((node) => node.getAttribute('data-key')),
+      bounds: sdk.layoutBounds(selected) ?? null,
+      centerOutside,
+      rightInside,
+    }
+  })
+  assert.deepEqual(checked, {
+    keys: ['01', '03'],
+    bounds: null,
+    centerOutside: 'exclude',
+    rightInside: 'match',
+  })
+})
+
 test('条件字段属性变化触发观察器，无适用行时返回明确空集', async (t) => {
   const page = await fixture(t, section, {
     ...fp,
@@ -197,6 +297,207 @@ async function fixture(t, html = section, config = fp) {
   }, config)
   return page
 }
+
+const popupFingerprint = {
+  schemaVersion: 1,
+  enginePolicy: 'dom-v1',
+  intent: '投稿面板',
+  scope: fp.scope,
+  region: { css: '#upload-menu', cardinality: 'one' },
+  target: {
+    cardinality: 'one',
+    css: ['#upload-menu'],
+    must: [{ kind: 'visible', equals: true }],
+    exclude: [],
+    signals: [],
+    popup: { triggerCss: '#upload', relation: 'container', containerCss: '#upload-block' },
+  },
+  verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
+}
+
+test('悬浮规则在 CSS 悬停、焦点进入、关闭后重开时及时更新，普通规则仍沿用原有观察', async (t) => {
+  const page = await fixture(
+    t,
+    `<style>
+      #upload-block { width: 120px }
+      #upload-menu { display: none; width: 100px }
+      #upload-block:is(:hover, :focus-within) #upload-menu { display: block }
+    </style>
+    <button id="outside">其他按钮</button>
+    <div id="upload-block">
+      <button id="upload">投稿</button>
+      <div id="upload-menu"><a href="/post">视频投稿</a></div>
+    </div>`,
+    popupFingerprint,
+  )
+  await page.evaluate(() => {
+    window.opened = []
+    window.ordinary = []
+    const { popup, ...staticTarget } = plan.bundle.target
+    const record =
+      (list) =>
+      ({ current }) =>
+        list.push({
+          reason: current.reasonCode ?? null,
+          ids: current.targets.map((ref) => a.resolve(ref)?.id),
+        })
+    a.observe(plan, record(opened))
+    a.observe(sdk.compile({ ...plan.bundle, target: staticTarget }), record(ordinary))
+  })
+
+  const query = () => page.evaluate(() => opened)
+  assert.deepEqual(await query(), [{ reason: 'POPUP_CLOSED', ids: [] }])
+  await page.hover('#upload')
+  await page.waitForFunction(() => opened.length === 2)
+  await page.hover('#outside')
+  await page.waitForFunction(() => opened.length === 3)
+  await page.focus('#upload')
+  await page.waitForFunction(() => opened.length === 4)
+  await page.focus('#outside')
+  await page.waitForFunction(() => opened.length === 5)
+  assert.deepEqual(await query(), [
+    { reason: 'POPUP_CLOSED', ids: [] },
+    { reason: null, ids: ['upload-menu'] },
+    { reason: 'POPUP_CLOSED', ids: [] },
+    { reason: null, ids: ['upload-menu'] },
+    { reason: 'POPUP_CLOSED', ids: [] },
+  ])
+  assert.deepEqual(await page.evaluate(() => ordinary), [{ reason: 'REGION_HIDDEN', ids: [] }])
+})
+
+test('长悬浮内容按实际滚动视口验证，过大的可见浮层仍拒绝', async (t) => {
+  const page = await fixture(
+    t,
+    `<div id="upload-block">
+      <button id="upload">投稿</button>
+      <div id="clip" style="width:360px;height:62vh;overflow:auto">
+        <div id="upload-menu" style="height:2487px"><a href="/post">视频投稿</a></div>
+      </div>
+    </div>`,
+    popupFingerprint,
+  )
+  const result = await page.evaluate(() => {
+    const surface = document.querySelector('#upload-menu')
+    const clip = document.querySelector('#clip')
+    return {
+      decision: a.query(plan, 'verify').decision,
+      height: sdk.popupBounds(surface).height,
+      clipHeight: clip.clientHeight,
+      scrollHeight: surface.offsetHeight,
+    }
+  })
+  assert.equal(result.decision, 'matched')
+  assert.equal(Math.round(result.height), result.clipHeight)
+  assert.equal(result.scrollHeight, 2487)
+  await page.$eval('#clip', (el) => {
+    el.style.height = '94vh'
+  })
+  assert.equal(await page.evaluate(() => a.query(plan, 'verify').reasonCode), 'POPUP_UNSAFE')
+})
+
+test('浮层允许精确定位面板内单个控件，失去唯一锚点或变成敏感面板时暂停', async (t) => {
+  const rule = {
+    ...popupFingerprint,
+    target: {
+      ...popupFingerprint.target,
+      css: ['.item'],
+      signals: [
+        { kind: 'name', equals: '视频投稿', weight: 5 },
+        { kind: 'tag', equals: 'a', weight: 2 },
+      ],
+      popup: { triggerCss: '#upload', relation: 'idref' },
+    },
+  }
+  for (const popup of [
+    { relation: 'container', triggerCss: '#upload' },
+    { relation: 'idref', triggerCss: '#upload', containerCss: '#upload-block' },
+    { relation: 'idref', triggerCss: '' },
+  ])
+    assert.throws(() => matcher.compile({ ...rule, target: { ...rule.target, popup } }))
+  assert.throws(() => matcher.compile({ ...rule, region: undefined }), /popup.scope/)
+  assert.throws(() => matcher.compile({ ...rule, mode: 'many' }), /popup.scope/)
+
+  const page = await fixture(
+    t,
+    `<button id="upload" aria-controls="upload-menu">投稿</button>
+    <div id="upload-menu" style="width:160px"><a class="item" id="post" href="/post">视频投稿</a></div>
+    <div id="other"><a class="item" href="/other">别处的投稿</a></div>`,
+    rule,
+  )
+  assert.ok(matcher.compile(rule).attributes.includes('aria-controls'))
+  const checked = await page.evaluate(() => {
+    const trigger = document.querySelector('#upload')
+    const menu = document.querySelector('#upload-menu')
+    const read = (mode = 'verify') => {
+      const result = a.query(plan, mode)
+      return [result.reasonCode ?? null, result.targets.map((ref) => a.resolve(ref)?.id)]
+    }
+    const single = read()
+    const css = read('css')
+    const inside = a.checkTarget(plan, [menu.querySelector('#post')])
+    const outside = a.checkTarget(plan, [document.querySelector('#other .item')])
+    trigger.setAttribute('aria-controls', 'other')
+    const moved = read()
+    trigger.setAttribute('aria-controls', 'upload-menu')
+    menu.after(menu.cloneNode(true))
+    const duplicate = read()
+    menu.nextElementSibling.remove()
+    menu.style.width = '100vw'
+    const wide = read()
+    menu.style.width = '160px'
+    menu.style.height = '100vh'
+    const tall = read()
+    menu.style.height = ''
+    menu.className = 'login-popover'
+    const login = read()
+    menu.className = ''
+    menu.insertAdjacentHTML('beforeend', '<input type="password">')
+    return { single, css, inside, outside, moved, duplicate, wide, tall, login, protected: read() }
+  })
+  assert.deepEqual(checked, {
+    single: [null, ['post']],
+    css: [null, ['post']],
+    inside: 'match',
+    outside: 'exclude',
+    moved: ['POPUP_ANCHOR_CHANGED', []],
+    duplicate: ['POPUP_AMBIGUOUS', []],
+    wide: ['POPUP_UNSAFE', []],
+    tall: ['POPUP_UNSAFE', []],
+    login: ['POPUP_UNSAFE', []],
+    protected: ['POPUP_UNSAFE', []],
+  })
+})
+
+test('原生 popover 在无 DOM 变更时跟踪 toggle，退订后停止跟踪', async (t) => {
+  const page = await fixture(
+    t,
+    `<button id="upload" popovertarget="upload-menu">投稿</button>
+    <div id="upload-menu" popover><a href="/post">视频投稿</a></div>`,
+    {
+      ...popupFingerprint,
+      target: { ...popupFingerprint.target, popup: { triggerCss: '#upload', relation: 'idref' } },
+    },
+  )
+  await page.evaluate(() => {
+    window.opened = []
+    window.stopWatching = a.observe(plan, ({ current }) => opened.push(current.targets.length))
+    document.querySelector('#upload-menu').showPopover()
+  })
+  await page.waitForFunction(() => opened.length === 2)
+  await page.evaluate(() => document.querySelector('#upload-menu').hidePopover())
+  await page.waitForFunction(() => opened.length === 3)
+  const observed = await page.evaluate(async () => {
+    const menu = document.querySelector('#upload-menu')
+    stopWatching()
+    const toggled = new Promise((resolve) =>
+      menu.addEventListener('toggle', resolve, { once: true }),
+    )
+    menu.showPopover()
+    await toggled
+    return opened
+  })
+  assert.deepEqual(observed, [0, 1, 0])
+})
 
 test('同构区域标题按可见性和局部路径精确核验，观察、预览及首击处理都检查区域自身', async (t) => {
   const config = {

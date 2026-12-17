@@ -1,50 +1,66 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { dequal } from 'dequal/lite'
 import { Button, Input } from 'antd'
-import { ArrowUp, LoaderCircle, Sparkles } from 'lucide-react'
-import type { ConfigInput, ConfigResult, Correction, TargetChoice } from '../contracts'
+import { ArrowUp, LoaderCircle, MousePointer2, Sparkles } from 'lucide-react'
+import type {
+  ConfigInput,
+  ConfigResult,
+  Correction,
+  PickedTarget,
+  TargetChoice,
+} from '../contracts'
 import { invoke, fault } from '../bridge'
 import { Mode } from '../shared/components'
 import { useStudio } from '../shared/hooks'
-import { forAssistant, type Board } from './board'
-import { inspectAdvice, reviewTargets, type Outcome, type Proposal } from './advice'
+import { modeOf } from '../shared/rules'
+import { forAssistant, toTarget, type Board } from './board'
+import { inspectAdvice, reviewTargets, roundAdvice, type Outcome, type Proposal } from './advice'
 import { correctedSelection, previewFailure, selectionFailure } from './correction'
 import { useVerification } from './verification'
 import { ChoiceList } from './ChoiceList'
 
 type Message = NonNullable<ConfigInput['history']>[number]
-type Reply = Message & { note?: string; choices?: TargetChoice[] }
+type Reply = Message & { note?: string; choices?: TargetChoice[]; pickedReference?: boolean }
 
 function report(id: string | undefined, { verdict, reason }: Pick<Outcome, 'verdict' | 'reason'>) {
   if (id) void invoke('ai.review', { id, verdict, reason }).catch(() => {})
 }
 const skipped = { verdict: 'skipped', reason: '页面已变化或用户已停止等待。' } as const
 
-type Turn = { request: ConfigInput; traceId?: string; first?: ConfigResult }
+type Turn = { before: Board; request: ConfigInput; traceId?: string; first?: ConfigResult }
+type Clarification = {
+  turn: Turn
+  reply: Reply
+  direct?: boolean
+  canPickReference?: boolean
+}
 
 export function useAssistant(
   board: Board,
   url: string,
   apply: (next: Board) => void,
   paused: boolean,
+  picking: boolean,
 ) {
   const [input, write] = useState('')
   const [messages, setMessages] = useState<Reply[]>([])
   const [thinking, setThinking] = useState(false)
   const [correcting, setCorrecting] = useState(false)
-  const [failedBoard, setFailedBoard] = useState<Board>()
-  const [lastIntent, remember] = useState('')
   const current = useRef<Turn>()
   const [proposal, suggest] = useState<Proposal>()
-  const [pendingChoices, offer] = useState<{
-    board: Board
-    url: string
-    choices: TargetChoice[]
-    direct?: boolean
-  }>()
+  const [followup, offer] = useState<Clarification>()
+  const clarification =
+    followup?.turn.before === board && followup.turn.request.url === url && !paused
+      ? followup
+      : undefined
 
   // Candidate and manual edits use the same preview. Adoption keeps the exact
   // target array and its evidence. Dropping it restores the original highlight.
-  const verification = useVerification(proposal?.next.targets ?? board.targets, paused)
+  const verification = useVerification(
+    proposal?.next.targets ?? board.targets,
+    url,
+    paused || picking,
+  )
 
   function settle(outcome: Outcome) {
     const turn = current.current
@@ -55,9 +71,15 @@ export function useAssistant(
     setCorrecting(false)
     suggest(undefined)
     const { content, note, accepted, choices } = outcome
-    if (choices) offer({ board, url, choices, direct: outcome.directChoice })
-    setMessages((old) => [...old, { role: 'assistant', content, note, choices }])
-    if (outcome.failed) setFailedBoard(accepted ?? board)
+    const reply: Reply = { role: 'assistant', content, note, choices }
+    if (choices || outcome.canPickReference)
+      offer({
+        turn,
+        reply,
+        direct: outcome.directChoice,
+        canPickReference: outcome.canPickReference,
+      })
+    setMessages((old) => [...old, reply])
     if (outcome.verdict === 'rejected') write((value) => value || turn.request.intent)
     if (accepted) apply(accepted)
   }
@@ -73,15 +95,13 @@ export function useAssistant(
     [],
   )
   useLayoutEffect(() => {
-    if (pendingChoices && (paused || pendingChoices.board !== board || pendingChoices.url !== url))
-      offer(undefined)
-    if (!current.current) return
-    if (paused || current.current.request.url !== url || (proposal && proposal.before !== board))
-      return cancel()
+    if (followup && !clarification) offer(undefined)
+    const turn = current.current
+    if (!turn) return
+    if (paused || turn.request.url !== url || turn.before !== board) return cancel()
     if (!proposal) return
     const outcome = reviewTargets(proposal, verification)
     if (!outcome) return
-    const turn = current.current
     const retry = previewFailure(proposal, verification.failedIndex)
     if (retry && !turn.first) {
       void retrySelection(turn, proposal.result, retry)
@@ -91,37 +111,80 @@ export function useAssistant(
   })
 
   async function send(choice?: TargetChoice) {
-    if (choice && !pendingChoices?.choices.includes(choice)) return
+    if (choice && !clarification?.reply.choices?.includes(choice)) return
     // A compound request may also replace targets or change the URL or mask.
     // Keep it in the conversation so those instructions aren't lost on click.
-    const direct = choice && pendingChoices?.direct
+    const direct = choice && clarification?.direct
     const intent = choice
       ? direct
         ? choice.label
         : '我选「' + choice.label + '」，请按刚才的要求处理。'
       : input.trim()
-    if (!intent || current.current || paused) return
+    if (!intent || current.current || paused || picking) return
+    const selected = board.targets[board.active]
+    const picked = selected?.pick.fingerprint
+    const checked = verification.valid?.fingerprints[board.active]
+    const verifiedLayerId =
+      picked &&
+      checked &&
+      verification.valid?.reports[board.active]?.count === 1 &&
+      dequal(
+        { ...picked, mode: modeOf(picked), intent: '' },
+        { ...checked, mode: modeOf(checked), intent: '' },
+      )
+        ? selected?.pick.layerId
+        : undefined
     const turn: Turn = {
+      before: board,
       request: {
         intent,
         url,
+        singleTarget: true,
+        selectedLayerId: selected?.pick.layerId,
+        verifiedLayerId,
+        selectedEvidenceId:
+          selected && toTarget(selected).fingerprint.target.popup
+            ? selected.pick.evidenceId
+            : undefined,
         draft: forAssistant(board),
-        history: messages.slice(-12).map(({ role, content, choices }) => ({
-          role,
-          content: [content, ...(choices ?? []).map((c, i) => i + 1 + '、' + c.label)]
-            .join('\n')
-            .slice(0, 1000),
-        })),
+        reference: clarification?.turn.request.reference,
+        history: messages
+          .filter((reply) => !reply.pickedReference)
+          .slice(-12)
+          .map(({ role, content, choices }) => ({
+            role,
+            content: [content, ...(choices ?? []).map((c, i) => i + 1 + '、' + c.label)]
+              .join('\n')
+              .slice(0, 1000),
+          })),
       },
     }
     current.current = turn
     offer(undefined)
     if (!choice) write('')
     setThinking(true)
-    setFailedBoard(undefined)
-    remember(intent)
     setMessages((old) => [...old, { role: 'user', content: intent }])
     await analyze(turn, undefined, direct ? choice : undefined)
+  }
+
+  function resumeWithReference(picked: PickedTarget) {
+    if (!clarification?.canPickReference || current.current) return false
+    const { layerId, evidenceId } = picked
+    if (!layerId && !evidenceId) return false
+    const turn: Turn = {
+      before: clarification.turn.before,
+      request: { ...clarification.turn.request, reference: { layerId, evidenceId } },
+    }
+    current.current = turn
+    offer(undefined)
+    setThinking(true)
+    const label = picked.name?.trim() || picked.intent.trim() || '网页元素'
+    setMessages((old) => [
+      ...old,
+      { role: 'user', content: '参考 · ' + label, pickedReference: true },
+    ])
+    void analyze(turn)
+    return true
   }
 
   async function retrySelection(turn: Turn, first: ConfigResult, correction: Correction) {
@@ -158,8 +221,9 @@ export function useAssistant(
         : await invoke<ConfigResult>('capture.assist', { ...turn.request, correction })
       if (current.current !== turn) return report(answer.traceId, skipped)
       turn.traceId = answer.traceId
-      const result = turn.first ? correctedSelection(turn.first, answer) : answer
-      const review = inspectAdvice(board, result, url, turn.request.intent)
+      const scoped = roundAdvice(turn.before, answer)
+      const result = turn.first ? correctedSelection(turn.first, scoped) : scoped
+      const review = inspectAdvice(turn.before, result, turn.request.url, turn.request.intent)
       const retry = 'next' in review ? selectionFailure(result) : review.correction
       if (retry && !turn.first) {
         await retrySelection(turn, result, retry)
@@ -173,17 +237,16 @@ export function useAssistant(
         verdict: 'rejected',
         reason: '无法验证本次建议。',
         content: fault(error) + ' 可以重新发送，或直接点选。',
-        failed: true,
       })
     }
   }
   return {
     messages,
-    choices: pendingChoices?.choices,
-    directChoice: pendingChoices?.direct,
+    clarification: clarification?.reply,
+    canPickReference: clarification?.canPickReference,
+    directChoice: clarification?.direct,
+    resumeWithReference,
     thinking,
-    failed: failedBoard === board,
-    intent: lastIntent,
     cancel,
     send,
     input,
@@ -191,29 +254,34 @@ export function useAssistant(
     verification,
     checking: !!proposal,
     correcting,
+    usingReference: !!current.current?.request.reference,
   }
 }
 
 export function Conversation({
   chat,
   disabled,
-  hasTargets,
+  targetName,
+  pickingReference,
+  onReference,
 }: {
   chat: ReturnType<typeof useAssistant>
   disabled: boolean
-  hasTargets: boolean
+  targetName?: string
+  pickingReference: boolean
+  onReference: () => void
 }) {
   const { mode } = useStudio()
   const { messages, thinking, input, send } = chat
   const log = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [messages, thinking, chat.correcting])
+  }, [messages, thinking, chat.correcting, pickingReference])
   const offline = !mode || mode === 'off'
   const canSend = !thinking && !disabled && !offline && !!input.trim()
-  const hint = chat.choices
+  const hint = chat.clarification
     ? '直接回复，或进一步描述你想屏蔽的内容'
-    : hasTargets
+    : targetName
       ? '例如，所有视频播放页都屏蔽这个按钮'
       : '例如，屏蔽列表里所有「编辑」按钮'
   return (
@@ -222,6 +290,11 @@ export function Conversation({
         <h3>
           <Sparkles size={16} /> AI 配置 <Mode value={mode} />
         </h3>
+        {targetName && !thinking && (
+          <small className="cap-conversation-target" title={targetName}>
+            当前目标 · {targetName}
+          </small>
+        )}
         {thinking && (
           <button className="link" data-testid="cancel-ai" onClick={chat.cancel}>
             停止分析
@@ -233,21 +306,37 @@ export function Conversation({
           <p className="muted">
             {offline
               ? 'AI 暂不可用，可以直接点选并手动配置。'
-              : hasTargets
-                ? '告诉我还要改什么。我会更新上方草稿，等你确认后再保存。'
-                : '描述要屏蔽的内容和生效页面。我会在当前页面查找并高亮，供你检查。'}
+              : targetName
+                ? '告诉我怎么调整当前目标。'
+                : '描述这一轮要屏蔽的目标。我会在当前页面查找并高亮，供你检查。'}
           </p>
         )}
-        {messages.map(({ role, content, note, choices }, i) => (
-          <div key={i} className={'cap-' + role}>
-            <p>{content}</p>
-            {choices &&
-              (choices === chat.choices && !disabled ? (
-                <ChoiceList items={choices} choose={send} direct={chat.directChoice} />
+        {messages.map((reply, i) => (
+          <div key={i} className={reply.pickedReference ? 'cap-reference' : 'cap-' + reply.role}>
+            <p>{reply.content}</p>
+            {reply.choices &&
+              (reply === chat.clarification && !disabled && !offline ? (
+                <ChoiceList items={reply.choices} choose={send} direct={chat.directChoice} />
               ) : (
-                <small>{choices.map((c) => c.label).join(' / ')}</small>
+                <small>{reply.choices.map((c) => c.label).join(' / ')}</small>
               ))}
-            {note && <strong>{note}</strong>}
+            {reply === chat.clarification && chat.canPickReference && !offline && (
+              <div className="cap-reference-actions">
+                <Button
+                  size="small"
+                  type="default"
+                  icon={<MousePointer2 size={14} />}
+                  data-testid="pick-reference"
+                  aria-pressed={pickingReference}
+                  disabled={disabled && !pickingReference}
+                  onClick={onReference}
+                >
+                  {pickingReference ? '取消点选参考' : '点选参考'}
+                </Button>
+                {pickingReference && <small>点击左侧网页中能说明范围的元素。Esc 取消。</small>}
+              </div>
+            )}
+            {reply.note && <strong>{reply.note}</strong>}
           </div>
         ))}
         {thinking && (
@@ -257,7 +346,9 @@ export function Conversation({
               ? '正在核对当前页面上的目标…'
               : chat.correcting
                 ? '正在重新检查父级和周边区域，仅重试一次…'
-                : '正在结合页面和当前配置分析…'}
+                : chat.usingReference
+                  ? '正在结合点选参考核对刚才的请求…'
+                  : '正在结合页面和当前配置分析…'}
           </div>
         )}
       </div>

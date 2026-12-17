@@ -1,25 +1,12 @@
 import { useState } from 'react'
-import { CallHistory } from './CallHistory'
-import { App, Button, Select } from 'antd'
-import {
-  Library,
-  Layers3,
-  MousePointer2,
-  ShieldCheck,
-  ListChecks,
-  Settings2,
-  LogOut,
-  CircleUserRound,
-} from 'lucide-react'
+import { App, Button } from 'antd'
+import { MousePointer2, ShieldCheck, LogOut, CircleUserRound } from 'lucide-react'
 
-import type { Environment } from '../contracts'
 import { useStudio } from '../shared/hooks'
 import { Sheet } from '../shared/components'
 const views = [
   { id: 'browse', text: '浏览与采集', Icon: MousePointer2 },
   { id: 'policies', text: '访问策略', Icon: ShieldCheck },
-  { id: 'healing', text: '自愈待办', Icon: ListChecks },
-  { id: 'testing', text: '测试实验室', Icon: Library },
 ] as const
 export function Logo() {
   return (
@@ -34,26 +21,11 @@ interface Props {
   name: string
   signingOut: boolean
   logout: () => void
-  queue: number
-  envs: Environment[]
-  onManage: () => void
-  onSelect: (id: string) => void
-  onSelecting: (open: boolean) => void
   onHome: () => void
 }
 
-export function Navigation({
-  name,
-  signingOut,
-  logout,
-  queue,
-  envs,
-  onManage,
-  onSelect,
-  onSelecting,
-  onHome,
-}: Props) {
-  const { workspace, busy, switchTo, env, activeDialog } = useStudio()
+export function Navigation({ name, signingOut, logout, onHome }: Props) {
+  const { workspace, busy, switchTo, activeDialog } = useStudio()
   const [confirm, showConfirm] = useState(false)
   const { message } = App.useApp()
   const busyHint =
@@ -82,30 +54,10 @@ export function Navigation({
           >
             <Icon size={17} />
             {text}
-            {id === 'healing' && queue > 0 && <sup>{queue}</sup>}
           </button>
         ))}
       </nav>
       <div className="nav-tools">
-        <CallHistory />
-        <Select
-          prefix={<Layers3 size={15} />}
-          value={env.id}
-          aria-label="浏览器环境"
-          className="environment"
-          onOpenChange={onSelecting}
-          disabled={busy}
-          options={envs.map((e) => ({ label: e.name, value: e.id }))}
-          onChange={onSelect}
-        />
-        <Button
-          type="text"
-          title="管理浏览器环境"
-          aria-label="管理浏览器环境"
-          disabled={busy}
-          icon={<Settings2 size={17} />}
-          onClick={onManage}
-        />
         <button
           className="account-menu"
           data-testid="account-menu"

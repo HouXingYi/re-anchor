@@ -63,10 +63,4 @@ export class RecentPages {
       }
     })
   }
-
-  async clear(env: string) {
-    this.memory.delete(env)
-    const file = this.file(env)
-    await enqueue(file, () => rm(file, { force: true }))
-  }
 }

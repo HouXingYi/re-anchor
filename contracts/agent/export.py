@@ -11,7 +11,7 @@ document = app.openapi()
 for response in document["paths"]["/analyze"]["post"]["responses"].values():
     response["headers"] = {
         "X-RA-Trace": {
-            "description": "可选的模型调用回执，Base64URL 编码的 JSON",
+            "description": "仅含本次请求状态与错误类别的 Base64URL JSON，不含页面或模型回复",
             "schema": {"type": "string", "maxLength": 5120},
         }
     }

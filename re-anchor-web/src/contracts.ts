@@ -1,21 +1,7 @@
-import type {
-  Advice,
-  Appearance,
-  Analysis,
-  FP,
-  Listing,
-  ResolutionIssue,
-  SavedCase,
-  Snapshot,
-  Target,
-} from '../../contracts/policy'
+import type { Advice, FP, Listing, ResolutionIssue, Snapshot, Target } from '../../contracts/policy'
 export type * from '../../contracts/policy'
 
-export type Workspace = 'browse' | 'policies' | 'healing' | 'testing'
-export interface Environment {
-  id: string
-  name: string
-}
+export type Workspace = 'browse' | 'policies'
 export interface Candidate {
   name: string
   fingerprint: FP
@@ -34,11 +20,11 @@ export interface PickedTarget {
   ids?: string[]
   layers?: { id: string; name: string }[]
   layerId?: string
+  evidenceId?: string
   summary?: string
   intent: string
   fingerprint: FP
   candidates: Candidate[]
-  appearance?: Appearance
   clarification?: { kind: string; heading?: string; linkCount?: number }
 }
 export interface Evidence {
@@ -59,59 +45,9 @@ export interface Destination {
   ruleId?: string
   replace?: Target
 }
-export type Detail = Target & { snapshot: Snapshot; report?: Analysis }
-export type Sample = SavedCase & {
-  snapshot: Snapshot
-  fingerprint?: FP
-  before?: { snapshot: Snapshot; fingerprint: FP }
-  report?: Analysis
-}
+export type Detail = Target & { snapshot: Snapshot }
 export const emptyListing = (): Listing => ({
   policies: [],
   rules: [],
   targets: [],
-  todos: [],
-  cases: [],
 })
-
-export interface Fixture {
-  id: string
-  name: string
-  description: string
-  group: string
-  expected: string[]
-}
-export interface TestResult {
-  id: string
-  name?: string
-  passed?: boolean
-  actual: string[] | null
-  expected: string[]
-  durationMs: number
-  source?: string
-  reason?: string
-  decision?: string
-  raw?: { actual: string[] | null; durationMs: number; decision?: string }
-  sdkVersion?: string
-  details?: {
-    signals?: { kind: string; weight: number }[]
-    candidates?: {
-      key: string
-      label?: string
-      direct: boolean
-      score: number
-      featureScores: number[]
-      winner: boolean
-    }[]
-    conflicts?: { reasonCode: string; unitRef?: string }[]
-    missingUnits?: string[]
-    note?: string
-  }
-  analysis?: Analysis
-}
-export type ReportEntry = {
-  id: string
-  createdAt: string
-  sdkVersion: string
-  results: TestResult[]
-}

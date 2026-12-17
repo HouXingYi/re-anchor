@@ -10,10 +10,16 @@ export const elementLimit = 300
 export const targetLimit = 32
 
 /** 超限才排序，优先给出用户提到的控件和分区，保留相对 DOM 顺序。 */
-export function shortlist(items: DiscoveredElement[], intent: string) {
+export function shortlist(
+  items: DiscoveredElement[],
+  intent: string,
+  preferredId?: string,
+  referenceId?: string,
+) {
   if (items.length <= elementLimit) return items
   const query = intent.toLocaleLowerCase()
   const priority = (item: DiscoveredElement) => {
+    if (item.id === preferredId || item.id === referenceId) return 4
     const label = item.name
       .toLocaleLowerCase()
       .split(/[（(]|\s+\d/)[0]
@@ -52,22 +58,22 @@ export const documentPrefix = (epoch: string) =>
     .map((n) => Number(n).toString(36))
     .join('_') +
   '_'
-export type Guard = Pick<Target, 'id' | 'revision' | 'mask' | 'appearance' | 'enabled'> & {
+export type Guard = Pick<Target, 'id' | 'revision' | 'mask' | 'enabled'> & {
   fingerprint: FingerprintV1
 }
 export interface Payload {
   explore?: boolean
   id?: string
+  selectedLayerId?: string
+  referenceId?: string
   groups?: ElementGroup[]
   intent?: string
   fingerprints?: FingerprintV1[]
   fingerprint?: FingerprintV1
-  cssOnly?: boolean
   enabled?: boolean
   mode?: Mask
   targets?: Guard[]
   url?: string
-  visit?: string
 }
 export type Command = Route & {
   kind: 'command'
@@ -88,6 +94,7 @@ export const controlMethods = new Set([
   'capture.discover',
   'capture.resolve',
   'capture.layer',
+  'capture.attested',
   'capture.hint',
   'matcher.previewGroup',
   'capture.pick',
@@ -95,7 +102,6 @@ export const controlMethods = new Set([
   'capture.cancel',
   'capture.snapshot',
   'matcher.preview',
-  'matcher.propose',
   'matcher.clear',
   'matcher.block',
   'policy.apply',

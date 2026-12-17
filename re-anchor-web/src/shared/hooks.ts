@@ -1,19 +1,19 @@
 import { createContext, useContext, useLayoutEffect, useEffect, useRef, useState } from 'react'
 import { App } from 'antd'
 
-import type { Workspace, Environment, Destination, Listing, Detail } from '../contracts'
+import type { Workspace, Destination, Listing } from '../contracts'
 import { fault, subscribe } from '../bridge'
 
 export interface Controller {
   workspace: Workspace
-  env: Environment
+  envId: string
   data: Listing
   hits: string[]
   destination: Destination
   lock: (busy: boolean) => void
   activeDialog: boolean
   reload: () => Promise<void>
-  switchTo: (view: Workspace, destination?: Destination, repair?: Detail) => Promise<void>
+  switchTo: (view: Workspace, destination?: Destination) => Promise<void>
   busy: boolean
   mode: string
   showModal: (open: boolean) => void

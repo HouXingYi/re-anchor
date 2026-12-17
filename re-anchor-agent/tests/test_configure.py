@@ -1,14 +1,14 @@
 """Exercise the offline configuration API. No provider configuration is required."""
 
+import json
 import re
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 from app.configure import Advice, ConfigureInput, validate_advice
 from app.main import app
-from app.models import Condition
+from app.provider import configure_parts
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def example(intent: str, *names: str):
         "operation": "configure",
         "url": url,
         "intent": intent,
-        "snapshot": {"url": url, "html": "", "expected": []},
+        "snapshot": {},
         "elements": [
             {
                 "id": str(i),
@@ -47,7 +47,6 @@ def with_draft(intent):
                 {
                     "name": name,
                     "mask": "transparent",
-                    "appearance": {"kind": "none"},
                     "fingerprint": {"intent": name},
                 }
                 for name in ["点赞", "收藏"]
@@ -99,6 +98,56 @@ def test_groups_distinct_actions_and_rows(client):
     assert client.post("/analyze", json=rows).json()["status"] == "clarify"
 
 
+def test_single_target_keeps_a_dynamic_group_but_separates_two_actions(client):
+    multi = example("屏蔽点赞和收藏", "点赞（Q）", "投币", "收藏") | {"singleTarget": True}
+    response = client.post("/analyze", json=multi).json()
+    assert response["status"] == "clarify" and not response["groups"]
+    assert [option["id"] for option in response["choices"]] == ["0", "2"]
+    rows = example("屏蔽每一行的更多按钮", "待发货", "更多", "更多") | {"singleTarget": True}
+    assert client.post("/analyze", json=rows).json()["groups"] == [
+        {"name": "更多", "ids": ["1", "2"]}
+    ]
+
+
+def test_single_target_refines_one_existing_pick(client):
+    data = with_draft("屏蔽投币")
+    data["draft"]["targets"].pop()
+    data["singleTarget"] = True
+    data["selection"] = {
+        field: data["elements"][0][field] for field in ("id", "name", "role", "rect")
+    }
+    response = client.post("/analyze", json=data).json()
+    assert response["action"] == "replace"
+    assert response["groups"] == [{"name": "投币", "ids": ["1"]}]
+    data["selection"]["id"] = "another-document"
+    assert client.post("/analyze", json=data).status_code == 422
+
+
+def test_reference_hint_stays_separate_and_clarifications_never_apply_edits(client):
+    data = example("屏蔽这组的前两个卡位", "当前草稿", "旁边的参照") | {"singleTarget": True}
+    for key, node in zip(("selection", "reference"), data["elements"], strict=True):
+        data[key] = {field: node[field] for field in ("id", "name", "role", "rect")}
+    turn = ConfigureInput.model_validate(data)
+    metadata = json.loads(configure_parts(turn)[0])
+    assert metadata["intent"] == data["intent"]
+    assert metadata["selection"] == data["selection"]
+    assert metadata["reference"] == data["reference"]
+
+    advice = Advice(
+        status="found",
+        reason="需要页面参照",
+        groups=[{"ids": ["1"], "name": "旁边的参照"}],
+        needsReference=True,
+        mask="blur",
+    )
+    result = validate_advice(turn, advice, "external")
+    assert result.status == "clarify" and result.needsReference and result.question
+    assert not result.groups and result.mask is None and result.action is None
+
+    data["reference"]["id"] = "another-document"
+    assert client.post("/analyze", json=data).status_code == 422
+
+
 def test_scope_and_region_are_independent(client):
     data = example("屏蔽所有视频播放页面的点赞按钮，不要影响评论区的点赞。", "点赞", "点赞", "点赞")
     data["elements"][0]["region"] = "首页 / 视频操作栏"
@@ -111,7 +160,7 @@ def test_scope_and_region_are_independent(client):
 
 def page_sections(intent="屏蔽顶部导航"):
     data = example(intent, "全站工具", "登录", "分类标签栏", "侧边菜单", "登录")
-    data["url"] = data["snapshot"]["url"] = "https://catalog.example.org/"
+    data["url"] = "https://catalog.example.org/"
     header, sign_in, tabs, sidebar, other = data["elements"]
     header.update(kind="region", role="banner", rect={"x": 0, "y": 0, "width": 930, "height": 56})
     sign_in.update(parentId="0", region="全站工具")
@@ -152,7 +201,7 @@ def test_region_and_child_are_separate_choices(client):
 )
 def test_card_block_uses_one_region_with_the_requested_side_and_count(client, intent, expected):
     data = example(intent, "轮播图", "左侧大图右边的 6 张卡片", "右侧大图左边的 4 张卡片", "视频")
-    data["url"] = data["snapshot"]["url"] = "https://catalog.example.org/"
+    data["url"] = "https://catalog.example.org/"
     hero, right, left, video = data["elements"]
     hero.update(kind="region", role="region")
     right.update(kind="region", role="group", context="组合区域 · 大图右侧 · 2 行 × 3 列")
@@ -288,7 +337,7 @@ def test_configure_rejects_bad_input_without_echoing_page_data(client):
         {"draft": evidence["draft"] | {"activeIndex": 2}},
         {"elements": evidence["elements"] * 2},
         {"elements": [evidence["elements"][0] | {"id": str(i)} for i in range(301)]},
-        {"candidates": [{"name": "x", "fingerprint": {}}]},
+        {"selection": evidence["elements"][0] | {"id": "missing"}},
     ]
     for invalid in bad_inputs:
         response = client.post("/analyze", json=evidence | invalid)
@@ -315,11 +364,3 @@ def test_advice_cannot_apply_stale_or_ambiguous_mutations():
     model.question = "需要保留收藏吗？"
     safe = validate_advice(config, model, "external")
     assert safe.status == "clarify" and not safe.groups and safe.mask is None
-
-
-def test_compound_conditions_have_no_nested_or_unbounded_clauses():
-    comparison = {"css": ".count", "op": "gte", "value": "1"}
-    Condition.model_validate(comparison | {"and": [comparison] * 3})
-    for invalid in [[comparison] * 4, [comparison | {"and": []}]]:
-        with pytest.raises(ValidationError):
-            Condition.model_validate(comparison | {"and": invalid})

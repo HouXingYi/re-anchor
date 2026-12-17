@@ -154,6 +154,55 @@ test('排除同一行的子区域、其他框架和侧栏', () => {
   for (const extra of [search, row('q_1', 'tablist', 58), row('p_4', 'navigation', 56, 240, 960)])
     assert.equal(clarifyRows(request, [header, extra], guess), guess)
 })
+
+test('只发送重新发现的点选线索，多个独立目标不进入本轮草稿', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  const url = 'https://example.org/'
+  const layerId = 'original-layer'
+  const selection = { id: filter.id, name: filter.name, role: filter.role, rect: filter.rect }
+  const page = {
+    wc: { getURL: () => url, isDestroyed: () => false },
+    main: { tab: 4, frame: 0, documentEpoch: 'current' },
+    command: async (method, input) => {
+      assert.equal(method, 'capture.discover')
+      assert.equal(input.id, layerId)
+      return { elements: nodes, truncated: false, selection }
+    },
+    viewport: async () => ({ toJPEG: () => Buffer.from('example') }),
+  }
+  global.fetch = async (_url, request) => {
+    const payload = JSON.parse(request.body)
+    assert.equal(payload.singleTarget, true)
+    assert.deepEqual(payload.selection, selection)
+    assert.equal('selectedLayerId' in payload, false)
+    assert.equal('verifiedLayerId' in payload, false)
+    return Response.json({
+      status: 'found',
+      source: 'external',
+      groups: [
+        { name: '分类栏', ids: [filter.id] },
+        { name: '搜索框', ids: [search.id] },
+      ],
+    })
+  }
+  const advice = await assist(
+    page,
+    {
+      intent: '屏蔽分类栏和搜索框',
+      url,
+      selectedLayerId: layerId,
+      verifiedLayerId: layerId,
+      singleTarget: true,
+    },
+    () => true,
+  )
+  assert.equal(advice.status, 'clarify')
+  assert.deepEqual(advice.picks, [])
+})
+
 test('只对同一组中有共同上级的异类控件检查整区', () => {
   const elements = [filter, category, { ...category, id: 'p_7', role: 'link' }]
   const group = { name: '导航栏', ids: ['p_4', 'p_7'] }
@@ -168,4 +217,131 @@ test('只对同一组中有共同上级的异类控件检查整区', () => {
     ),
     undefined,
   )
+})
+
+test('参考和当前草稿独立核验，继续原意图且仅解析助手选定的范围', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  const url = 'https://example.org/'
+  const intent = '屏蔽这组的前两个卡位'
+  const layerId = 'current-layer'
+  const referenceId = 'sample-layer'
+  const { id, name, role, rect } = category
+  const reference = { id, name, role, rect }
+  const groups = [{ name: '前两个卡位', ids: [header.id, filter.id] }]
+  let discovered = true
+  let referenceMoved = false
+  let requests = 0
+  let resolutions = 0
+  const page = {
+    wc: { getURL: () => url, isDestroyed: () => false },
+    main: { tab: 4, frame: 0, documentEpoch: 'current' },
+    command: async (method, input) => {
+      if (method === 'capture.discover') {
+        assert.equal(input.id, layerId)
+        assert.equal(input.referenceId, referenceId)
+        return { elements: nodes, truncated: false, reference: discovered ? reference : undefined }
+      }
+      assert.equal(method, 'capture.resolve')
+      assert.deepEqual(input, { groups, intent, selectedLayerId: layerId, referenceId })
+      if (referenceMoved) throw Error('STALE_REFERENCE')
+      resolutions++
+      return { picks: [{ ids: groups[0].ids }], unresolved: [] }
+    },
+    viewport: async () => ({ toJPEG: () => Buffer.from('example') }),
+  }
+  global.fetch = async (_url, request) => {
+    requests++
+    const payload = JSON.parse(request.body)
+    assert.deepEqual(payload.reference, reference)
+    assert.equal(payload.intent, intent)
+    assert.equal('referenceId' in payload, false)
+    assert.equal('layerId' in payload.reference, false)
+    if (requests === 1)
+      return Response.json({
+        status: 'clarify',
+        source: 'external',
+        needsReference: true,
+        groups: [],
+      })
+    return Response.json({ status: 'found', source: 'external', groups, action: 'replace' })
+  }
+  const input = {
+    url,
+    intent,
+    singleTarget: true,
+    draft: { activeIndex: 0, targets: [{ fingerprint: {} }] },
+    selectedLayerId: layerId,
+    verifiedLayerId: layerId,
+    reference: { layerId: referenceId },
+  }
+  const clarification = await assist(page, input, () => true)
+  assert.equal(clarification.needsReference, true)
+  assert.deepEqual(clarification.picks, [])
+  assert.equal(resolutions, 0)
+  assert.deepEqual((await assist(page, input, () => true)).picks, [{ ids: groups[0].ids }])
+  assert.equal(resolutions, 1)
+
+  referenceMoved = true
+  const moved = await assist(page, input, () => true)
+  assert.equal(moved.needsReference, true)
+  assert.deepEqual(moved.picks, [])
+  assert.equal(resolutions, 1)
+
+  discovered = false
+  const stale = await assist(page, input, () => true)
+  assert.equal(stale.needsReference, true)
+  assert.deepEqual(stale.picks, [])
+  assert.equal(requests, 3)
+  assert.equal(resolutions, 1)
+})
+
+test('收起的悬浮参考使用已核验的现场，保留有界索引和当前点选', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  const url = 'https://example.org/'
+  const child = { ...category, parentId: filter.id }
+  const elements = [
+    child,
+    ...Array.from({ length: 298 }, (_, i) => ({ ...header, id: `p_x${i}` })),
+    filter,
+  ]
+  const popup = { ...header, id: 'p_popup', name: '发布工具' }
+  const viewport = 'data:image/jpeg;base64,at-pick-time'
+  const page = {
+    wc: { getURL: () => url, isDestroyed: () => false },
+    main: { tab: 4, frame: 0, documentEpoch: 'current' },
+    attested: async (id) => {
+      assert.equal(id, popup.id)
+      return { snapshot: { viewport }, selection: popup, visible: false }
+    },
+    command: async (method, input) => {
+      assert.equal(method, 'capture.discover')
+      assert.equal(input.referenceId, undefined)
+      return { elements, truncated: false, selection: child }
+    },
+    viewport: async () => assert.fail('use the verified open-popup screenshot'),
+  }
+  global.fetch = async (_url, request) => {
+    const payload = JSON.parse(request.body)
+    assert.equal(payload.selection.id, child.id)
+    assert.equal(payload.reference.id, popup.id)
+    assert.equal(payload.reference.evidenceId, undefined)
+    assert.equal(payload.snapshot.viewport, viewport)
+    assert.equal(payload.elements.length, 300)
+    assert.equal(payload.truncated, true)
+    assert.ok(payload.elements.some(({ id }) => id === filter.id))
+    assert.ok(payload.elements.some(({ id }) => id === popup.id))
+    return Response.json({ status: 'clarify', source: 'external', groups: [] })
+  }
+  const result = await assist(
+    page,
+    { url, intent: '屏蔽发布工具旁边的链接', reference: { evidenceId: popup.id } },
+    () => true,
+  )
+  assert.deepEqual(result.picks, [])
 })

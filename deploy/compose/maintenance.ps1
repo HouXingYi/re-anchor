@@ -42,8 +42,8 @@ function Get-Inventory {
     param([string]$SchemaVersion)
     $counts = [ordered]@{}
     $tables = $BusinessTables
-    if ($SchemaVersion -in @('6','7')) { $tables += 'app_user' }
-    if ($SchemaVersion -eq '7') { $tables += 'bookmark' }
+    if ($SchemaVersion -in @('6','7','8')) { $tables += 'app_user' }
+    if ($SchemaVersion -in @('7','8')) { $tables += 'bookmark' }
     foreach ($table in $tables) {
         $counts[$table] = Get-Scalar ('SELECT COUNT(*) FROM ' + $table)
     }
@@ -67,15 +67,15 @@ function Test-Batch {
     $manifest = Join-Path $Folder 'manifest.json'
     $null = Get-FileDigest $manifest
     $batch = Get-Content -Raw -LiteralPath $manifest -Encoding UTF8 | ConvertFrom-Json
-    if ($batch.format -ne 2 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -cnotin @('5','6','7') -or
+    if ($batch.format -ne 2 -or $batch.database -cne 're_anchor' -or $batch.schemaVersion -cnotin @('5','6','7','8') -or
         $batch.dumpSha256 -cnotmatch '^[a-f0-9]{64}$' -or
         (Get-FileDigest (Join-Path $Folder 're_anchor.sql')) -cne $batch.dumpSha256) { throw 'Invalid manifest or SQL checksum.' }
     foreach ($service in 'server','db','agent') {
         if ($batch.images.$service.id -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'Invalid image inventory.' }
     }
     $tables = $BusinessTables
-    if ($batch.schemaVersion -in @('6','7')) { $tables += 'app_user' }
-    if ($batch.schemaVersion -eq '7') { $tables += 'bookmark' }
+    if ($batch.schemaVersion -in @('6','7','8')) { $tables += 'app_user' }
+    if ($batch.schemaVersion -in @('7','8')) { $tables += 'bookmark' }
     foreach ($table in $tables) {
         if ($batch.counts.$table -notmatch '^[0-9]+$') { throw 'Invalid table row count in manifest.' }
     }

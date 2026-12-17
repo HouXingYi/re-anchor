@@ -66,30 +66,16 @@
 .nav nav button:disabled {
   color: #a0aaba;
 }
-.nav sup {
-  font-size: 11px;
-  line-height: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: #ffeae6;
-  color: #c2462c;
-}
 .nav-tools {
   display: flex;
   align-items: center;
   gap: 9px;
   margin-left: auto;
 }
-.environment {
-  width: clamp(135px, 11vw, 190px);
-}
-.environment .ant-select-prefix,
-.toolbar svg,
-.lab-nav .ant-input-prefix {
+.toolbar svg {
   color: #607189;
 }
-.workspace,
-.lab {
+.workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(350px, 28.4vw, 444px);
   gap: 12px;
@@ -100,10 +86,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .browser,
-.panel,
-.lab-nav,
-.lab-content,
-.lab-fixture {
+.panel {
   background: white;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -127,12 +110,6 @@
   flex-shrink: 0;
   width: 30px;
   height: 32px;
-}
-.toolbar .ant-btn.fixture-link {
-  width: auto;
-  padding: 0 8px;
-  color: var(--blue);
-  font-size: 12px;
 }
 .toolbar .address {
   flex: 1;

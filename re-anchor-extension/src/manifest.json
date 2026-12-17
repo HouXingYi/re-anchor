@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Re:Anchor 页面助手",
   "version": "0.3.0",
-  "description": "采集元素指纹和页面快照，实时执行访问策略并在本地验证修复方案。",
+  "description": "采集元素指纹与页面快照、预览屏蔽效果，在页面变化时实时更新屏蔽。",
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "worker.js"

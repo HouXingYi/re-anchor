@@ -12,15 +12,15 @@ export type Outcome = {
   reason: string
   content: string
   note?: string
-  failed?: boolean
   correction?: Correction
   choices?: TargetChoice[]
   directChoice?: boolean
+  canPickReference?: boolean
   accepted?: Board
 }
 
 function rejected(reason: string, detail = reason): Outcome {
-  return { verdict: 'rejected', reason, content: '未修改草稿。' + detail, failed: true }
+  return { verdict: 'rejected', reason, content: '未修改草稿。' + detail }
 }
 
 // The probes are strings only. No navigation and no network request.
@@ -61,15 +61,35 @@ function unresolved(result: ConfigResult) {
     : ''
 }
 
+export function roundAdvice(board: Board, answer: ConfigResult): ConfigResult {
+  if (
+    board.targets.length !== 1 ||
+    answer.status !== 'found' ||
+    !answer.picks.length ||
+    (answer.action && answer.action !== 'append' && answer.action !== 'replace')
+  )
+    return answer
+  return {
+    ...answer,
+    action: 'replace',
+    indices: answer.indices?.length === 1 && answer.indices[0] === 0 ? undefined : answer.indices,
+    reason:
+      answer.action === 'replace' ? answer.reason : '已重新定位当前目标，请核对页面上的高亮范围。',
+  }
+}
+
 // Never apply a generated edit until both URL and target checks have passed.
 export function inspectAdvice(
   before: Board,
-  result: ConfigResult,
+  answer: ConfigResult,
   url: string,
   intent: string,
 ): Proposal | Outcome {
+  const result = roundAdvice(before, answer)
   if (result.status === 'clarify' || result.status === 'absent') {
     const reason = result.status === 'clarify' ? '需要补充说明。' : '当前页面未找到目标。'
+    const canPickReference =
+      result.status === 'clarify' && (result.needsReference ?? !!result.choices?.length)
     if (result.status === 'clarify' && result.choices && result.choices.length >= 2) {
       return {
         verdict: 'skipped',
@@ -77,6 +97,7 @@ export function inspectAdvice(
         content: result.question || '你想屏蔽哪一处？',
         choices: result.choices,
         directChoice: result.directChoice,
+        ...(canPickReference && { canPickReference }),
       }
     }
     return {
@@ -84,7 +105,7 @@ export function inspectAdvice(
       reason,
       content: [result.reason, result.question].filter(Boolean).join('\n') || reason,
       note: '草稿保持不变。',
-      failed: true,
+      ...(canPickReference && { canPickReference }),
     }
   }
   if (result.pattern != null) {
@@ -99,6 +120,31 @@ export function inspectAdvice(
       correction: selectionFailure(result),
     }
   }
+  if (
+    before.targets.length &&
+    result.status === 'found' &&
+    /^(?:请|请帮我|帮我)?\s*(?:再加|另加|再添加|另外添加|另新增|另行添加|追加|新增|再屏蔽)(?!\s*(?:一个|一项|一条)?(?:匹配条件|出现条件|条件|范围))/u.test(
+      intent,
+    )
+  )
+    return {
+      verdict: 'skipped',
+      reason: '本轮已在配置一个目标。',
+      content: '请先将当前目标加入采集清单或直接保存，再开始下一轮。',
+    }
+  if (result.fragmented) {
+    return {
+      ...rejected(
+        '无法核验整块范围。',
+        '目前只定位到区内的几个控件。请用「选择层级」核对整块范围。',
+      ),
+      correction: selectionFailure(result),
+    }
+  }
+  if (result.picks.length && result.unresolved.length)
+    return rejected('目标范围核验不完整。', resolutionMessage(result))
+  if (result.picks.length > 1)
+    return rejected('每轮只能配置一个屏蔽目标。', '请说明这一轮要先配置哪一个目标。')
   let next
   try {
     next = applyAdvice(before, result)
@@ -107,10 +153,10 @@ export function inspectAdvice(
   }
   if (!result.pattern && next.targets.length && !testPattern(next.route.pattern, url).matches)
     return rejected('原草稿的网址规则未覆盖当前页面。请先还原网址或说明要修改的网址范围。')
+  if (next.targets.length > 1) return rejected('每轮只能配置一个屏蔽目标。')
   if (dequal(before, next)) {
     const reason = '当前草稿没有变化。'
-    const explaining =
-      !result.pattern && !result.mask && !result.appearance && result.status === 'update'
+    const explaining = !result.pattern && !result.mask && result.status === 'update'
     return {
       verdict: 'skipped',
       reason,
@@ -161,7 +207,6 @@ export function reviewTargets(
     verdict: 'accepted',
     reason,
     accepted: next,
-    failed: partial,
     content: partial || !result.reason ? reason : result.reason,
     note: describe(proposal),
   }

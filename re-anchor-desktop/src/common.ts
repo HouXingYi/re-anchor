@@ -1,12 +1,16 @@
-import type { TraceEntry } from '../../contracts/policy'
-import { decodeTrace, traces } from './ai-traces'
+import {
+  beginAnalysis,
+  decodeReceipt,
+  logAnalysis,
+  type AnalysisCall,
+} from './analysis-diagnostics'
 import { modelFailure } from './model-failure'
 import { send } from './account'
 import { join } from 'node:path'
 export const appId = 'io.reanchor.desktop'
 export const root = join(__dirname, '..', '..')
 export type Input = Record<string, any>
-export type Space = 'browse' | 'policies' | 'healing' | 'testing'
+export type Space = 'browse' | 'policies'
 export type Emit = (type: string, payload: unknown) => void
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -25,17 +29,13 @@ const apiMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 const allowedResources = new Set([
   'health',
   'capabilities',
-  'environments',
+  'workspace',
   'bookmarks',
   'studio',
   'policies',
   'rules',
   'targets',
-  'reports',
-  'cases',
   'captures',
-  'analyze',
-  'todos',
 ])
 
 export function exposedPath(path: string, method: string) {
@@ -53,10 +53,9 @@ export async function api(
   path: string,
   method = 'GET',
   body?: unknown,
-  trace?: TraceEntry,
+  call?: AnalysisCall,
 ): Promise<any> {
-  const entry =
-    path === '/analyze' ? (trace ?? traces.begin((body as Input)?.operation)) : undefined
+  const entry = path === '/analyze' ? (call ?? beginAnalysis()) : undefined
   let response: Response | undefined
   let code: string | undefined
   try {
@@ -67,7 +66,15 @@ export async function api(
     if (!response.ok)
       throw Error(result?.message || result?.code || '服务请求失败 ' + response.status)
     if (entry) {
-      await traces.finish(entry, decodeTrace(response.headers.get('x-ra-trace')))
+      logAnalysis(entry.id, {
+        phase: 'response',
+        status: response.status,
+        result: ['found', 'absent', 'clarify', 'update'].includes(result?.status)
+          ? result.status
+          : undefined,
+        groups: Array.isArray(result?.groups) ? result.groups.length : undefined,
+        elapsedMs: Math.round(performance.now() - entry.start),
+      })
       return { ...result, traceId: entry.id }
     }
     return result
@@ -78,9 +85,15 @@ export async function api(
         : response.ok
           ? '业务服务的响应无法解析'
           : '分析请求失败（HTTP ' + response.status + '）'
-      const receipt = decodeTrace(response?.headers.get('x-ra-trace') ?? null)
+      const receipt = decodeReceipt(response?.headers.get('x-ra-trace') ?? null)
       const explanation = modelFailure(receipt, code)
-      await traces.finish(entry, receipt, explanation ?? reason)
+      entry.failure = explanation ?? reason
+      logAnalysis(entry.id, {
+        phase: 'failure',
+        status: response?.status,
+        ...receipt,
+        elapsedMs: Math.round(performance.now() - entry.start),
+      })
       if (explanation) throw Error(explanation)
     }
     throw e

@@ -81,7 +81,7 @@ def network(tmp_path, monkeypatch):
             "operation": "configure",
             "intent": "private-input",
             "url": "https://example.org/",
-            "snapshot": {"url": "https://example.org/", "html": ""},
+            "snapshot": {},
             "elements": [],
         }
         result = TestClient(app).post("/analyze", json=data)

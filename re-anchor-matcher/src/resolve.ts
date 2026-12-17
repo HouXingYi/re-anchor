@@ -1,9 +1,10 @@
 import { candidateSearch, querySelectors } from './candidates.js'
-import { walkRoots } from './dom.js'
+import { visible, walkRoots } from './dom.js'
 import { resolveArea, resolveUnits } from './scope.js'
 import { decide, type Rank } from './scoring.js'
 import { conditionMatches } from './selection.js'
 import { resolveLayoutGroup } from './layout.js'
+import { isExcludedPopupSurface, isPopupPanel, locatePopup, popupBounds } from './popup.js'
 import type { RowCache } from './row-cache.js'
 import type {
   Decision,
@@ -69,6 +70,7 @@ export function evaluate(input: Evaluation) {
   const start = performance.now()
   const { plan, base, mode, epoch, revision, reference, eventTarget, cache } = input
   const { root, roots, error, index } = walkRoots(plan, base)
+  const popupSources: Element[] = []
   const result: MatchResult = {
     decision: 'waiting',
     source: 'none',
@@ -84,14 +86,31 @@ export function evaluate(input: Evaluation) {
     result.decision = decision
     if (reasonCode) result.reasonCode = reasonCode
     result.elapsedMs = performance.now() - start
-    return { result, roots }
+    return { result, roots, popupSources }
   }
   if (!root) {
     result.conflicts.push({ reasonCode: error!, rootHop: index })
     return finish(error === 'AMBIGUOUS_ROOT' ? 'uncertain' : 'unavailable', error)
   }
 
-  const raw = eventTarget || cache ? undefined : querySelectors(root, plan.bundle.target.css)
+  const popup = plan.bundle.target.popup
+  let popupPanel: Element | undefined
+  if (popup) {
+    const { trigger, panel, container, reason } = locatePopup(root, popup, plan.bundle.region!.css)
+    if (trigger) popupSources.push(trigger)
+    if (panel) popupSources.push(panel)
+    if (container) popupSources.push(container)
+    if (reason) return finish(reason === 'POPUP_CLOSED' ? 'waiting' : 'uncertain', reason)
+    if (trigger && isExcludedPopupSurface(trigger)) return finish('uncertain', 'POPUP_UNSAFE')
+    if (!panel || !visible(panel) || (panel.ownerDocument.defaultView && !popupBounds(panel)))
+      return finish('waiting', 'POPUP_CLOSED')
+    if (!isPopupPanel(panel)) return finish('uncertain', 'POPUP_UNSAFE')
+    popupPanel = panel
+  }
+  const selectors = plan.bundle.target.css
+  const raw = eventTarget || cache ? undefined : querySelectors(popupPanel ?? root, selectors)
+  if (raw && popupPanel && selectors.some((selector) => popupPanel!.matches(selector)))
+    raw.add(popupPanel)
   const evidence: VerificationEvidence = {
     rawCount: raw?.size ?? 0,
     unitCount: null,
@@ -105,15 +124,17 @@ export function evaluate(input: Evaluation) {
     return raw.size ? finish('matched') : finish('mismatch', 'ZERO_MATCH')
   }
 
-  const areaResult = resolveArea(root, plan.bundle, mode === 'live')
+  const areaResult = resolveArea(root, plan.bundle, mode === 'live', popupPanel)
   if ('decision' in areaResult) return finish(areaResult.decision, areaResult.reasonCode)
   const { area } = areaResult
   if (mode !== 'live') result.verification = evidence
   const layout = plan.bundle.target.layoutGroup
+  const take = plan.bundle.target.take
   const members = layout && resolveLayoutGroup(area as Element, layout)
   if (layout && !members) return finish('mismatch', 'LAYOUT_CHANGED')
   const reusable = cache?.enter(area) ? cache : undefined
-  const units = resolveUnits(area, plan.bundle, evidence, reference, eventTarget)
+  // A click on the third row must be checked against the same first rows as a full query.
+  const units = resolveUnits(area, plan.bundle, evidence, reference, take ? undefined : eventTarget)
   if ('decision' in units) return finish(units.decision, units.reasonCode)
 
   const budget = eventTarget ? EVENT_SEARCH_LIMIT : QUERY_SEARCH_LIMIT
@@ -139,6 +160,10 @@ export function evaluate(input: Evaluation) {
     let ranked = rankRow(boundary)
     if (!ranked) return finish('uncertain', 'BUDGET_EXCEEDED')
     const { bundle } = plan
+    if (!bundle.units && take)
+      ranked = ranked
+        .sort((a, b) => (a.item.compareDocumentPosition(b.item) & 4 ? -1 : 1))
+        .slice(0, take)
     if (!bundle.units && bundle.mode === 'position') {
       ranked = ranked
         .sort((a, b) => (a.item.compareDocumentPosition(b.item) & 4 ? -1 : 1))
@@ -166,6 +191,15 @@ export function evaluate(input: Evaluation) {
     }
   }
 
+  if (
+    take &&
+    (ambiguous || !units.complete || result.conflicts.length || result.targets.length !== take)
+  ) {
+    result.targets = []
+    if (ambiguous) return finish('uncertain', 'AMBIGUOUS')
+    if (!units.complete) return finish('uncertain', 'COVERAGE_UNPROVEN')
+    return finish('mismatch', result.conflicts[0]?.reasonCode ?? 'TARGET_MISSING')
+  }
   if (result.targets.length) result.source = fallbackUsed ? 'local' : 'direct'
   if (ambiguous) return finish('uncertain', 'AMBIGUOUS')
   if (!units.complete) return finish('uncertain', 'COVERAGE_UNPROVEN')

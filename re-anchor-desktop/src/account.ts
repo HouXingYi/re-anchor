@@ -2,9 +2,7 @@ import { app, safeStorage } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { traces } from './ai-traces'
 
 type User = { id: string; name: string }
 type Login = { user: User; token: string; scope: string }
@@ -37,7 +35,7 @@ const configuredOrigin = () => (origin ??= readOrigin())
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 export function accountScope(origin: string, key: string) {
-  // Keep the original browser sessions and AI history for the migrated local owner only.
+  // Keep the original browser sessions for the migrated local owner only.
   if (origin === 'http://127.0.0.1:18080' && key === 'local') return ''
   return digest(origin + '/' + key)
 }
@@ -100,7 +98,6 @@ function sessionPath() {
 function forget() {
   rmSync(sessionPath(), { force: true })
   active = undefined
-  traces.reset()
 }
 
 export async function encryptedStorage() {
@@ -117,9 +114,6 @@ async function establish(response: Response, existing?: string) {
   const token = existing || result.token
   if (!token || !id || !name) throw Error('登录信息不完整，请检查服务版本')
   const scope = accountScope(configuredOrigin(), id)
-  const dir = join(app.getPath('userData'), scope)
-  await mkdir(dir, { recursive: true })
-  await traces.open(dir)
   if (!existing && (await encryptedStorage())) {
     writeFileSync(sessionPath(), await safeStorage.encryptStringAsync(token), { mode: 0o600 })
   }

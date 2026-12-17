@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { GripHorizontal } from 'lucide-react'
 
-const defaultShare = 58
+const defaultShare = 43
 
 export function Split({
   collapsed,
@@ -22,12 +22,12 @@ export function Split({
       className="cap-split"
       ref={root}
       style={{
-        gridTemplateRows:
-          (collapsed ? 'auto' : 'minmax(78px, min(' + share + '%, 100% - 194px))') +
-          ' 12px minmax(0,1fr)',
+        gridTemplateRows: collapsed
+          ? 'minmax(0, 1fr) 12px auto'
+          : 'minmax(150px, min(' + share + '%, 100% - 125px)) 12px minmax(0, 1fr)',
       }}
     >
-      <div className="cap-settings">{settings}</div>
+      {children}
       <div
         className="cap-drag"
         role="separator"
@@ -58,7 +58,7 @@ export function Split({
       >
         <GripHorizontal size={16} />
       </div>
-      {children}
+      <div className="cap-settings">{settings}</div>
     </div>
   )
 }
