@@ -1,8 +1,24 @@
+/**
+ * @file AI 辅助采集编排、行级澄清降级与防脏核验单元测试（Node `node:test`）。
+ *
+ * 【本文件职责】
+ * 围绕 `clarifyRows()`、`fragmentedRegion()` 与 `assist()` 验证 AI 辅助主链路的全部核心守卫：
+ * 1. 顶部多排导航栏模糊描述与二级导航限定时的行级澄清逻辑；
+ * 2. 模型调用失败时仅针对符合条件的当前页给出本地行级候选，绝不自动改草稿或跨页回写；
+ * 3. 模型等待期间同一文档重连握手可放行，而 `documentEpoch` 变更或切换标签页必须拦截拒绝；
+ * 4. 过滤搜索子区域/跨框架/侧边栏干扰项、单目标模式下多分组转澄清、碎片化公共容器检测；
+ * 5. 参考元素与当前草稿的独立核验（含 `STALE_REFERENCE` 退回重新点选），以及收起悬浮参考的 300 元素预算与祖先链保全。
+ *
+ * 【在测试链路中的上下游位置】
+ * - 运行环境：Node.js 单元测试进程（`pnpm --filter @re-anchor/desktop run test`）。
+ * - 被测产物：`dist/ai/row-choices.js`（源自 `src/ai/row-choices.ts`）与 `dist/ai/configure.js`（源自 `src/ai/configure.ts`）。
+ */
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { clarifyRows } = require('../dist/row-choices')
-const { fragmentedRegion, assist } = require('../dist/configure')
+const { clarifyRows } = require('../dist/ai/row-choices')
+const { fragmentedRegion, assist } = require('../dist/ai/configure')
 
+/** 构造用于测试的顶部横向区域索引节点。 */
 const row = (id, role, y, width = 890, x = 0) => ({
   kind: 'region',
   id,
@@ -28,6 +44,7 @@ const guess = {
   mask: 'blur',
   traceId: 'test',
 }
+
 test('模糊描述按行澄清，保留模型给出的有效选项和明确要求', () => {
   const result = clarifyRows(request, nodes, guess)
   assert.equal(result.status, 'clarify')
@@ -48,6 +65,7 @@ test('模糊描述按行澄清，保留模型给出的有效选项和明确要�
   for (const intent of ['屏蔽顶部搜索框', '屏蔽包含直播的导航栏'])
     assert.equal(clarifyRows({ intent }, nodes, guess), guess)
 })
+
 test('二级导航是对顶部导航的限定，误选两栏时先让用户核对', () => {
   const input = { intent: '屏蔽顶部导航 二级导航 有文字的部分' }
   const secondary = { ...guess, groups: [{ name: '分类', ids: [filter.id] }] }
@@ -58,6 +76,7 @@ test('二级导航是对顶部导航的限定，误选两栏时先让用户核�
   assert.equal(clarifyRows({ intent: '下面那排' }, nodes, guess).status, 'clarify')
   assert.equal(clarifyRows({ intent: '同时屏蔽一级和二级导航' }, nodes, both), both)
 })
+
 test('未收到模型回复时只展示来自当前页的本地候选，绝不自动修改或跨页选择', async (t) => {
   const original = global.fetch
   t.after(() => {
@@ -97,6 +116,7 @@ test('未收到模型回复时只展示来自当前页的本地候选，绝不�
     [header.id, filter.id],
   )
   assert.deepEqual(result.picks, [])
+  // 非纯位置类请求、已有草稿或纠偏请求不得触发本地降级，必须原样抛出模型错误。
   for (const other of [
     { ...input, intent: '设置为透明屏蔽' },
     { ...input, intent: '屏蔽表格第二行' },
@@ -107,6 +127,7 @@ test('未收到模型回复时只展示来自当前页的本地候选，绝不�
       assist(page, other, () => true),
       /Kimi/,
     )
+  // 若请求期间页面失活，必须在失败降级分支同样触发防脏校验拒绝。
   let active = true
   const fail = global.fetch
   global.fetch = async () => {
@@ -118,6 +139,7 @@ test('未收到模型回复时只展示来自当前页的本地候选，绝不�
     /页面已变化/,
   )
 })
+
 test('模型等待期间同一文档重新握手仍能核对，刷新或切换标签必须拒绝', async (t) => {
   const original = global.fetch
   t.after(() => {
@@ -150,6 +172,7 @@ test('模型等待期间同一文档重新握手仍能核对，刷新或切换�
   await assert.rejects(run({ documentEpoch: 'new' }), /页面已变化/)
   await assert.rejects(run({ tab: 9 }), /页面已变化/)
 })
+
 test('排除同一行的子区域、其他框架和侧栏', () => {
   for (const extra of [search, row('q_1', 'tablist', 58), row('p_4', 'navigation', 56, 240, 960)])
     assert.equal(clarifyRows(request, [header, extra], guess), guess)
@@ -332,6 +355,7 @@ test('收起的悬浮参考使用已核验的现场，保留有界索引和当�
     assert.equal(payload.reference.id, popup.id)
     assert.equal(payload.reference.evidenceId, undefined)
     assert.equal(payload.snapshot.viewport, viewport)
+    // 校验 300 上限截断时仍完整保留了当前点选的祖先链（filter）以及悬浮参考（popup）。
     assert.equal(payload.elements.length, 300)
     assert.equal(payload.truncated, true)
     assert.ok(payload.elements.some(({ id }) => id === filter.id))

@@ -8,6 +8,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+/**
+ * 【数据库迁移回归测试】在内存 H2（MySQL 兼容模式）中按版本分段演练 Flyway {@code V1 -> V4 -> V5 -> V7 -> V8(latest)} 升级路径。
+ *
+ * <p>核心验证点：
+ * <ol>
+ *   <li>升级至 V5 时一次性清理录屏时代的旧表和旧数据；</li>
+ *   <li>继续升级至 V6/V7/V8 时，V5 之后新建的策略、回执与实验样本完整保留并自动归属到 {@code local} 默认账号，
+ *       且为老用户补齐默认示例书签、初始化 {@code workspace_id = NULL}；</li>
+ *   <li>重复执行 {@code migrate()} 具备幂等性（不再重复运行任何迁移，已有策略完好无损）。</li>
+ * </ol>
+ */
 class PolicyMigrationTest {
     @Test
     void theResetOnlyRunsWhenUpgradingToPolicies() {
@@ -16,6 +27,7 @@ class PolicyMigrationTest {
         var migrations = Flyway.configure()
                 .dataSource(source)
                 .placeholders(Map.of("identifierType", "VARCHAR(96)", "jsonType", "VARCHAR(16777216)"));
+        // 阶段 1：先迁移到 V4 并构造旧架构（录屏时代）的脏数据
         migrations.target("4").load().migrate();
         var db = new JdbcTemplate(source);
         db.update("insert into environment values('legacy','old','partition','ACTIVE')");
@@ -30,6 +42,8 @@ class PolicyMigrationTest {
             values('stuck','old','legacy',1,'client',1,'manual','RUNNING',false,current_timestamp,'{}')
             """);
         db.update("update browser_control set active_run='stuck' where id=1");
+
+        // 阶段 2：升级到 V5，验证旧数据与废弃表被彻底清理
         var current = migrations.target("5").load();
         current.migrate();
         assertThat(db.queryForObject("select count(*) from environment", Integer.class))
@@ -50,6 +64,8 @@ class PolicyMigrationTest {
                             Integer.class,
                             removed))
                     .isZero();
+
+        // 阶段 3：在 V5 下写入新策略数据，再升级经 V7 到最新 V8，验证存量数据平稳迁移到 local 账号且幂等
         db.update("insert into environment values('new','new','partition','ACTIVE')");
         db.update("insert into access_policy(id,env_id,name) values('policy','new','Policy')");
         db.update(

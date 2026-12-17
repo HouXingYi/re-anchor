@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义右侧面板通用骨架样式，包括滚动容器、吸顶标题栏、状态指示点、内容单元（unit）、空态占位及候选/记录条目卡片。
+ * 在界面/业务链路中的位置：位于 src/styles/ 中层面板样式，被采集面板（capture.css）与策略管理页空态共同复用。
+ */
+
+/* === 面板滚动区、吸顶标题与状态指示器 === */
 .panel-body {
   height: 100%;
   overflow: auto;
@@ -34,6 +40,8 @@
   background: #e64b4b;
   box-shadow: 0 0 0 4px #feeaea;
 }
+
+/* === 面板内容单元与空态提示 === */
 .unit {
   display: flex;
   flex-direction: column;
@@ -83,6 +91,8 @@
   font-size: 12px;
   max-width: 240px;
 }
+
+/* === 建议条、候选项卡片与屏蔽意图记录 === */
 .suggestion,
 .candidate,
 .record {

@@ -1,14 +1,38 @@
+/**
+ * @fileoverview `@re-anchor/matcher` 端到端与契约测试套件。
+ *
+ * 本文件职责：
+ * - 基于 Node 内置 `node:test` 与 Playwright Chromium，将编译后的公开产物 `dist/index.js`
+ *   通过 esbuild 打包注入本地拦截的合成页面，端到端覆盖匹配引擎的全部公开行为与边界不变量：
+ *   - 编译器白名单、不可变性、模式切换规整与 CSS 属性词法依赖提取；
+ *   - 四种匹配模式（`specific`/`position`/`many`/`condition`）、多条件同行交集与 `take` 全量守卫；
+ *   - 相邻矩形网格布局组（`layoutGroup`）与悬浮面板（`popup`：容器/idref/popover/裁剪边界/安全面）；
+ *   - 同构区域标题消歧（`region.heading`）、行缓存失效与事件捕获同步复核（`checkTarget`）；
+ *   - L0 直接命中、L1 局部恢复与剪枝预算、证据分组防重复计分、并列歧义、跨 Open/Closed Shadow DOM
+ *     以及原生 `<label>` / ARIA 无障碍名称与多值角色解析。
+ *
+ * 在匹配引擎链路中的上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/matcher run test` 驱动（先 `tsc` 构建，再运行本测试集）。
+ * - 下游：仅通过 `../dist/index.js` 验证公开 API 与打包产物，确保目录重构后对外契约完全一致。
+ */
+
 import { test, after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { matcher, sdkVersion } from '../dist/index.js'
 
+/** 测试页面统一的模拟源站，所有用例通过 `page.route` 离线拦截响应 */
 const origin = 'http://127.0.0.1:48120'
+/** 默认合成列表的三条业务行键 */
 const rows = ['01', '02', '03']
+/** 标准编辑按钮片段（同时具备 role=button、name=编辑、data-op=edit 三类证据） */
 const edit = '<button class="edit" data-op="edit"><span>编辑</span></button>'
+/** 生成带业务键的单行 HTML 片段 */
 const row = (id) => '<article class="row" data-key="' + id + '">' + edit + '</article>'
+/** 默认三行商品/订单列表区域 HTML */
 const section = '<section>' + rows.map(row).join('') + '</section>'
+/** 多数测试用例复用的标准 `onePerUnit` 基准指纹配置 */
 const fp = {
   schemaVersion: 1,
   enginePolicy: 'dom-v1',
@@ -34,7 +58,10 @@ const fp = {
     coverage: 'eachUnit',
   },
 }
+/** 全局共享的 Playwright 浏览器实例与 esbuild 打包后的浏览器端 SDK 脚本 */
 let browser, script
+
+/** 验证 `layoutDescendant` 仅排除无布局框的后代（hidden/display:none），透明或 aria-hidden 控件仍会触发排除 */
 test('布局后代检查排除无布局框的控件，透明控件仍参与判断，编译器收集相关属性', async (t) => {
   const rule = { kind: 'layoutDescendant', css: 'input[type=file][data-upload]' }
   const config = { ...fp, target: { ...fp.target, exclude: [rule] } }
@@ -61,6 +88,7 @@ test('布局后代检查排除无布局框的控件，透明控件仍参与判�
   assert.deepEqual(results, [false, false, true, false])
 })
 
+/** 验证 `specific`/`position`/`many`/`condition` 在同一行集合上的行为差异、换序联动及歧义/非法条件拒绝 */
 test('四种匹配模式共用行边界，位置随换序移动，条件排除缺失与歧义值', async (t) => {
   const page = await fixture(t)
   const results = await page.evaluate(async () => {
@@ -115,6 +143,7 @@ test('四种匹配模式共用行边界，位置随换序移动，条件排除�
   )
 })
 
+/** 验证复合条件 `and` 的同行交集求值、额外属性观察依赖采集，以及编译器对嵌套/超量/非法运算符的拦截 */
 test('多条件仅在同一行求交集，额外属性纳入观察，拒绝嵌套和超量条件', async (t) => {
   const extra = { css: ':scope', attribute: 'data-department', op: 'equals', value: '运营' }
   const condition = { css: '.status', op: 'equals', value: '已启用', and: [extra] }
@@ -140,6 +169,7 @@ test('多条件仅在同一行求交集，额外属性纳入观察，拒绝嵌�
   assert.deepEqual(keys, [['03'], ['02', '03']])
 })
 
+/** 验证 `target.take` 绑定当前文档顺序、与事件复核 `checkTarget` 一致性，以及缺项时整体清空停止 */
 test('前两行绑定当前列表顺序，缺少应命中操作时整体停止', async (t) => {
   const config = { ...fp, mode: 'many', target: { ...fp.target, take: 2 } }
   assert.throws(() => matcher.compile({ ...config, region: undefined }), /INVALID_FINGERPRINT/)
@@ -169,6 +199,7 @@ test('前两行绑定当前列表顺序，缺少应命中操作时整体停止',
   })
 })
 
+/** 验证 `layoutGroup.cells` 精确卡位定位、跳过中间卡位时 `layoutBounds` 拒绝合并以及事件复核一致性 */
 test('组合区域精确匹配指定卡位，保留所选位置之间的独立项', async (t) => {
   const { units, ...base } = fp
   const group = {
@@ -240,6 +271,7 @@ test('组合区域精确匹配指定卡位，保留所选位置之间的独立�
   })
 })
 
+/** 验证条件模式依赖的自定义属性变动能及时驱动观察器在 `empty` 与 `matched` 之间切换 */
 test('条件字段属性变化触发观察器，无适用行时返回明确空集', async (t) => {
   const page = await fixture(t, section, {
     ...fp,
@@ -265,6 +297,7 @@ test('条件字段属性变化触发观察器，无适用行时返回明确空�
     ['empty', 0],
   ])
 })
+/** 测试套件启动钩子：用 esbuild 打包 `dist/index.js` 为浏览器 IIFE 并启动无头 Chromium */
 before(async () => {
   const built = await build({
     entryPoints: ['dist/index.js'],
@@ -277,7 +310,18 @@ before(async () => {
   script = built.outputFiles[0].text
   browser = await chromium.launch()
 })
+
+/** 测试套件收尾钩子：关闭共享浏览器实例 */
 after(async () => browser?.close())
+
+/**
+ * 为单个测试用例创建隔离页面，拦截 `/orders` 返回指定 HTML，注入打包后的 `sdk`，
+ * 并在页面全局挂载适配器 `window.a`、编译计划 `window.plan` 与便捷查询函数 `window.read`。
+ *
+ * @param t 当前 `node:test` 上下文（用于注册页面自动关闭）
+ * @param html 注入到 `<body>` 内的合成 DOM 片段
+ * @param config 默认编译并挂载到 `window.plan` 的指纹配置
+ */
 async function fixture(t, html = section, config = fp) {
   const page = await browser.newPage()
   t.after(() => page.close())
@@ -298,6 +342,7 @@ async function fixture(t, html = section, config = fp) {
   return page
 }
 
+/** 悬浮面板系列用例复用的基准指纹（采用 `container` 公共容器锚点关系） */
 const popupFingerprint = {
   schemaVersion: 1,
   enginePolicy: 'dom-v1',
@@ -315,6 +360,7 @@ const popupFingerprint = {
   verify: { ready: 'regionVisible', empty: 'reject', coverage: 'target' },
 }
 
+/** 验证悬浮规则通过边界指针/焦点监听捕获纯 CSS `:hover`/`:focus-within` 显隐，且不污染普通规则的观察行为 */
 test('悬浮规则在 CSS 悬停、焦点进入、关闭后重开时及时更新，普通规则仍沿用原有观察', async (t) => {
   const page = await fixture(
     t,
@@ -365,6 +411,7 @@ test('悬浮规则在 CSS 悬停、焦点进入、关闭后重开时及时更新
   assert.deepEqual(await page.evaluate(() => ordinary), [{ reason: 'REGION_HIDDEN', ids: [] }])
 })
 
+/** 验证 `popupBounds` 按外层滚动裁剪视口计算真实可见高度（长内容合法，过大的可见视口仍判 `POPUP_UNSAFE`） */
 test('长悬浮内容按实际滚动视口验证，过大的可见浮层仍拒绝', async (t) => {
   const page = await fixture(
     t,
@@ -395,6 +442,7 @@ test('长悬浮内容按实际滚动视口验证，过大的可见浮层仍拒�
   assert.equal(await page.evaluate(() => a.query(plan, 'verify').reasonCode), 'POPUP_UNSAFE')
 })
 
+/** 验证 `idref` 关系定位面板内单个控件，及锚点失配、重复面板、超大尺寸、敏感类名与密码框触发暂停 */
 test('浮层允许精确定位面板内单个控件，失去唯一锚点或变成敏感面板时暂停', async (t) => {
   const rule = {
     ...popupFingerprint,
@@ -468,6 +516,7 @@ test('浮层允许精确定位面板内单个控件，失去唯一锚点或变�
   })
 })
 
+/** 验证原生 HTML `popover` 通过 `toggle` 事件在无 DOM 变更时实时更新，且退订后不再接收回调 */
 test('原生 popover 在无 DOM 变更时跟踪 toggle，退订后停止跟踪', async (t) => {
   const page = await fixture(
     t,
@@ -499,6 +548,7 @@ test('原生 popover 在无 DOM 变更时跟踪 toggle，退订后停止跟踪',
   assert.deepEqual(observed, [0, 1, 0])
 })
 
+/** 验证 `region.heading` 全半角空白归一化、局部路径与可见性消歧，以及模块自身作为目标时的事件复核 */
 test('同构区域标题按可见性和局部路径精确核验，观察、预览及首击处理都检查区域自身', async (t) => {
   const config = {
     ...fp,
@@ -587,6 +637,7 @@ test('同构区域标题按可见性和局部路径精确核验，观察、预�
   await page.evaluate(() => stopWatching())
 })
 
+/** 验证启用 `RowCache` 时，同构区域标题互换导致 `area` 易主后能正确重置缓存并切换命中集合 */
 test('带有行缓存的同构区域标题变化后重建命中集合', async (t) => {
   const config = { ...fp, region: { ...fp.region, heading: { css: 'h2', equals: '待处理' } } }
   const panel = (name, id) => '<section><h2>' + name + '</h2>' + row(id) + '</section>'
@@ -605,6 +656,7 @@ test('带有行缓存的同构区域标题变化后重建命中集合', async (t
   await page.evaluate(() => stopWatching())
 })
 
+/** 验证 `visible` 特征同时排除 `hidden`、透明祖先（`opacity: 0`）与零尺寸元素，且与 `checkTarget` 一致 */
 test('可见入口组排除透明祖先、隐藏与零尺寸入口，实际事件检查与复核一致', async (t) => {
   const config = {
     ...fp,
@@ -631,6 +683,7 @@ test('可见入口组排除透明祖先、隐藏与零尺寸入口，实际事�
   assert.equal((await page.evaluate(() => read())).targets.length, 2)
 })
 
+/** 验证 L1 扫描利用硬性 `self` 约束收窄 500+ 链接页面的搜索预算，且在同一范围内出现新重复项时仍拒绝 */
 test('大型链接页的硬性 self 约束可收窄搜索预算，仍拒绝同一范围内的新歧义', async (t) => {
   const self = { kind: 'self', css: 'a[href="/selected"]' }
   const config = {
@@ -658,6 +711,7 @@ test('大型链接页的硬性 self 约束可收窄搜索预算，仍拒绝同�
   assert.notEqual((await page.evaluate(() => read())).decision, 'matched')
 })
 
+/** 验证 `compile` 深拷贝隔离、深度冻结不可变性，以及拒绝未知字段、非法版本/策略/权重/互斥覆盖配置 */
 test('编译产物不可变，禁止未知策略、可执行字段、非法规则与互斥身份', () => {
   const clone = structuredClone(fp)
   const plan = matcher.compile(clone)
@@ -681,6 +735,7 @@ test('编译产物不可变，禁止未知策略、可执行字段、非法规�
     )
 })
 
+/** 验证逐行覆盖、原始 CSS 证据计数、区域外/祖先硬排除、样式漂移触发 L1 局部恢复以及证据不足诊断 */
 test('逐行覆盖、CSS 原始证据、硬排除、样式漂移与同数误选', async (t) => {
   const page = await fixture(t, '<aside>' + edit + '</aside>' + section)
   const initial = await page.evaluate(() => read())
@@ -715,6 +770,7 @@ test('逐行覆盖、CSS 原始证据、硬排除、样式漂移与同数误选'
   assert.equal(insufficient.decision, 'mismatch')
 })
 
+/** 验证 `identity`（`unitKeyEquals`）在列表换序后保持 L1 跟踪，以及删除、虚拟列表缺行、重复键/缺失键判定 */
 test('指定对象换序、删除、重复键和缺失键均按原值判断', async (t) => {
   const config = structuredClone(fp)
   config.identity = { kind: 'unitKeyEquals', key: 'data-key', expected: '01' }
@@ -738,6 +794,7 @@ test('指定对象换序、删除、重复键和缺失键均按原值判断', as
   assert.equal((await page.evaluate(() => read())).reasonCode, 'IDENTITY_UNPROVEN')
 })
 
+/** 验证同源 `name`/`text` 仅计一组独立证据、`verify` 返回候选得分明细，以及领先差不足时拒绝并列歧义 */
 test('相同证据不得重复计分，验证返回候选得分，第一名与次名并列拒绝', async (t) => {
   const page = await fixture(t)
   const [same, verify] = await page.evaluate(async () => {
@@ -765,6 +822,7 @@ test('相同证据不得重复计分，验证返回候选得分，第一名与�
   assert.deepEqual(result.missingUnits, ['01'])
 })
 
+/** 验证区域未挂载（waiting）、`aria-busy`（NOT_READY）、无空态证据（uncertain）、可见空态（empty）、重名区域与非法 CSS 抛错 */
 test('区分未加载、无证据、明确空集、非法 CSS 和区域冲突', async (t) => {
   const page = await fixture(t, '')
   assert.equal((await page.evaluate(() => read())).decision, 'waiting')
@@ -788,6 +846,7 @@ test('区分未加载、无证据、明确空集、非法 CSS 和区域冲突', 
   )
 })
 
+/** 验证观察器增量 `Delta` 序列与退订释放、DOM 变更后首击 `checkTarget` 同步拦截，以及脱离节点引用解析为 `null` */
 test('增量订阅变更与退订，先于观察器投递同步拦截新行，失效引用不再解析', async (t) => {
   const page = await fixture(t, '<aside>' + edit + '</aside>' + section)
   const checks = await page.evaluate((html) => {
@@ -826,6 +885,7 @@ test('增量订阅变更与退订，先于观察器投递同步拦截新行，�
   assert.equal(await page.evaluate(() => changes.length), 4)
 })
 
+/** 验证多层嵌套 Open ShadowRoot 动态挂载与根重建的自动感知，以及遇到 Closed ShadowRoot 时报告 `unavailable` */
 test('双层 Open Shadow 动态挂载、根重建和 Closed Shadow 不可用', async (t) => {
   const config = structuredClone(fp)
   config.scope.roots = ['#outer', '#inner'].map((css) => ({ kind: 'openShadow', host: { css } }))
@@ -857,6 +917,7 @@ test('双层 Open Shadow 动态挂载、根重建和 Closed Shadow 不可用', a
   )
 })
 
+/** 验证无 `units` 约束的纯 `many` 模式仅核验 L0 直接命中且保持 `verification.unitCount === null` */
 test('无行约束的多项查询只核验直接候选，保留未证明覆盖的状态', async (t) => {
   const multiple = structuredClone(fp)
   delete multiple.units
@@ -871,6 +932,7 @@ test('无行约束的多项查询只核验直接候选，保留未证明覆盖�
   assert.equal(result.source, 'direct')
 })
 
+/** 验证区域祖先属性触发排除条件时 `RowCache` 整区失效，以及事件扫描超过 300 预算时保守返回 `uncertain` */
 test('观察缓存遇到上层排除条件变化时整区失效，事件预算耗尽时拒绝猜测', async (t) => {
   const page = await fixture(t)
   await page.evaluate(() => {
@@ -895,6 +957,7 @@ test('观察缓存遇到上层排除条件变化时整区失效，事件预算�
   assert.equal((await page.evaluate(() => read())).decision, 'matched')
 })
 
+/** 验证 CSS 词法分析提取转义、注释、Unicode、命名空间与大小写属性名，并忽略属性值内部方括号 */
 test('属性依赖采用 CSS 解码后的名称，增量观察和实时复核与浏览器原生选择一致', async (t) => {
   const attributes = [
     ['data-\\73 tate', 'data-state'],
@@ -922,7 +985,7 @@ test('属性依赖采用 CSS 解码后的名称，增量观察和实时复核与
     for (const [, name] of entries) {
       for (const enabled of [true, false]) {
         button.toggleAttribute(name, enabled)
-        // Flush the mutation observer and its queued scan without waiting for a timer.
+        // 推进两轮微任务以等待共享 MutationObserver 回调与合并后的扫描完成，无需依赖定时器
         await new Promise((resolve) => queueMicrotask(() => queueMicrotask(resolve)))
         comparisons.push({
           name,
@@ -945,6 +1008,7 @@ test('属性依赖采用 CSS 解码后的名称，增量观察和实时复核与
   assert.ok(!result.attributes.includes('ignored'), '属性值中的方括号不是依赖')
 })
 
+/** 验证 `label[for]`、包裹 `<label>`、`aria-owns`、`aria-labelledby` 均优先于字面文本，重绑 `for` 后实时刷新 */
 test('原生标签与 ARIA 引用优先于字面文本，重绑标签后实时更新同名按钮', async (t) => {
   const page = await fixture(
     t,
@@ -985,6 +1049,7 @@ test('原生标签与 ARIA 引用优先于字面文本，重绑标签后实时�
   assert.deepEqual(result.firstClick, ['exclude', 'match'])
 })
 
+/** 验证 L1 角色预筛选覆盖原生 `<summary>` 及多值 `role="button checkbox"`，准确检出同名操作并列歧义 */
 test('局部候选复用原生和显式角色，不能把两个同名操作误报为唯一', async (t) => {
   const pair = (key, control) =>
     '<article class="row" data-key="' + key + '">' + edit + control + '</article>'

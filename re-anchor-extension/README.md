@@ -4,12 +4,12 @@
 
 ## 阅读顺序
 
-1. `relay.ts` 通过受信任的中继页与桌面端通信。`worker.ts` 仅接受扩展自己的端口，每个文档由标签、Frame 与文档代次共同标识。失效文档不能消费新命令。
-2. `channel.ts` 和 `routes.ts` 识别父子 Frame，通过完整的根链定位目标文档，解析文档内的 Open Shadow 根。跨源文档各自运行内容脚本。缺失、歧义和错误来源不作猜测。
-3. `picker.ts` 只在用户点选时拦截操作并提取候选。普通浏览没有操作路径记录。业务行键、重复行、链接路径、标题证据分别见 `locator.ts`、`links.ts`、`regions.ts` 和 `headings.ts`。
-4. `guards.ts` 持续订阅本地 SDK，`overlay.ts` 使用独立的闭合组件绘制遮罩或毛玻璃。透明模式保留原画面。三种模式均在捕获阶段限制操作，父级生效时抑制其后代，同一节点按遮罩、模糊、透明的顺序取最强效果。停用父级后仍然有效的子策略立即接管。
-5. `popup.ts` 关联已展开的悬浮面板与触发控件。`popup-evidence.ts` 在展开时验证并保留快照，收起后仍可确认。页面地址、触发控件或关联关系改变时需要重新采集。
-6. `card-groups.ts` 和 `scoped-position.ts` 在所属区域内识别卡片和位置，预览与长期屏蔽使用同一份指纹。
+1. `src/relay/relay.ts` 通过受信任的中继页与桌面端通信。`src/background/worker.ts` 仅接受扩展自己的端口，每个文档由标签、Frame 与文档代次共同标识。失效文档不能消费新命令。
+2. `src/content/channel.ts` 和 `src/background/routes.ts` 识别父子 Frame，通过完整的根链定位目标文档，解析文档内的 Open Shadow 根。跨源文档各自运行内容脚本。缺失、歧义和错误来源不作猜测。
+3. `src/picker/picker.ts` 只在用户点选时拦截操作并提取候选。普通浏览没有操作路径记录。业务行键、重复行、链接路径、标题证据分别见 `src/locator/locator.ts`、`src/discovery/links.ts`、`src/discovery/regions.ts` 和 `src/discovery/headings.ts`。
+4. `src/content/guards.ts` 持续订阅本地 SDK，`src/content/overlay.ts` 使用独立的闭合组件绘制遮罩或毛玻璃。透明模式保留原画面。三种模式均在捕获阶段限制操作，父级生效时抑制其后代，同一节点按遮罩、模糊、透明的顺序取最强效果。停用父级后仍然有效的子策略立即接管。
+5. `src/picker/popup.ts` 关联已展开的悬浮面板与触发控件。`src/picker/popup-evidence.ts` 在展开时验证并保留快照，收起后仍可确认。页面地址、触发控件或关联关系改变时需要重新采集。
+6. `src/discovery/card-groups.ts` 和 `src/locator/scoped-position.ts` 在所属区域内识别卡片和位置，预览与长期屏蔽使用同一份指纹。
 
 ## 点选和匹配范围
 
@@ -19,7 +19,7 @@
 
 ## 消息契约
 
-见 [扩展消息](src/wire.ts) 及 [工作台协议](../contracts/policy.d.ts)。
+见 [扩展消息](src/protocol/wire.ts) 及 [工作台协议](../contracts/policy.d.ts)。
 
 | 方法 | 行为 |
 | --- | --- |
@@ -37,6 +37,6 @@
 
 ## 静态快照与边界
 
-`evidence.ts` 只在明确请求时读取目标所在文档或最内层开放根，保留可离线查询的元素、属性、文字和少量布局样式。静态副本上的 `data-ra-id` 与 `expected` 用于验证节点身份，原网页不会被写入该属性。快照不复制脚本、事件处理器、表单值、样式资源及嵌入文档。保留可用于定位的公开链接路径。上限约 3 MB、24,000 个元素、96 层，触及预算时返回 `truncated`。历史页面外观以截图为准。
+`src/content/evidence.ts` 只在明确请求时读取目标所在文档或最内层开放根，保留可离线查询的元素、属性、文字和少量布局样式。静态副本上的 `data-ra-id` 与 `expected` 用于验证节点身份，原网页不会被写入该属性。快照不复制脚本、事件处理器、表单值、样式资源及嵌入文档。保留可用于定位的公开链接路径。上限约 3 MB、24,000 个元素、96 层，触及预算时返回 `truncated`。历史页面外观以截图为准。
 
 网页内屏蔽只限制当前内置浏览器中的用户交互。它不能替代服务器端权限校验，也不保证阻止网页自己的脚本、网络请求、封闭 Shadow DOM 或无扩展权限文档。DOM 快照的字段过滤不会自动处理截图，使用外部模型时应留意截图中可能包含的业务信息。

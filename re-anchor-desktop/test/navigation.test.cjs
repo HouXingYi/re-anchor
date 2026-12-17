@@ -1,9 +1,27 @@
+/**
+ * @file 内置浏览视图导航守卫与新窗口拦截单元测试（Node `node:test`）。
+ *
+ * 【本文件职责】
+ * 使用轻量 `EventEmitter` 模拟 Electron `WebContents`，全面覆盖 `installNavigation()` 的安全不变量：
+ * 1. 新窗口请求一律拒绝另建系统窗口，且仅消耗一次真实本机点击/回车激活并在当前视图保留原 `httpReferrer` 打开；
+ * 2. 拒绝非 HTTP(S) 协议、含凭据 URL、弹窗 features、POST 表单及后台标签，拒绝后立即作废同次点击防止复用；
+ * 3. 点选模式、失焦、主框架跳转后禁止借用先前点击；子框架加载不清除顶层键盘/鼠标激活；
+ * 4. `will-navigate` 与 `will-redirect` 均执行同等协议白名单拦截；具名前台标签允许在当前会话安全打开。
+ *
+ * 【在测试链路中的上下游位置】
+ * - 运行环境：Node.js 单元测试进程（`pnpm --filter @re-anchor/desktop run test`）。
+ * - 被测产物：`dist/browser/navigation.js`（源自 `src/browser/navigation.ts`）。
+ */
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { setImmediate: nextTurn } = require('node:timers/promises')
-const { installNavigation } = require('../dist/navigation')
+const { installNavigation } = require('../dist/browser/navigation')
 
+/**
+ * 构造安装了导航守卫的模拟 `WebContents` 测试夹具，便于同步触发鼠标/键盘与 `setWindowOpenHandler`。
+ * @returns 包含模拟 `contents`、记录跳转轨迹的 `visits` 以及 `click`/`open` 快捷触发器的对象。
+ */
 function browser() {
   const contents = new EventEmitter()
   const visits = []

@@ -1,29 +1,49 @@
+# ==============================================================================
+# Re:Anchor 后端服务主配置文件（Spring Boot 默认配置）
+# 语法说明：${ENV_VAR:default} 表示优先读取环境变量，未设置时回退到冒号后的默认值
+# ==============================================================================
+
 server:
   port: ${SERVER_PORT:8080}
+  # 默认仅绑定本机回环地址 127.0.0.1，避免桌面端伴生后端意外暴露到局域网
   address: ${SERVER_ADDRESS:127.0.0.1}
   error:
+    # 生产安全最佳实践：关闭 Spring 默认错误页的异常消息与堆栈回传，统一由 Errors 全局异常处理返回脱敏 JSON
     include-message: never
     include-stacktrace: never
+
 spring:
   application:
     name: re-anchor-server
   datasource:
+    # 强制 JDBC 连接与数据库会话均使用 UTC 时区，配合 ServerApplication 的 JVM UTC 时区避免时间读写偏差
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/re_anchor?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
     username: ${SPRING_DATASOURCE_USERNAME:ra_app}
+    # 密码支持通过环境变量 RA_DB_PASSWORD 或文件挂载 RA_DB_PASSWORD_FILE（见 ServerApplication）提供
     password: ${RA_DB_PASSWORD:}
     hikari:
+      # HikariCP 连接池获取连接的最大等待时间（毫秒）：数据库不可用时快速失败返回 503，避免请求堆积拖垮线程池
       connection-timeout: 4000
   jackson:
     parser:
+      # 严格拒绝 JSON 对象中的重复键（例如 {"a":1,"a":2}），防止参数歧义或签名/幂等哈希绕过
       strict-duplicate-detection: true
     deserialization:
+      # 拒绝 JSON 主体末尾夹带多余非法字符（trailing tokens）
       fail-on-trailing-tokens: true
   flyway:
+    # Flyway SQL 迁移脚本中的占位符（如 V1__*.sql ~ V8__*.sql 使用的 ${jsonType}、${identifierType}）
+    # 目的：一套 SQL 迁移脚本同时兼容生产 MySQL 与本地测试 H2 数据库
     placeholders:
       jsonType: JSON
+      # 使用 ascii_bin 二进制排序规则，使 ID 比较严格区分大小写且索引更紧凑
       identifierType: "VARCHAR(96) CHARACTER SET ascii COLLATE ascii_bin"
+
 springdoc:
   api-docs:
+    # 自动根据 Spring MVC Controller 生成 OpenAPI 3 规范文档的端点（供前端生成类型或契约校验）
     path: /api/v1/openapi
+
 reanchor:
+  # 下游 AI 分析 Agent 服务的基地址（由 AgentClient 消费）
   agent-url: ${RA_AGENT_URL:http://127.0.0.1:8000}

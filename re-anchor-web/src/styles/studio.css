@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义工作台整体框架样式，包括启动/致命错误居中页、顶部主导航栏、左右工作区栅格以及内置浏览器工具栏与视口占位样式。
+ * 在界面/业务链路中的位置：服务于 Studio、WorkspaceNav、Browser 与 Viewport 组件。
+ */
+
+/* === 启动等待与连接失败居中页 === */
 .launch,
 .fatal {
   display: flex;
@@ -8,6 +14,8 @@
   height: 100%;
   padding: 30px;
 }
+
+/* === 工作台主布局与顶部导航栏 === */
 .studio {
   display: grid;
   grid-template-rows: 60px minmax(0, 1fr);
@@ -75,6 +83,8 @@
 .toolbar svg {
   color: #607189;
 }
+
+/* === 浏览与采集双栏工作区容器 === */
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(350px, 28.4vw, 444px);
@@ -95,6 +105,8 @@
   min-height: 0;
   box-shadow: 0 1px 3px #13274b05;
 }
+
+/* === 内置浏览器工具栏、地址栏与原生视口占位 === */
 .browser {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);

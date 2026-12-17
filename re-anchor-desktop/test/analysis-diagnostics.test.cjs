@@ -1,9 +1,25 @@
+/**
+ * @file AI 分析回执解码、故障解释与脱敏诊断日志单元测试（Node `node:test`）。
+ *
+ * 【本文件职责】
+ * 验证 AI 调用链路上的可观测性与隐私安全红线：
+ * 1. `decodeReceipt` 仅保留白名单回执字段，丢弃畸形头、超长头以及模型内容/快照/密钥等敏感字段；
+ * 2. 业务服务返回同一 503 状态码时，`api('/analyze')` 能依据 `X-RA-Trace` 回执准确翻译上游网络、HTTP 或格式故障，不回显原始响应正文；
+ * 3. `RA_AI_DIAGNOSTICS` 默认关闭，开启后使用同一 `traceId` 串联请求与草稿评审阶段且不记录页面或模型私密文本。
+ *
+ * 【在测试链路中的上下游位置】
+ * - 运行环境：Node.js 单元测试进程（`pnpm --filter @re-anchor/desktop run test`）。
+ * - 被测产物：`dist/ai/analysis-diagnostics.js` 与 `dist/shared/common.js`（间接覆盖 `dist/ai/model-failure.js`）。
+ */
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { beginAnalysis, decodeReceipt, logAnalysis } = require('../dist/analysis-diagnostics')
-const { api } = require('../dist/common')
+const { beginAnalysis, decodeReceipt, logAnalysis } = require('../dist/ai/analysis-diagnostics')
+const { api } = require('../dist/shared/common')
 
+/** 将测试用回执对象编码为服务端约定的 Base64URL `x-ra-trace` 头字符串。 */
 const encode = (data) => Buffer.from(JSON.stringify(data)).toString('base64url')
+
+/** 模拟包含合法回执字段与额外隐私/模型字段的完整元数据样例。 */
 const metadata = {
   mode: 'external',
   provider: 'kimi',
@@ -20,6 +36,7 @@ const metadata = {
     pattern: '^https://www(?!xxx)question我误入了无意义字符串，需重写',
   }),
 }
+
 test('仅保留调用回执字段，拒绝畸形头或隐私字段', () => {
   for (const h of [null, 'bad??', encode({ model: 'a' }), 'a'.repeat(5121)])
     assert.equal(decodeReceipt(h), undefined)
@@ -43,11 +60,13 @@ test('仅保留调用回执字段，拒绝畸形头或隐私字段', () => {
       !JSON.stringify(row).includes('should-not-leak'),
   )
 })
+
 test('相同的本地 503 按真实上游回执解释，不回显错误正文', async (t) => {
   const original = global.fetch
   t.after(() => {
     global.fetch = original
   })
+  // 遍历不同上游回执分类，验证底层统一 503 能被精确映射为面向用户的故障说明。
   for (const [receipt, hint] of [
     [{ errorCode: 'PROVIDER_NETWORK' }, /Kimi.*网络/],
     [
@@ -81,6 +100,7 @@ test('相同的本地 503 按真实上游回执解释，不回显错误正文', 
     await assert.rejects(api('/analyze', 'POST', { operation: 'configure' }, call), hint)
     assert.match(call.failure, hint)
   }
+  // 校验非法枚举值与越界重试次数会被白名单过滤。
   const call = decodeReceipt(
     encode({ ...metadata, networkError: 'raw-credentials', connectionRetries: 300 }),
   )

@@ -1,12 +1,12 @@
 package io.reanchor.server;
 
-import static io.reanchor.server.infra.Json.*;
+import static io.reanchor.server.common.json.Json.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
-import io.reanchor.server.infra.Store;
+import io.reanchor.server.persistence.Store;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +26,11 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
+/**
+ * 【端到端全栈集成测试】启动完整 Spring Boot 应用上下文（含 Filter、Interceptor、Controller、Service、JdbcTemplate、Flyway），
+ * 使用 {@link MockMvc} 模拟桌面端 HTTP 请求，配合 {@link TestDatabase}（默认内存 H2，支持切换独立 MySQL）和本地桩 AI 服务，
+ * 全面验证全链路业务契约、多账号数据隔离、并发锁/幂等、乐观锁冲突、指纹/快照边界校验以及 OpenAPI 路由收敛。
+ */
 @SpringBootTest(properties = "RA_ALLOWED_HOSTS=workbench.example, TEST.example")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -150,6 +155,7 @@ class WorkflowsTest {
                 "persist:ra-" + id);
     }
 
+    /** 验证书签分页、页码越界夹紧、按 URL 去重、哈希匹配、非法协议拒绝、409 冲突与多账号严格隔离。 */
     @Test
     void bookmarksArePagedDeduplicatedAndScopedToTheCurrentAccount() throws Exception {
         assertThat(get("/bookmarks").path("total").asInt()).isEqualTo(1);
@@ -183,6 +189,7 @@ class WorkflowsTest {
         assertThat(get(lookup).path("bookmark").isNull()).isTrue();
     }
 
+    /** 验证全角/大小写规范化后的昵称共享同一账号，但各端登录签发独立 token，单端登出或过期不影响其他会话。 */
     @Test
     void canonicalNicknameSharesAnAccountButSessionsAreIndependent() throws Exception {
         var login = post("/login", obj().put("name", "　ＡBc  "));
@@ -207,6 +214,7 @@ class WorkflowsTest {
         send("GET", "/me", null, id(), 401);
     }
 
+    /** 验证未登录、伪造 64 位 hex token 或非合法格式令牌访问业务路由一律返回 401。 */
     @Test
     void onlyValidSessionsCanAccessBusinessRoutes() throws Exception {
         auth = null;
@@ -223,6 +231,7 @@ class WorkflowsTest {
         send("GET", "/workspace", null, id(), 401);
     }
 
+    /** 验证昵称长度按 Unicode 码点计数（支持 32 个 Emoji），拒绝空白/零宽/控制字符，且“本地用户”映射到固定账号 local。 */
     @Test
     void namesUseUnicodeCodePointsAndV5HasAFixedOwner() throws Exception {
         for (String name : new String[] {"", " 　", "\u200B", "a\nb", "a".repeat(33)}) {
@@ -235,6 +244,7 @@ class WorkflowsTest {
         assertThat(key(post("/login", obj().put("name", "本地用户")), "id")).isEqualTo("local");
     }
 
+    /** 验证两线程同时用同一新昵称首次登录时，经全局单行锁串行化后只创建一个账号并各自获得独立 token。 */
     @Test
     void simultaneousLoginsShareOneAccount() throws Exception {
         var ready = new CyclicBarrier(2);
@@ -253,6 +263,7 @@ class WorkflowsTest {
         }
     }
 
+    /** 验证多账号 IDOR 防护与幂等键账号隔离：他人无法按 ID 读写删本账号资源（一律 404），且相同幂等键跨账号互不影响。 */
     @Test
     void otherAccountCannotReadMutateOrDeleteByResourceIds() throws Exception {
         String firstUser = auth;
@@ -294,6 +305,7 @@ class WorkflowsTest {
                 .put("pattern", "^https://shop[.]test/.*$");
     }
 
+    /** 验证 /captures 单事务原子性（任一目标失败则策略/规则全部回滚）以及成功后的幂等重放（duplicate=true）。 */
     @Test
     void oneCommandSavesEntireDraftOrNothing() throws Exception {
         var data = obj().put("envId", env)
@@ -319,6 +331,7 @@ class WorkflowsTest {
         assertThat(listing().path("targets")).hasSize(3);
     }
 
+    /** 验证同一账号携相同 Idempotency-Key 并发重试时，经 app_user 行锁串行化后仅落库一次且一方收到 duplicate=true。 */
     @Test
     void simultaneousRetriesReceiveOneSavedDraft() throws Exception {
         String token = id();
@@ -340,6 +353,7 @@ class WorkflowsTest {
         assertThat(listing().path("targets")).hasSize(3);
     }
 
+    /** 验证批量草稿保存禁止将已有目标跨规则或跨工作区挪动（拒绝 422 且不改变原目标版本与归属）。 */
     @Test
     void batchCannotMoveExistingTargetsAcrossRulesOrEnvironments() throws Exception {
         var other = id();
@@ -361,6 +375,7 @@ class WorkflowsTest {
         assertThat(details().path("ruleId").asText()).isEqualTo(rule);
     }
 
+    /** 验证共享规则下按 scope=current 编辑单目标时先校验 expectedPattern、再分裂新规则保护兄弟目标，后续同正则自动复用分裂规则。 */
     @Test
     void editingOneTargetOnSharedRuleSplitsAndThenReusesExactPattern() throws Exception {
         String sibling = key(post("/targets", capture(".other")), "id");
@@ -385,6 +400,7 @@ class WorkflowsTest {
         assertThat(listing().path("rules")).hasSize(2);
     }
 
+    /** 验证 scope=all 在目标 revision 冲突时整事务回滚；校验通过后原地改规则并确保当前目标与兄弟目标版本各自只递增一次。 */
     @Test
     void allScopeChecksRevisionBeforeChangingOtherTargetsAndUpdatesRevisionOnce() throws Exception {
         var sibling = key(post("/targets", capture(".other")), "id");
@@ -400,6 +416,7 @@ class WorkflowsTest {
         assertThat(get("/targets/" + sibling).path("revision").asInt()).isEqualTo(2);
     }
 
+    /** 验证老用户首次解析主工作区时优先固定到已有策略的工作区，并允许通过 resumeEnvId 临时恢复名下其他历史工作区。 */
     @Test
     void firstWorkspaceResolutionReusesExistingPoliciesAndLetsAnOwnerResumeAnotherLegacyWorkspace() throws Exception {
         auth = post("/login", obj().put("name", "历史用户" + id().substring(0, 12)))
@@ -421,6 +438,7 @@ class WorkflowsTest {
         assertThat(key(get("/workspace?resumeEnvId=" + id()), "id")).isEqualTo(populated);
     }
 
+    /** 验证新账号两线程并发首次访问 GET /workspace 时，经 app_user 行锁保护仅创建一个默认工作区。 */
     @Test
     void simultaneousFirstAccessCreatesOneWorkspacePerAccount() throws Exception {
         var login = post("/login", obj().put("name", "并发用户" + id().substring(0, 12)));
@@ -442,6 +460,7 @@ class WorkflowsTest {
                 .hasSize(1);
     }
 
+    /** 验证 /studio 仅返回当前工作区热数据（绝不包含 base64 截图等冷字段），且删除策略触发外键级联清理规则与目标。 */
     @Test
     void studioReturnsOnlyThisWorkspaceAndNoImages() throws Exception {
         var data = listing();
@@ -458,6 +477,7 @@ class WorkflowsTest {
         assertThat(listing().path("rules")).isEmpty();
     }
 
+    /** 验证 /targets/{id}/recapture 原子替换指纹与快照、支持幂等重放，并拒绝过期 revision、参数变更重用幂等键与缺失标注。 */
     @Test
     void recaptureReplacesFingerprintAndSnapshotAndRejectsStaleRevisions() throws Exception {
         var data = capture(".new").put("revision", 1);
@@ -485,6 +505,7 @@ class WorkflowsTest {
         assertThat(current.path("revision").asInt()).isEqualTo(2);
     }
 
+    /** 验证修改 URL 规则正则会自动推进下属目标的 revision 以使旧草稿失效，且删除规则级联删除下属目标。 */
     @Test
     void changedPatternAdvancesTargetRevisionAndDeletesStillCascade() throws Exception {
         patch("/rules/" + rule, obj().put("pattern", "^https://shop[.]test/.*$"));
@@ -516,6 +537,7 @@ class WorkflowsTest {
         return data;
     }
 
+    /** 验证 layoutGroup 的整行、整列及行列交叉定位保存，以及越界/小数坐标的 422 拒绝。 */
     @Test
     void savesLayoutSelectionsWithoutChangingTheGridSize() throws Exception {
         var data = layoutCapture();
@@ -542,6 +564,7 @@ class WorkflowsTest {
         send("POST", "/targets", data, id(), 422);
     }
 
+    /** 验证指定卡位 cells 与取前 N 项 take 的快照命中数量交叉一致性校验以及冲突/重复卡位拒绝。 */
     @Test
     void requiresExactSnapshotCountsForCellSetsAndFirstMatches() throws Exception {
         var data = layoutCapture();
@@ -571,6 +594,7 @@ class WorkflowsTest {
         send("POST", "/targets", data, id(), 422);
     }
 
+    /** 验证 layoutGroup 网格尺寸、方向、锚点选择器、基数与限定区域等边界规则。 */
     @Test
     void savesOneLayoutGroupAndRejectsInvalidBoundaries() throws Exception {
         var data = layoutCapture();
@@ -603,6 +627,7 @@ class WorkflowsTest {
         send("POST", "/targets", data, id(), 422);
     }
 
+    /** 验证悬浮面板 popup 的 idref / container 两种关联约束以及无界/多基数规则拒绝。 */
     @Test
     void savesAReferencedPopupAndRejectsUnboundedPopupRules() throws Exception {
         var data = capture("#upload-panel");
@@ -627,6 +652,7 @@ class WorkflowsTest {
         send("POST", "/targets", data, id(), 422);
     }
 
+    /** 验证空快照预期、未知遮罩方式、非法正则、非法 position 序号以及 condition.and 数量与嵌套限制。 */
     @Test
     void rejectsInvalidCapturesAndPatterns() throws Exception {
         var data = capture(".bad");
@@ -656,6 +682,7 @@ class WorkflowsTest {
         assertThat(listing().path("targets")).hasSize(2);
     }
 
+    /** 验证 /analyze 仅允许 operation=configure 并纯代理转发，不产生任何数据库目标或版本变更。 */
     @Test
     void analyzeOnlyForwardsConfigurationWithoutSavingACapture() throws Exception {
         var draft = obj().put("operation", "configure").put("intent", "屏蔽删除按钮");
@@ -671,6 +698,7 @@ class WorkflowsTest {
         assertThat(listing().path("targets")).hasSize(1);
     }
 
+    /** 验证超过 2 MiB 的大截图可正常存入详情快照表，同时 /studio 列表依然严格隔离不返回任何 data:image。 */
     @Test
     void domAndImagesCanExceedTheOldTwoMiBLimit() throws Exception {
         var data = capture(".large");
@@ -682,6 +710,7 @@ class WorkflowsTest {
         assertThat(listing().toString()).doesNotContain("data:image");
     }
 
+    /** 验证 HttpBoundary 仅放行本机回环与 RA_ALLOWED_HOSTS 白名单主机，其余主机一律返回 403。 */
     @Test
     void hostsMustBeLocalOrExplicitlyAllowed() throws Exception {
         for (String host :
@@ -699,6 +728,7 @@ class WorkflowsTest {
         }
     }
 
+    /** 验证 HttpBoundary 阻断携带浏览器 Origin 头的跨站请求（403），并校验 OpenAPI 文档仅暴露当前有效业务路由。 */
     @Test
     void boundaryRejectsBrowserPages() throws Exception {
         var response = mvc.perform(

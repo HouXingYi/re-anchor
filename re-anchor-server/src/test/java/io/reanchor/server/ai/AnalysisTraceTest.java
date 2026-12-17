@@ -1,14 +1,16 @@
 package io.reanchor.server.ai;
 
-import static io.reanchor.server.infra.Json.bytes;
-import static io.reanchor.server.infra.Json.id;
-import static io.reanchor.server.infra.Json.parse;
+import static io.reanchor.server.common.json.Json.bytes;
+import static io.reanchor.server.common.json.Json.id;
+import static io.reanchor.server.common.json.Json.parse;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.sun.net.httpserver.HttpServer;
-import io.reanchor.server.infra.Errors;
-import io.reanchor.server.infra.HttpBoundary;
+import io.reanchor.server.ai.client.AgentClient;
+import io.reanchor.server.ai.controller.AnalysisApi;
+import io.reanchor.server.common.web.Errors;
+import io.reanchor.server.common.web.HttpBoundary;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +25,11 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+/**
+ * 【独立切片测试 / AI 代理与诊断头安全透传】使用 {@code MockMvcBuilders.standaloneSetup} 组装
+ * {@link HttpBoundary} → {@link AnalysisApi} → {@link AgentClient} → {@link Errors}，
+ * 搭配 JDK 内置本地桩 {@link HttpServer}，无需启动 Spring 全容器或数据库即可高速验证 AI 代理边界。
+ */
 class AnalysisTraceTest {
     private static final String TRACE = "X-RA-Trace";
     private static final String VALID = encode("{\"requestId\":\"provider-1\",\"content\":\"视频点赞\"}");
@@ -50,6 +57,7 @@ class AnalysisTraceTest {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes(input));
     }
 
+    /** 构造模拟下游 Agent 响应并通过 MockMvc 发起请求，同时断言 {@code X-Request-Id} 保留且私有头 {@code X-Agent-Only} 被过滤。 */
     private MockHttpServletResponse analyze(int status, String body, String... traces) throws Exception {
         agent.createContext("/analyze", exchange -> {
             try (exchange) {
@@ -75,6 +83,7 @@ class AnalysisTraceTest {
         return result;
     }
 
+    /** 验证下游返回 200 时原样返回建议体并透传合法的 {@code X-RA-Trace} 诊断头。 */
     @Test
     void successfulAdviceKeepsOriginalBodyAndTrace() throws Exception {
         var result = analyze(200, ANSWER, VALID);
@@ -83,6 +92,13 @@ class AnalysisTraceTest {
         assertThat(parse(result.getContentAsString(StandardCharsets.UTF_8))).isEqualTo(parse(ANSWER));
     }
 
+    /**
+     * 验证下游报错（413/422/503/504）或返回非 JSON 脏响应体时：
+     * <ul>
+     *   <li>正确映射为稳定机器错误码且响应体彻底脱敏（不包含上游原始错误文本）；</li>
+     *   <li>仍保留合法的 {@code X-RA-Trace} 诊断头便于排障。</li>
+     * </ul>
+     */
     @ParameterizedTest
     @CsvSource({
         "413, 413, TOO_LARGE",
@@ -101,6 +117,7 @@ class AnalysisTraceTest {
         assertThat(parse(body).path("requestId").asText()).isEqualTo("local-request");
     }
 
+    /** 验证缺失、重复、超长（>5 KiB）、非法 Base64 或非 JSON 对象类型的诊断头会被静默忽略，不影响正常建议返回。 */
     @Test
     void omitsBadOrMissingHeadersWithoutChangingAdvice() throws Exception {
         var oversized = encode("{\"content\":\"" + "a".repeat(3900) + "\"}");

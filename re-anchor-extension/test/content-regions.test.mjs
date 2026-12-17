@@ -1,3 +1,11 @@
+/**
+ * @file 轮播图整区与同构带标题内容模块的发现及解析回归测试。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 经 `node --test` 执行。
+ * - 下游：打包 `src/discovery/discovery.ts` 与 `src/discovery/resolve-groups.ts` 并在真实浏览器中验证：
+ *   轮播切换不破坏整区定位、以及多块同结构榜单仅凭完整局部标题精确消歧且在标题重复时拒绝误配。
+ */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -5,14 +13,15 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
 let browser, bundle
+/** 打包元素发现与分组解析模块并启动无头 Chromium 实例。 */
 before(async () => {
   const result = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       contents: `
         import { compile, createDOMAdapter } from '@re-anchor/matcher'
-        import { pageElements } from './discovery'
-        import { resolveGroups } from './resolve-groups'
+        import { pageElements } from './discovery/discovery'
+        import { resolveGroups } from './discovery/resolve-groups'
         const adapter = createDOMAdapter(document)
         window.index = pageElements('12-34-56', el => !!el.closest('[data-blocked]'))
         window.resolve = ({id,name}) => resolveGroups([{name,ids:[id]}], name,
@@ -29,6 +38,7 @@ before(async () => {
 })
 after(() => browser?.close())
 
+/** 打开隔离的合成测试页（拦截 `https://example.test/`）并注入待测脚本包。 */
 async function fixture(t, markup) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   t.after(() => page.close())

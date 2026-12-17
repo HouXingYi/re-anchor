@@ -1,0 +1,159 @@
+/**
+ * 本文件职责：
+ * 定义合成履约订单测试站点（“北岸履约中心”）的全局样式表。
+ *
+ * 在本地验证/回归测试中的作用：
+ * 构建阶段由 esbuild 以纯文本形式内联到 `dist/index.cjs` 中，直接输出在 HTML `<style>` 标签内
+ * （同时在双层 Open Shadow DOM 场景下被 `src/server/view.ts` 同步复制到 Shadow Root 中），
+ * 确保元素在真实浏览器中具备稳定的可视盒模型与可见性，支撑 Playwright 交互及匹配器可见性判定。
+ */
+
+/* 基础盒模型与全局排版 */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f6f8fb;
+  color: #222e43;
+  font:
+    14px 'Microsoft Yahei',
+    sans-serif;
+}
+
+/* 页头与主区域通用内边距及弹性行布局 */
+header,
+main {
+  padding: 18px 5%;
+}
+header,
+nav,
+.row,
+article {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+/* 顶部导航栏品牌与环境标识 */
+header {
+  background: #152d48;
+  color: #fff;
+}
+header strong {
+  font-size: 18px;
+  margin-right: auto;
+}
+em {
+  font-style: normal;
+  color: #a8c9ec;
+  margin-left: 5px;
+}
+header span {
+  font-size: 12px;
+  color: #c6d7ec;
+}
+
+/* 主内容容器与筛选导航条 */
+main {
+  max-width: 1120px;
+  margin: auto;
+}
+nav {
+  margin: 14px 0;
+}
+
+/* 按钮与版本下拉框基础及激活态 */
+button,
+select {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 6px 12px;
+  border: 1px solid #cfdbe6;
+  color: #2169ba;
+  background: white;
+}
+button:hover {
+  background: #eff7ff;
+}
+button.active {
+  background: #2169ba;
+  color: white;
+}
+
+/* 订单列表卡片与右侧/底部订单详情抽屉容器 */
+section,
+aside {
+  background: white;
+  border: 1px solid #dfe5ee;
+  border-radius: 10px;
+  overflow: hidden;
+}
+aside {
+  padding: 0 16px 16px;
+  margin: 16px 0;
+}
+aside > button {
+  margin: 12px 8px 14px 0;
+}
+
+/* 订单行与商品行卡片样式 */
+.row,
+article {
+  justify-content: space-between;
+  padding: 14px;
+  border-bottom: 1px solid #edf1f6;
+  flex-wrap: wrap;
+}
+.row b {
+  font-size: 13px;
+}
+.heading {
+  background: #edf2f9;
+  color: #627088;
+}
+.row div,
+.row span {
+  display: flex;
+  gap: 6px;
+}
+
+/* 分页器与标题排版 */
+footer {
+  text-align: right;
+  padding-top: 10px;
+}
+footer button {
+  margin-left: 5px;
+}
+h1 {
+  font-size: 21px;
+}
+
+/* 商品信息主体与编号角标 */
+article div {
+  flex: 1;
+}
+small {
+  color: #677b95;
+  display: block;
+  margin-top: 4px;
+}
+.icon {
+  padding: 9px;
+  background: #edf4fc;
+  color: #395478;
+  border-radius: 7px;
+}
+
+/* 业务编辑回调触发时的固定底部提示浮层 */
+output:not(:empty) {
+  position: fixed;
+  bottom: 15px;
+  left: 5%;
+  background: #214365;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 8px;
+}

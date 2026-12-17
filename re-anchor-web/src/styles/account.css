@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义昵称登录卡片页（AccountGate）与顶部导航栏右上角账号菜单按钮（WorkspaceNav）的样式。
+ * 在界面/业务链路中的位置：由 src/styles.css 引入，专用于账号登录与切换交互区域。
+ */
+
+/* === 昵称登录页与居中表单卡片 === */
 .sign-in {
   display: grid;
   place-items: center;
@@ -54,6 +60,8 @@
   margin-top: 3px;
   color: var(--muted);
 }
+
+/* === 导航栏账号菜单入口与窄屏压缩 === */
 .account-menu {
   display: flex;
   align-items: center;

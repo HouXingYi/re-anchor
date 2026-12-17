@@ -1,6 +1,19 @@
+/**
+ * @file 策略规则编译与截图裁切区域计算单元测试（Node `node:test`）。
+ *
+ * 【本文件职责】
+ * 验证 `compilePolicies()` 与 `cropArea()` 的核心边界行为：
+ * 1. 按完整 URL（含查询参数与 Hash）匹配所有已启用策略与目标，自动跳过停用项与损坏正则；
+ * 2. 截图局部扩边被严格钳制在视口尺寸以内，完全落在视口外的目标返回 `undefined`。
+ *
+ * 【在测试链路中的上下游位置】
+ * - 运行环境：Node.js 单元测试进程（`pnpm --filter @re-anchor/desktop run test`）。
+ * - 被测产物：`dist/app/policies.js`（源自 `src/app/policies.ts`）。
+ */
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { compilePolicies, cropArea } = require('../dist/policies')
+const { compilePolicies, cropArea } = require('../dist/app/policies')
+
 test('按完整 URL 匹配所有启用规则，不丢查询参数或 Hash', () => {
   const state = {
     policies: [
@@ -22,6 +35,7 @@ test('按完整 URL 匹配所有启用规则，不丢查询参数或 Hash', () =
     [1],
   )
 })
+
 test('截图扩边限制在视口内', () => {
   const size = { width: 600, height: 500 }
   assert.deepEqual(cropArea({ x: -2, y: 450, width: 200, height: 70 }, size, 1), {

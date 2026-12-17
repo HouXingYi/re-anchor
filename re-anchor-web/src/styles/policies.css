@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义「访问策略」管理工作区及全屏冻结页面快照查看器（FrozenView）的全部布局、侧边策略列表、规则分组表格与窄屏容器查询样式。
+ * 在界面/业务链路中的位置：由 src/styles.css 末尾加载，服务于 Policies、RuleGroup、PolicyControls、Editor、TargetInfo 与 FrozenView。
+ */
+
+/* === 通用白色表面容器与全屏冻结快照查看器 === */
 .surface,
 .frozen {
   background: white;
@@ -32,6 +38,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* === 访问策略主从双栏布局与左侧策略导航 === */
 .manager {
   display: grid;
   grid-template-columns: clamp(232px, 21vw, 328px) minmax(0, 1fr);
@@ -87,6 +95,8 @@
 .side-item span.good {
   color: var(--green);
 }
+
+/* === 右侧策略详情主区与启停开关 === */
 .manager-main {
   padding: 24px clamp(20px, 2vw, 36px);
 }
@@ -132,6 +142,8 @@
 .policy-toggle.paused small {
   display: block;
 }
+
+/* === 网址规则折叠卡片与屏蔽目标数据表 === */
 .rule-group {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -235,6 +247,8 @@
 .compact-target-info {
   display: none;
 }
+
+/* === 容器查询与窄屏响应式降级（合并匹配范围与屏蔽方式到首列） === */
 @container (max-width: 920px) {
   .target-list .target-config {
     display: none;

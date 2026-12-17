@@ -1,3 +1,9 @@
+# ==============================================================================
+# JUnit 自动化测试专用配置（由 @ActiveProfiles("test") 激活）
+# 数据源与 agent-url 由 TestDatabase / WorkflowsTest 的 @DynamicPropertySource 动态注入
+# ==============================================================================
+
 spring:
   main:
+    # 测试运行时关闭 Spring Boot 启动 ASCII Banner，保持测试日志清爽
     banner-mode: off

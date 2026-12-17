@@ -1,3 +1,8 @@
+/**
+ * 本文件职责：验证网址正则生成与校验、采集归属冲突判断、默认策略/规则推荐及两级启停生效筛选逻辑。
+ * 在界面/业务链路中的位置：位于 src/tests/ 跨模块核心规则测试集，覆盖 src/shared/utils/rules.ts 的全部业务不变量。
+ */
+
 import { describe, expect, it } from 'vitest'
 import {
   activeTargets,
@@ -5,11 +10,13 @@ import {
   exactPattern,
   suggestDestination,
   testPattern,
-} from '../shared/rules'
-import { emptyListing, type Target } from '../contracts'
+} from '../shared/utils/rules'
+import { emptyListing, type Target } from '../lib/contracts'
 
 const url = 'https://shop.example.com:441/orders?page=12#tab?filter=back'
 const old = 'https://shop.example.com:441/orders?page=12#tab'
+
+/** 构造用于规则匹配与冲突测试的标准屏蔽目标夹具。 */
 const makeTarget = (id: string, ruleId: string): Target => ({
   id,
   ruleId,
@@ -20,6 +27,8 @@ const makeTarget = (id: string, ruleId: string): Target => ({
   revision: 1,
   enabled: true,
 })
+
+/** 包含停用策略 A 与启用策略 B 的测试策略清单。 */
 const data = {
   ...emptyListing(),
   policies: [
@@ -37,6 +46,7 @@ const data = {
     { ...makeTarget('3', 'bb'), enabled: false },
   ],
 }
+
 describe('网址与策略', () => {
   it('完整匹配包含端口、参数和 Hash 路由', () => {
     expect(testPattern(exactPattern(url), url).matches).toBe(true)

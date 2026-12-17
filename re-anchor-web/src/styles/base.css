@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义全局设计变量、浏览器基础重置、通用排版与辅助布局类、语义状态提示条及 Ant Design 弹窗基础覆写样式。
+ * 在界面/业务链路中的位置：位于 src/styles/ 最底层，由 src/styles.css 首位导入，为所有业务界面提供统一视觉基线。
+ */
+
+/* === 设计令牌与全局文档重置 === */
 :root {
   --ink: #18253b;
   --muted: #66778e;
@@ -33,6 +39,8 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
+
+/* === 标题、文本、代码与折叠元素基础排版 === */
 h1,
 h2,
 h3,
@@ -148,6 +156,8 @@ details[open] > summary {
   scrollbar-width: thin;
   scrollbar-color: #cbd5e2 transparent;
 }
+
+/* === 通用弹性布局、链接与徽章原子类 === */
 .full {
   width: 100%;
 }
@@ -214,6 +224,8 @@ details[open] > summary {
   background: #fff6e3;
   gap: 5px;
 }
+
+/* === 语义提示框、状态色与加载旋转动画 === */
 .note {
   display: flex;
   align-items: flex-start;
@@ -265,6 +277,8 @@ details[open] > summary {
     transform: rotate(360deg);
   }
 }
+
+/* === Ant Design 组件微调与 Sheet 弹窗容器 === */
 .ant-btn {
   display: inline-flex;
   align-items: center;

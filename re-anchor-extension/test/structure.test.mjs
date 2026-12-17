@@ -1,18 +1,28 @@
+/**
+ * @file 页面结构层级构建（`addStructure`）、空壳剪除、单/跨文档截断（`shortlist`）及元素反复用失效测试。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 经 `node --test` 执行。
+ * - 下游：打包 `src/discovery/discovery.ts` 与 `src/protocol/wire.ts` 并在真实 DOM 上验证：
+ *   地标/推断区域层级无环、同尺寸空壳去重、横向滚动分类栏排除相邻广告、300 项预算裁剪不留悬空 `parentId`
+ *   以及列表行文本复用后旧编号立即失效。
+ */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { fileURLToPath } from 'node:url'
 
-// Exercise the shipped index and both shortlist passes in a real DOM, without external pages.
+// 在真实 DOM 中直接验证发布版元素索引与两阶段预算截断逻辑，不依赖外部网页。
 let browser, bundle
+/** 打包元素索引与 `shortlist` 截断函数并启动 Chromium。 */
 before(async () => {
   const result = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       contents: `
-        import { pageElements } from './discovery'
-        import { shortlist } from './wire'
+        import { pageElements } from './discovery/discovery'
+        import { shortlist } from './protocol/wire'
         window.index = pageElements('12-34-56', el => el.hasAttribute('data-blocked'))
         window.shortlist = shortlist
       `,
@@ -26,6 +36,7 @@ before(async () => {
 })
 after(() => browser?.close())
 
+/** 创建 1200×800 合成视口页面并注入待测脚本。 */
 async function fixture(t, markup) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   t.after(() => page.close())
@@ -34,6 +45,11 @@ async function fixture(t, markup) {
   return page
 }
 
+/**
+ * 断言发现结果满足树形层级不变量：所有 `id` 唯一、每个 `parentId` 均指向存在的 `region` 节点且无环。
+ *
+ * @param elements 发现或截断后的元素列表
+ */
 function checkHierarchy(elements) {
   const byId = new Map(elements.map((e) => [e.id, e]))
   assert.equal(byId.size, elements.length)

@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义「采集清单」子视图的列表滚动区、全选栏、待保存目标卡片（含选中态高亮与失败警告）及底部批量保存按钮样式。
+ * 在界面/业务链路中的位置：紧随 capture.css 之后加载，专用于 CaptureCollection 组件。
+ */
+
+/* === 采集清单容器与主体滚动区 === */
 .cap-collection {
   min-height: 0;
 }
@@ -14,6 +20,8 @@
   font-size: 12px;
   padding: 7px 9px;
 }
+
+/* === 全选操作栏 === */
 .cap-collection-select-all {
   padding: 7px 10px;
   border: 1px solid #e0eaf7;
@@ -23,6 +31,8 @@
 .cap-collection-select-all .ant-checkbox-wrapper {
   font-size: 13px;
 }
+
+/* === 待保存目标卡片列表与条目操作区 === */
 .cap-collection-items {
   display: grid;
   gap: 7px;
@@ -67,6 +77,8 @@
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+
+/* === 底部批量保存汇总栏 === */
 .cap-collection-save strong {
   font-size: 13px;
   color: #365477;

@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义采集工作台面板全部样式，涵盖顶部操作栏、上下拖拽分栏、点选引导与表单配置、AI 对话与澄清选项、底部验证状态栏、响应式高度/容器查询以及快照截图网格。
+ * 在界面/业务链路中的位置：服务于 src/features/capture/ 下全部组件及共享表单/快照组件。
+ */
+
+/* === 采集工作台主容器与头部工具栏 === */
 .cap-workbench {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -35,6 +41,8 @@
 .cap-icon:disabled {
   opacity: 0.35;
 }
+
+/* === 上下分栏布局、滚动区与引导/命中列表 === */
 .cap-split {
   display: grid;
   min-height: 0;
@@ -92,6 +100,8 @@
 .cap-hit > small {
   flex: none;
 }
+
+/* === 分栏拖拽手柄与折叠摘要 === */
 .cap-drag {
   display: grid;
   align-content: center;
@@ -131,6 +141,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* === 目标配置表单行、屏蔽方式预览、折叠详情与复合条件 === */
 .cap-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -256,6 +268,8 @@
 .cap-condition .actions {
   flex-wrap: nowrap;
 }
+
+/* === AI 对话区、消息气泡、澄清选项、参考点选与输入框 === */
 .cap-conversation {
   padding: 8px var(--pad) 12px;
   display: grid;
@@ -396,6 +410,8 @@
   font-size: 11px;
   line-height: 1.35;
 }
+
+/* === 底部实时核验状态与提交操作栏 === */
 .cap-footer {
   border-top: 1px solid var(--line);
   background: white;
@@ -447,6 +463,8 @@
 .cap-save-actions > .ant-btn {
   min-width: max-content;
 }
+
+/* === 矮视口高度与窄面板容器查询紧凑适配 === */
 @media (max-height: 840px) {
   .cap-settings {
     padding-block: 9px;
@@ -525,6 +543,8 @@
     font-size: 11px;
   }
 }
+
+/* === 通用表单字段组、快照截图预览网格与底部吸底操作条 === */
 fieldset.unit {
   border: 0;
   min-width: 0;

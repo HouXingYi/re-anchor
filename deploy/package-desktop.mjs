@@ -94,14 +94,28 @@ function copyDesktop() {
     )
       unlinkSync(legacy)
   }
-  // Derive production modules from source, never copy obsolete files left behind in dist.
+  // 根据 src 源码目录树递归筛选生产模块，跳过 testing/ 目录及任何测试文件，绝不复制 dist 残留产物。
   const tests = new Set(['smoke.js', 'integration.js', 'workbench-test.js'])
-  for (const entry of readdirSync(join(desktop, 'src'), { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.ts') || entry.name.endsWith('.d.ts')) continue
-    const file = entry.name.slice(0, -3) + '.js'
-    if (tests.has(file) || file.startsWith('test-') || file.endsWith('.test.js')) continue
-    copyFileSync(join(desktop, 'dist', file), join(host, file))
+  const srcRoot = join(desktop, 'src')
+  const copySourceTree = (relativeDir = '') => {
+    for (const entry of readdirSync(join(srcRoot, relativeDir), { withFileTypes: true })) {
+      const relativePath = relativeDir ? join(relativeDir, entry.name) : entry.name
+      if (entry.isDirectory()) {
+        if (entry.name === 'testing') continue
+        copySourceTree(relativePath)
+        continue
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.ts') || entry.name.endsWith('.d.ts')) continue
+      const file = entry.name.slice(0, -3) + '.js'
+      if (tests.has(file) || file.startsWith('test-') || file.endsWith('.test.js')) continue
+      const targetRelative = relativeDir ? join(relativeDir, file) : file
+      const target = join(host, targetRelative)
+      mkdirSync(dirname(target), { recursive: true })
+      copyFileSync(join(desktop, 'dist', targetRelative), target)
+    }
   }
+  copySourceTree()
+  if (existsSync(join(host, 'testing'))) throw Error('输出目录混入测试模块')
   for (const file of tests) if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')
 }
 

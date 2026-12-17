@@ -1,13 +1,29 @@
+# ==============================================================================
+# 本地隔离测试环境配置（通过 --spring.profiles.active=test-local 激活）
+# 覆盖 application.yml 中的端口与数据源，使用本地文件型 H2 数据库（MySQL 兼容模式）
+# 适用于无需启动 MySQL/Podman 容器即可运行的端到端联调或本地自动化测试
+# ==============================================================================
+
 server:
+  # 使用独立默认端口 18080，避免与正在运行的桌面端开发服务 8080 端口冲突
   port: ${SERVER_PORT:18080}
+
 spring:
   datasource:
+    # H2 嵌入式文件库：
+    # - MODE=MySQL：启用 MySQL 语法兼容模式
+    # - DATABASE_TO_LOWER=TRUE：表名/列名统一小写，与 MySQL 习惯一致
+    # - DB_CLOSE_ON_EXIT=FALSE：避免 JVM 退出钩子与连接关闭顺序冲突
     url: jdbc:h2:file:./target/test-local/isolated;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_ON_EXIT=FALSE
     username: sa
     password: ""
   flyway:
+    # H2 不支持 MySQL 专有的 JSON 列类型与 CHARACTER SET ascii COLLATE ascii_bin 语法，
+    # 因此通过覆盖 Flyway 占位符将其映射为 H2 支持的 VARCHAR 类型
     placeholders:
       jsonType: VARCHAR(16777216)
       identifierType: VARCHAR(96)
+
 reanchor:
+  # 指向本地测试用的独立 Agent 端口（默认 18001）
   agent-url: ${RA_AGENT_URL:http://127.0.0.1:18001}

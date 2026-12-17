@@ -11,7 +11,7 @@
 | /blind?id=v3 | 无点选专项的普通视频页。模拟页面不含标准答案 |
 | /empty | 冻结文档容器，仅加载测试执行器 |
 
-[scenarios.ts](src/scenarios.ts)维护独立的预期对象和基准指纹。静态快照保存预期 `data-ra-id`，实际结果由 SDK 解析的 DOM 节点提取。同一对象重复命中也会计入误选。异步页面和跨根导航由真实浏览器夹具覆盖。
+[scenarios.ts](src/server/scenarios.ts)维护独立的预期对象和基准指纹。静态快照保存预期 `data-ra-id`，实际结果由 SDK 解析的 DOM 节点提取。同一对象重复命中也会计入误选。异步页面和跨根导航由真实浏览器夹具覆盖。
 
 [无点选专项](src/blind)保存合成场景与历史结构化回答。测试重新构建页面索引、解析回答、生成指纹，再用 SDK 逐个核对元素。此路径通过桌面测试辅助模块运行，可离线复核结果。 [test-blind.ts](../re-anchor-desktop/src/test-blind.ts)
 

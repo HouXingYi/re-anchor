@@ -1,4 +1,9 @@
-/* Shared variables and primitives precede feature-specific rules and viewport overrides. */
+/**
+ * 本文件职责：前端全局样式总入口，按层叠优先级依次引入基础变量、布局框架、各业务模块与响应式覆盖样式。
+ * 在界面/业务链路中的位置：由 src/main.tsx 直接加载，决定整个工作台 CSS 规则的生效顺序。
+ */
+
+/* 基础设计变量与原子类优先加载，其后按工作台骨架、各业务特性、响应式断点与策略管理页顺序层叠。 */
 @import './styles/base.css';
 @import './styles/studio.css';
 @import './styles/account.css';

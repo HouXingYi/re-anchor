@@ -1,3 +1,9 @@
+/**
+ * 本文件职责：定义起始页、常用网站分页库、浏览器地址栏星标收藏按钮及书签编辑弹窗的完整样式与窄屏适配。
+ * 在界面/业务链路中的位置：服务于 BookmarkViews、Browser 收藏按钮与 WorkspaceNav 返回主页按钮。
+ */
+
+/* === 导航栏品牌回主页按钮与页面滚动容器 === */
 .brand-home {
   display: flex;
   align-items: center;
@@ -12,6 +18,8 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+
+/* === 起始页标题、网址卡片与最近浏览/收藏磁贴 === */
 .start-content {
   max-width: 860px;
   margin: auto;
@@ -164,6 +172,8 @@
 .bookmark-text small {
   color: var(--muted);
 }
+
+/* === 常用网站分页列表页 === */
 .library-content {
   max-width: 1060px;
   margin: auto;
@@ -215,6 +225,8 @@
   justify-content: flex-end;
   margin-top: 10px;
 }
+
+/* === 地址栏星标收藏按钮与书签编辑弹窗 === */
 .toolbar .ant-btn.bookmark-toggle {
   width: auto;
   padding-inline: 6px;
@@ -243,6 +255,8 @@
 .bookmark-editor-actions .actions {
   margin-left: auto;
 }
+
+/* === 窄屏断点适配（单列磁贴与隐藏日期列） === */
 @media (max-width: 760px) {
   .bookmark-tiles {
     grid-template-columns: minmax(0, 1fr);

@@ -1,3 +1,22 @@
+/**
+ * 本文件职责：
+ * 定义多领域混合合成 HTML 页面与 4 个高复杂度无点选盲测用例（`x1`–`x4`），
+ * 覆盖放映厅榜单、财务报表、文档预览工具栏与协作团队成员管理四个虚构业务场景。
+ *
+ * 在本地验证/回归测试中的作用：
+ * 由 `src/blind/index.ts` 加载汇总，用于离线盲测回归检验四类关键能力：
+ * 整块容器区域定位（`x1`）、未消歧同名按钮触发 `clarify` 追问（`x2`）、
+ * 纯 SVG 图标按钮视觉/结构辨识（`x3`）以及多分组 + 行内双条件组合筛选（`x4`）。
+ */
+
+/**
+ * 构建通用合成工作区页面 HTML 壳层，包含卡片、网格、表格、工具栏与文档预览样式。
+ *
+ * @param brand - 顶部展示的虚构品牌名。
+ * @param heading - 页面主标题（同时用作 `<title>` 与面包屑文案）。
+ * @param body - 注入 `<main>` 区域的主体 HTML 片段。
+ * @returns 完整静态 HTML 文档字符串。
+ */
 const page = (brand, heading, body) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><title>${heading} · ${brand}</title>
 <style>
@@ -27,22 +46,45 @@ p{color:#516680;margin-top:10px}
 </style></head><body><header><strong>${brand}</strong><span>个人工作区　 /　 ${heading}</span></header>
 <main><h1>${heading}</h1>${body}</main></body></html>`
 
+/**
+ * 渲染单个影视榜单模块 `<section>`（标题、“查看全部”链接与五列作品网格）。
+ *
+ * @param title - 榜单标题（如“番剧热播榜”）。
+ * @param titles - 榜单内 5 部作品标题数组。
+ * @param group - 榜单分组编号，用于拼接跳转链接路径。
+ * @returns 榜单 `<section>` HTML 字符串。
+ */
 function board(title, titles, group) {
   return `<section><div class="row"><h2>${title}</h2><a href="/lists/${group}">查看全部</a></div>
   <div class="grid">${titles.map((name, i) => `<a href="/play/${group}/${i + 1}"><b>${i + 1}</b>${name}</a>`).join('')}</div></section>`
 }
 
+/**
+ * 渲染通用数据表格 HTML。
+ *
+ * @param labels - 表头列名称数组。
+ * @param rows - 二维行数据数组。
+ * @returns `<table>` HTML 字符串。
+ */
 function table(labels, rows) {
   return `<table><thead><tr>${labels.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>
   ${rows.map((row) => `<tr>${row.map((x) => `<td>${x}</td>`).join('')}</tr>`).join('')}
   </tbody></table>`
 }
 
+/**
+ * 渲染带“导出”按钮的月度收支子报表区块（供 `x2` 构造两个完全对等的同名按钮）。
+ *
+ * @param title - 子报表标题（“收入明细”或“支出明细”）。
+ * @param items - 报表明细行数据。
+ * @returns 子报表 `<section>` HTML 字符串。
+ */
 function report(title, items) {
   return `<section><div class="row"><h2>${title}</h2><button>导出</button></div>
   ${table(['月份', '项目', '数量', '金额'], items)}</section>`
 }
 
+// 纯 SVG 无文字、无 aria-label 的文档工具栏按钮组，依次为：新建(+)、下载、收藏(星标)、删除(垃圾桶)、打印。
 const toolbar = [
   'M5 12h14 M12 5v14',
   'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
@@ -53,6 +95,13 @@ const toolbar = [
   .map((d) => `<button><svg viewBox="0 0 24 24"><path d="${d}"/></svg></button>`)
   .join('')
 
+/**
+ * 渲染单个协作团队分组的成员列表区块（每行包含“编辑”和“移除”两个按钮）。
+ *
+ * @param name - 分组名称（“设计组”或“运营组”）。
+ * @param items - 成员信息三元组 `[姓名, 角色, 状态]` 数组。
+ * @returns 团队区块 `<section>` HTML 字符串。
+ */
 function team(name, items) {
   return `<section><h2>${name}</h2>
   ${table(
@@ -62,6 +111,7 @@ function team(name, items) {
 }
 
 module.exports = [
+  // x1：校验在三个结构同构的相邻榜单中精确命中中间“番剧热播榜”的整个 `<section>` 容器。
   {
     id: 'x1',
     name: '相邻榜单中的完整模块',
@@ -78,6 +128,7 @@ module.exports = [
     status: 'found',
     expected: ['main > section:nth-of-type(2)'],
   },
+  // x2：校验指令未指明是“收入明细”还是“支出明细”的导出按钮时，必须进入 `clarify` 澄清状态而非随机猜测。
   {
     id: 'x2',
     name: '两个同名导出按钮，范围未说明',
@@ -98,6 +149,7 @@ module.exports = [
     status: 'clarify',
     expected: [],
   },
+  // x3：校验无文本、无无障碍标签的纯 SVG 工具栏中准确定位第 4 个垃圾桶删除图标按钮。
   {
     id: 'x3',
     name: '无文字图标工具栏',
@@ -112,6 +164,7 @@ module.exports = [
     status: 'found',
     expected: ['.tools > button:nth-of-type(4)'],
   },
+  // x4：校验跨两个团队分组，且同时满足“运营组”+“角色=普通成员”+“状态=已启用”的复合行条件筛选。
   {
     id: 'x4',
     name: '多分组与行内双重条件',

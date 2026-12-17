@@ -1,4 +1,15 @@
-// Only generated HTML, URL and instruction are intended for model input.
+/**
+ * 本文件职责：
+ * 定义虚构电商商家后台（“青岚小店”）的订单管理与商品管理合成 HTML 页面，
+ * 以及 5 个无点选盲测用例（`o1`–`o5`）。
+ *
+ * 在本地验证/回归测试中的作用：
+ * 由 `src/blind/index.ts` 加载汇总，供离线盲测回归与模型评测覆盖常见表格后台场景：
+ * 整列操作与同名干扰排除、按行状态条件筛选、按订单号精确定位、缺省按钮识别以及跨区域改价聚合。
+ * 注意：仅有生成的 HTML、URL 与自然语言指令用于模型输入，标准答案选择器（`expected`）严禁传给模型。
+ */
+
+// 虚构商品名称表，循环填充至订单列表并构成商品管理表格行。
 const products = [
   '春山帆布袋',
   '云海随行杯',
@@ -8,6 +19,13 @@ const products = [
   '山间折叠椅',
 ]
 
+/**
+ * 构建“青岚小店”商家后台统一壳层 HTML 文档（含内联样式、顶部导航栏与主容器）。
+ *
+ * @param title - 页面二级模块标题（如“订单管理”或“商品管理”）。
+ * @param main - 注入 `<main>` 区域的主体 HTML 片段。
+ * @returns 完整可独立加载的静态 HTML 文档字符串。
+ */
 function page(title, main) {
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>${title} · 青岚小店</title>
@@ -40,6 +58,7 @@ function page(title, main) {
 </body></html>`
 }
 
+// 20 笔模拟订单的状态序列，其中第 2/4/6/9/12/14/17/20 行为“未发货”，供条件筛选用例 `o2` 校验。
 const states = [
   '已发货',
   '未发货',
@@ -63,6 +82,7 @@ const states = [
   '未发货',
 ]
 
+// 订单管理页 HTML：顶部包含带同名“删除”按钮的常用筛选方案横幅（`<aside>`）作为干扰项。
 const orders = page(
   '订单管理',
   `
@@ -84,6 +104,7 @@ const orders = page(
   </table>`,
 )
 
+// 商品管理页 HTML：同时提供顶栏“批量调整售价”与表格各行“修改售价”两处改价入口，以及无关的价格记录/改库存按钮。
 const catalog = page(
   '商品管理',
   `
@@ -104,8 +125,11 @@ const catalog = page(
   </table>`,
 )
 
+// 订单类用例复用的虚拟页面地址与 HTML 快照。
 const orderPage = { url: 'https://shop.example.test/orders?view=all', html: orders }
+
 module.exports = [
+  // o1：校验整列同类按钮命中，并排除表格外 `<aside>` 中同名“删除”干扰项。
   {
     id: 'o1',
     name: '整列删除与同名干扰',
@@ -114,6 +138,7 @@ module.exports = [
     status: 'found',
     expected: ['table tbody tr td.actions button:nth-of-type(2)'],
   },
+  // o2：校验基于行内状态列（“未发货”）的条件筛选，并将全部 8 个匹配行归入同一条件分组（`combine: true`）。
   {
     id: 'o2',
     combine: true,
@@ -125,6 +150,7 @@ module.exports = [
       (n) => 'table tbody tr:nth-child(' + n + ') td.actions button:nth-of-type(2)',
     ),
   },
+  // o3：校验按特定订单号（第 17 行 QL-5127）唯一定位单个按钮。
   {
     id: 'o3',
     name: '指定订单的单个按钮',
@@ -133,6 +159,7 @@ module.exports = [
     status: 'found',
     expected: ['table tbody tr:nth-child(17) td.actions button:first-child'],
   },
+  // o4：校验页面不存在“申请退款”按钮时必须返回 `absent` 且不强行误选其他按钮。
   {
     id: 'o4',
     name: '当前页没有退款入口',
@@ -141,6 +168,7 @@ module.exports = [
     status: 'absent',
     expected: [],
   },
+  // o5：校验跨工具栏与表格列同时捕获所有改价入口，保留查看价格走势和修改库存按钮。
   {
     id: 'o5',
     name: '商品改价的批量与单项入口',

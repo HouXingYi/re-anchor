@@ -1,3 +1,11 @@
+/**
+ * @file 悬浮面板点选、F8 快捷捕获、收起后离线核验与重建复验测试。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 经 `node --test` 执行。
+ * - 下游：打包 `src/picker/picker.ts` 并在真实浏览器中模拟长滚动浮层、悬停触发、收起/重建、
+ *   角标数字变动、临时预览与长期屏蔽隔离以及受保护（含密码框）浮层拒绝降级等关键边界。
+ */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -5,13 +13,14 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
 let browser, bundle
+/** 打包点选状态机（显式区分长期屏蔽 `policyBlocked` 与临时预览 `blocked`）并启动 Chromium。 */
 before(async () => {
   const result = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       contents: `
         import {createDOMAdapter} from '@re-anchor/matcher'
-        import {picker} from './picker'
+        import {picker} from './picker/picker'
         const events = []
         const policyBlocked = el => !!el.closest('[data-mask]')
         const blocked = el => !!el.closest('[data-preview]') || policyBlocked(el)
@@ -38,6 +47,12 @@ before(async () => {
 })
 after(() => browser?.close())
 
+/**
+ * 构建包含悬停展开长滚动面板（外框 366×490px、内列表高 2487px）的测试页，并自动悬停入口展开浮层。
+ *
+ * @param t 测试上下文
+ * @param entrance 自定义触发入口 HTML（默认带 `aria-controls="feed"` 按钮，也可传入无 `role` 的 `<span>`）
+ */
 async function open(t, entrance = '<button id="opener" aria-controls="feed">记录</button>') {
   const page = await browser.newPage({ viewport: { width: 1180, height: 760 } })
   t.after(() => page.close())

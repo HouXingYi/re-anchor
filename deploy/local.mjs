@@ -97,7 +97,7 @@ async function runDesktop(serverPort) {
 
 // 端口占用不代表一定是本应用。只有 Electron 通知了已有实例，才视为唤醒成功。
 function activateDesktop() {
-  if (!existsSync(join(desktopDirectory, 'dist', 'tray.js'))) return false
+  if (!existsSync(join(desktopDirectory, 'dist', 'system', 'tray.js'))) return false
   const electron = createRequire(join(desktopDirectory, 'package.json'))('electron')
   const probe = spawnSync(electron, ['.', '--ra-activate-only'], {
     cwd: desktopDirectory,

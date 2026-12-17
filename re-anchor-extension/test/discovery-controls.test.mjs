@@ -1,3 +1,11 @@
+/**
+ * @file 自定义控件发现、指针按钮样式预算、主标题/计数按钮抗变定位与浮层触发器豁免测试。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 经 `node --test` 执行。
+ * - 下游：打包 `src/discovery/discovery.ts`、`src/discovery/resolve-groups.ts` 与 `src/discovery/controls.ts`，
+ *   验证 `pointerButton`、`popoverTrigger`、`isPageSurface` 与 `structuralControl` 在真实 DOM 下的边界与性能预算。
+ */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -5,14 +13,15 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
 let browser, bundle
+/** 打包控件发现与解析模块并启动无头 Chromium。 */
 before(async () => {
   const result = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       contents: `
-        import { pageElements } from './discovery'
-        import { resolveGroups } from './resolve-groups'
-        import { isPageSurface } from './controls'
+        import { pageElements } from './discovery/discovery'
+        import { resolveGroups } from './discovery/resolve-groups'
+        import { isPageSurface } from './discovery/controls'
         window.surface = isPageSurface
         import { compile, createDOMAdapter } from '@re-anchor/matcher'
         const adapter = createDOMAdapter(document)
@@ -36,6 +45,7 @@ before(async () => {
 })
 after(() => browser?.close())
 
+/** 创建合成测试页，注入公共 `.tap` 指针样式与待测发现脚本。 */
 async function setup(t, markup) {
   const page = await browser.newPage()
   t.after(() => page.close())

@@ -1,21 +1,37 @@
+/**
+ * @file Chrome MV3 扩展全链路集成测试（加载真实 `dist/` 打包产物在 Chromium 中端到端运行）。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 在完成 `build.mjs` 打包后执行。
+ * - 下游：直接加载 `dist/` 内的 `manifest.json`、`relay.html`、`relay.js`、`worker.js`、`content.js`，
+ *   通过受信任中继页模拟宿主下发全部控制命令，覆盖悬浮面板、媒体卡片、榜单模块、跨两层跨源 iframe
+ *   与两层 Open Shadow 路由、登录门禁、长期策略父子与强度仲裁（遮罩 > 模糊 > 透明）、SPA 跳转与前 N 项核验。
+ */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright'
 
+/** 三级跨源合成测试地址：顶层页面、第一层跨源 iframe 与第二层嵌套跨源 iframe。 */
 const topOrigin = 'http://127.0.0.1:48111'
 const frameOrigin = 'http://localhost:48112'
 const deepOrigin = 'http://127.0.0.1:48113'
+
+/** 生成带稳定业务行键 `data-item` 与操作属性 `data-op="edit"` 的测试商品行。 */
 const row = (key) =>
   '<article class="item-row" data-item="' +
   key +
   '"><button data-op="edit" class="edit">编辑</button></article>'
+
+/** 包含业务行、密码框、手机号链接（含内联 `onclick`）与私密脚本的典型业务区块夹具，用于验证采集与快照脱敏边界。 */
 const goods =
   '<section data-package="first">' +
   row('A') +
   row('B') +
   '<input type="password" value="private123"><a href="https://example.invalid/key" onclick="unused()">13888888888</a>' +
   '<script type="text/plain">private-script</script></section>'
+
+/** 顶层测试页 HTML，内嵌跨源 iframe 及点击记录脚本。 */
 const main =
   '<!doctype html><body><nav><button data-act="open">展开</button></nav><aside><button data-op="address">编辑</button></aside>' +
   '<main>' +
@@ -26,7 +42,11 @@ const main =
   '<script>window.events = [];document.addEventListener("click",event=>{const el=event.target;' +
   'if(el.dataset.act)el.outerHTML=\'<button class="active" data-act="open">展开</button>\';' +
   'events.push(el.closest("[data-item]")?.dataset.item||el.dataset.op||el.dataset.act)})</script>'
+
+/** 中间层跨源 iframe HTML，继续嵌套最内层跨源 iframe。 */
 const frame = '<!doctype html><body><iframe id="nest" src="' + deepOrigin + '/inner"></iframe>'
+
+/** 最内层跨源 iframe HTML，内部再构造两层嵌套的 Open Shadow DOM 承载业务区块。 */
 const deep =
   '<!doctype html><body><div id="panel"></div><script>' +
   'const inner=document.createElement("div"); inner.id="inner";panel.attachShadow({mode:"open"}).append(inner);' +
@@ -35,6 +55,12 @@ const deep =
   ';' +
   'window.total=0;document.addEventListener("click",()=>total++)</script>'
 
+/**
+ * 启动加载真实 MV3 `dist/` 扩展的 Chromium 持久化上下文：
+ * 1. 打开扩展受信任中继页 `relay.html` 并注入测试桥 `window.reAnchorRelay`（业务页面零注入）；
+ * 2. 打开三层跨源测试页并等待 3 个文档均完成 `hello` 握手；
+ * 3. 返回封装好的 `request`（原始响应）、`call`（断言成功）与 `event`（等待页面事件）工具。
+ */
 async function setup(t) {
   const path = resolve('dist')
   const context = await chromium.launchPersistentContext('', {
@@ -48,8 +74,7 @@ async function setup(t) {
   const relay = await context.newPage()
   await relay.addInitScript(() => {
     window.messages = []
-    // The test bridge exists only on the extension page; the target pages
-    // receive no preload, injected API, network service or test-specific IPC.
+    // 测试桥仅存在于扩展私有中继页上；业务测试页无任何预加载脚本、注入 API 或专用 IPC。
     window.reAnchorRelay = {
       listen(fn) {
         window.command = fn
@@ -114,7 +139,7 @@ async function setup(t) {
   return { page, peers, relay, top, call, request, event }
 }
 
-// Synthetic media cards deliberately have no ids or per-row business keys.
+// 合成媒体卡片夹具故意不含 id 或行级业务键，且携带待剔除的私密查询参数（token/spm_id）。
 const mediaBoard = `
   <header><nav class="top-nav"><a href="/channel"><span>频道</span></a></nav></header>
   <main class="feed">
@@ -130,6 +155,7 @@ const mediaBoard = `
   </main>
   <footer><a href="/channel"><span>频道</span></a></footer>`
 
+/** 快捷夹具：基于 `setup()` 替换顶层 `document.body` 内容，并封装一次完整的点选（`capture.pick` + 点击 + 断言）辅助函数。 */
 async function board(t, markup = mediaBoard) {
   const { page, relay, ...api } = await setup(t)
   await page.evaluate((html) => {
@@ -153,6 +179,7 @@ async function board(t, markup = mediaBoard) {
   return { page, relay, pick, ...api }
 }
 
+/** 悬浮面板标准夹具：包含带 `aria-controls` 的触发器、主浮层以及位于右侧 310px 处超过 44px 阈值的无关浮层。 */
 const popupBoard = `<style>
   .upload-holder { position: relative; display: inline-block; }
   .upload-popup, .unrelated-popup { display:none; position:absolute; top:24px; left:0;
@@ -330,7 +357,7 @@ test('围绕当前封面扩大范围时，只合并同一卡片的封面和标�
   const title = id('标题2')
   assert.ok(cover && title)
 
-  // The existing draft already contains the exact cover link, as a previous AI turn may produce.
+  // 现有草稿已包含精确的封面链接（模拟上一轮 AI 解析产物），供本轮作为扩展锚点。
   const first = await call('capture.resolve', { groups: [{ name: '封面', ids: [cover] }] })
   const selectedLayerId = first.picks[0]?.layerId
   assert.ok(selectedLayerId)
@@ -385,7 +412,7 @@ test('围绕当前封面扩大范围时，只合并同一卡片的封面和标�
     el.setAttribute('href', '/video/tile2?spm_id=title')
   })
 
-  // A previously recorded layer cannot anchor expansion after the site recycles its link.
+  // 站点复用并替换该链接目标后，此前记录的层级不得再作为扩大到整卡的锚点。
   await page
     .locator('.tile')
     .nth(2)
@@ -426,6 +453,7 @@ test('同构的普通控件可以显式选用局部位置，结构增加项后�
   assert.equal(changed.count, 0)
 })
 
+/** 导航专题条夹具：混有长文本、透明链接、隐藏链接和带私密参数的公开链接。 */
 const strip =
   '<div class="topic-strip" style="padding:20px">' +
   '<span>private-label' +
@@ -435,8 +463,11 @@ const strip =
   '<div class="entries"><a href="/category/a?token=private-token">专题一</a><a href="/category/b">专题二</a></div>' +
   '<div><a href="/category/c">专题三</a><a href="/more" hidden>隐藏入口</a><button data-act="all">全部分区</button></div>' +
   '</div>'
+
+/** 点击容器左上角留白处的偏移选项。 */
 const padding = { position: { x: 6, y: 6 } }
 
+/** 生成同结构多条目榜单模块 HTML（含标题栏“更多”链接与 12 条带 token 查询串的动态条目）。 */
 function ranking(heading, slug) {
   const links = Array.from(
     { length: 12 },
@@ -594,6 +625,7 @@ test('多层非语义标题、标题栏空白与静态重建均定位同一模�
     assert.equal((await call('matcher.preview', candidate)).count, candidate.count)
 })
 
+/** 视频播放页夹具：含一级主标题 `<h1>`、`<video>` 播放器及下方操作栏。 */
 const playerColumn = `
   <div class="watch-column" style="width:66%;padding:12px">
     <div class="watch-info">
@@ -1150,7 +1182,7 @@ test('MV3 对真实事件拦截、采集、快照、动态屏蔽', async (t) => 
   await page.evaluate((html) => {
     const section = document.querySelector('section')
     section.insertAdjacentHTML('beforeend', html)
-    // Immediately after an insertion, before MutationObserver delivery.
+    // 插入新行后立即在同一个 JS 任务内同步触发 click（此时 MutationObserver 尚未投递），验证实时拦截。
     section.lastElementChild.querySelector('button').click()
   }, row('C'))
   await event('matcher.stale')
@@ -1251,6 +1283,7 @@ test('显式登录挑战阻止预览及快照，忽略隐藏和改密表单', as
   assert.equal((await preview()).decision, 'matched')
 })
 
+/** 构造单条最小长期屏蔽守卫规则（用于测试 `policy.apply` 的优先级仲裁与跨文档同步）。 */
 function guard(id, css, mask = 'overlay') {
   return {
     id,
@@ -1267,12 +1300,16 @@ function guard(id, css, mask = 'overlay') {
     },
   }
 }
+
+/** 等待中继页收到的最新一条 `policy.status` 事件中的生效 ID 集合与预期完全一致。 */
 async function latest(relay, ids) {
   await relay.waitForFunction((expected) => {
     const last = messages.filter((m) => m.type === 'policy.status').at(-1)
     return last && last.payload.ids.slice().sort().join(',') === expected.slice().sort().join(',')
   }, ids)
 }
+
+/** 通过 CDP `DOM.getDocument({ pierce: true })` 穿透读取闭合 Shadow 覆盖层内当前绘制的所有框体样式属性。 */
 async function masks(page) {
   await page.evaluate(
     () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),

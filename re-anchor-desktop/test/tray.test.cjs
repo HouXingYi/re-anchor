@@ -1,8 +1,25 @@
+/**
+ * @file Windows 系统托盘生命周期与主窗口隐藏/退出交互单元测试（Node `node:test`）。
+ *
+ * 【本文件职责】
+ * 通过注入模拟的 Electron `app`、`Tray` 与 `Menu`，验证 `installWindowsTray()` 的关键行为：
+ * 1. 点击窗口关闭仅隐藏到后台，点击托盘或气泡可唤醒同一窗口，首次隐藏气泡提示只展示一次且静音；
+ * 2. 右键菜单可恢复最小化窗口，也可通过「退出 Re:Anchor」彻底销毁窗口与托盘并解绑 `before-quit`；
+ * 3. 系统会话结束（`session-end`）或托盘意外销毁时，关闭窗口直接退出防止残留无法恢复的后台窗口。
+ *
+ * 【在测试链路中的上下游位置】
+ * - 运行环境：Node.js 单元测试进程（`pnpm --filter @re-anchor/desktop run test`）。
+ * - 被测产物：`dist/system/tray.js`（源自 `src/system/tray.ts`）。
+ */
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
-const { installWindowsTray } = require('../dist/tray')
+const { installWindowsTray } = require('../dist/system/tray')
 
+/**
+ * 组装模拟的 `app`、`BrowserWindow` 与 `Tray` 环境并安装托盘逻辑，供各测试用例驱动事件验证。
+ * @returns 包含 `{ app, win, tray }` 模拟对象的测试夹具。
+ */
 function setup() {
   const app = new EventEmitter()
   const win = Object.assign(new EventEmitter(), {

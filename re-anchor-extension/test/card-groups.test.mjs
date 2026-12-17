@@ -1,3 +1,11 @@
+/**
+ * @file 大图相邻视觉卡片组（`layoutGroup`）端到端行为测试。
+ *
+ * 上下游位置：
+ * - 上游：由 `pnpm --filter @re-anchor/extension run test` 经 `node --test` 执行。
+ * - 下游：使用 esbuild 将 `src/picker/picker.ts` 与 `src/content/*` 打包注入真实 Chromium（Playwright）合成页，
+ *   验证单卡点选、镜像布局、已屏蔽卡位排除、单块合并高亮/遮罩、卡片间隙点击、多格组合并及静态快照离线复验。
+ */
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { build } from 'esbuild'
@@ -5,17 +13,19 @@ import { chromium } from 'playwright'
 import { fileURLToPath } from 'node:url'
 
 let browser, bundle
+/** 打包点选器、覆盖层、屏蔽守卫、快照取证与预览会话为浏览器注入脚本，并启动无头 Chromium。 */
 before(async () => {
   const result = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/', import.meta.url)),
       contents: `
         import {compile,createDOMAdapter} from '@re-anchor/matcher'
-        import {picker} from './picker'
-        import {overlay} from './overlay'
-        import {policyGuards} from './guards'
-        import {snapshot} from './evidence'
-        import {previewSession} from './preview'
+        import {picker} from './picker/picker'
+        import {overlay} from './content/overlay'
+        import {policyGuards} from './content/guards'
+        import {snapshot} from './content/evidence'
+        import {previewSession} from './content/preview'
+        // 仅在测试夹具中临时截获 overlay 内部的闭合 ShadowRoot 引用，用于断言实际绘制的覆盖框几何属性
         const attach = Element.prototype.attachShadow
         let shadow
         Element.prototype.attachShadow=function(init){return shadow=attach.call(this,init)}
@@ -44,6 +54,12 @@ before(async () => {
 })
 after(() => browser?.close())
 
+/**
+ * 构建包含 5 列 CSS Grid、跨两行两列大图（支持左/右镜像）及 11 张卡片（其中 6 张位于大图旁、5 张位于下方）的合成页面。
+ *
+ * @param t 当前测试上下文，用于注册页面自动关闭钩子
+ * @param mirror 为 `true` 时大图居右、6 张相邻卡片位于大图左侧；为 `false` 时大图居左、卡片居右
+ */
 async function open(t, mirror = false) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 760 } })
   t.after(() => page.close())
@@ -64,6 +80,14 @@ async function open(t, mirror = false) {
   return page
 }
 
+/**
+ * 辅助函数：启动点选态，按需验证悬停时的蓝色覆盖框边界，点击目标并断言收到 `capture.picked` 事件。
+ *
+ * @param page Playwright 页面实例
+ * @param selector 待点击元素的 CSS 选择器
+ * @param hovered 可选的预期高亮框对应元素选择器
+ * @returns `capture.picked` 事件载荷
+ */
 async function pick(page, selector, hovered) {
   await page.evaluate(() => {
     events.length = 0

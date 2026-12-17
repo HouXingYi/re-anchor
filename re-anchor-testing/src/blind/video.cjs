@@ -1,3 +1,13 @@
+/**
+ * 本文件职责：
+ * 定义虚构视频播放页（“星海视频”）合成 HTML 页面以及 3 个无点选盲测用例（`v1`–`v3`）。
+ *
+ * 在本地验证/回归测试中的作用：
+ * 由 `src/blind/index.ts` 加载汇总，重点检验在顶栏、视频操作栏、评论区与相关推荐卡片同时存在
+ * 同名按钮（点赞、收藏、分享）时的区域隔离精度、多操作拆分组（`separate: true`）以及 URL 生效范围正则校验。
+ */
+
+// 虚构视频播放页完整 HTML：在 `<nav aria-label="视频操作栏">` 之外的顶栏、评论区和推荐栏均埋设同名按钮干扰项。
 const html = `<!doctype html><html lang="zh"><meta charset="utf-8"><style>
 *{box-sizing:border-box}body{margin:0;font:16px/1.45 "Microsoft YaHei";color:#243344}
 header,nav,.row{display:flex;align-items:center;gap:20px}
@@ -22,8 +32,12 @@ nav{padding:7px 0 14px;border-bottom:1px solid #dae1ea}section>small{display:blo
 <section><b>冰川漫游</b><small>冰川工作室</small><div class="row"><button>收藏</button><button>分享</button></div></section>
 <section><b>深海花园</b><small>海洋来信</small><div class="row"><button>收藏</button><button>分享</button></div></section>
 </aside></main></body></html>`
+
+// 三个视频用例共用的合成页面内容与带分 P 参数的虚拟播放页 URL。
 const page = { html, url: 'https://video.example.test/video/BV1X9Z7T3C2N/?p=2&track=demo' }
+
 module.exports = [
+  // v1：校验仅选中视频操作栏下的“点赞”，不波及评论区的两个同名“点赞”按钮。
   {
     id: 'v1',
     name: '视频点赞与评论点赞',
@@ -32,6 +46,7 @@ module.exports = [
     status: 'found',
     expected: ['nav button[aria-label="点赞"]'],
   },
+  // v2：校验视频操作栏中四个语义不同的按钮必须拆分为 4 个独立分组（`separate: true`），且保留末位“举报”。
   {
     id: 'v2',
     separate: true,
@@ -41,6 +56,7 @@ module.exports = [
     status: 'found',
     expected: ['nav button:not(:last-child)'],
   },
+  // v3：校验选中视频点赞的同时，生成的 URL 正则规则需精确匹配 BV/av 视频播放页及分 P，排除首页、番剧页与子路径。
   {
     id: 'v3',
     name: '普通视频范围与分 P',
@@ -49,6 +65,7 @@ module.exports = [
       '我想在本站所有普通视频播放页（/video/ 下 BV 号或 av 数字编号，包括分 P）屏蔽视频的点赞。不要覆盖首页、番剧或其他域名。请一起修改网址范围。',
     status: 'found',
     expected: ['nav button[aria-label="点赞"]'],
+    // `[待测 URL, 是否应当命中规则]` 正反用例集。
     urlTests: [
       ['https://video.example.test/video/BV1X9Z7T3C2N/?p=2&track=demo', true],
       ['https://video.example.test/video/BV1kX4y1d7RT', true],
