@@ -1069,3 +1069,108 @@ test('局部候选复用原生和显式角色，不能把两个同名操作误�
     'uncertain',
   )
 })
+
+/** 验证 Portal 下拉弹层外壳包含受控 listbox 且非密码 combobox 豁免 autocomplete=new-password，而真实密码框仍受阻断 */
+test('Portal 下拉面板可按内部受控 listbox 唯一关联，非密码 combobox 不误判敏感而真密码框仍拒绝', async (t) => {
+  const html = `
+    <style>
+      #box { position: relative; padding: 12px; }
+      #combo { width: 140px; height: 28px; }
+      #portal { position: fixed; left: 12px; top: 44px; width: 220px; height: 120px; background: #fff; }
+      .opt { display: block; height: 28px; }
+    </style>
+    <div id="box">
+      <input id="combo" role="combobox" type="text" autocomplete="new-password" aria-controls="_r_93__list" />
+    </div>
+    <div>
+      <div id="portal">
+        <div>
+          <div role="listbox" id="_r_93__list" style="height:0;width:0;overflow:hidden">
+            <div role="option">Alpha</div>
+          </div>
+          <div class="opt" title="Alpha">Alpha</div>
+        </div>
+      </div>
+    </div>`
+  const page = await fixture(t, html)
+  const result = await page.evaluate(() => {
+    const portal = document.querySelector('#portal')
+    const combo = document.querySelector('#combo')
+    const anchor = { relation: 'idref', triggerCss: '#combo' }
+    const located = sdk.locatePopup(document, anchor, 'div:has(> div > #_r_93__list)')
+    const allowedPanel = sdk.isPopupPanel(portal)
+    const comboInPanel = document.createElement('input')
+    comboInPanel.setAttribute('role', 'combobox')
+    comboInPanel.setAttribute('autocomplete', 'new-password')
+    portal.append(comboInPanel)
+    const stillAllowedWithCombobox = sdk.isPopupPanel(portal)
+    const currentPasswordCombo = document.createElement('input')
+    currentPasswordCombo.setAttribute('role', 'combobox')
+    currentPasswordCombo.setAttribute('autocomplete', 'current-password')
+    portal.append(currentPasswordCombo)
+    const blockedWithCurrentPasswordCombo = sdk.isPopupPanel(portal)
+    currentPasswordCombo.remove()
+    const realPassword = document.createElement('input')
+    realPassword.type = 'password'
+    portal.append(realPassword)
+    const blockedWithPassword = sdk.isPopupPanel(portal)
+    return {
+      matchedTrigger: located.trigger === combo,
+      matchedPanel: located.panel === portal,
+      reason: located.reason ?? null,
+      allowedPanel,
+      stillAllowedWithCombobox,
+      blockedWithCurrentPasswordCombo,
+      blockedWithPassword,
+    }
+  })
+  assert.deepEqual(result, {
+    matchedTrigger: true,
+    matchedPanel: true,
+    reason: null,
+    allowedPanel: true,
+    stillAllowedWithCombobox: true,
+    blockedWithCurrentPasswordCombo: false,
+    blockedWithPassword: false,
+  })
+})
+
+/** 验证存量或持久化使用 UUID v4 作为合法业务主键的规则在运行期仍正常匹配 */
+test('持久化业务 UUID v4 行键在运行期保持兼容，不误伤存量业务规则', async (t) => {
+  const html = `
+    <div id="orders">
+      <div class="row" data-order-id="550e8400-e29b-41d4-a716-446655440001"><a href="/o/1">订单 1</a></div>
+      <div class="row" data-order-id="550e8400-e29b-41d4-a716-446655440002"><a href="/o/2">订单 2</a></div>
+    </div>`
+  const page = await fixture(t, html)
+  const result = await page.evaluate(() => {
+    const fp = {
+      schemaVersion: 1,
+      enginePolicy: 'dom-v1',
+      intent: '指定订单',
+      scope: { origin: location.origin, pathPrefix: location.pathname, roots: [] },
+      region: { css: '#orders', cardinality: 'one' },
+      units: { css: '[data-order-id]', unitKey: 'data-order-id' },
+      identity: {
+        kind: 'unitKeyEquals',
+        key: 'data-order-id',
+        expected: '550e8400-e29b-41d4-a716-446655440001',
+      },
+      target: {
+        cardinality: 'one',
+        css: ['#orders a'],
+        must: [{ kind: 'role', equals: 'link' }],
+        exclude: [],
+        signals: [],
+      },
+      verify: { ready: 'regionVisible', coverage: 'specifiedUnit', empty: 'reject' },
+    }
+    const match = a.query(sdk.compile(fp), 'verify')
+    return {
+      decision: match.decision,
+      count: match.targets.length,
+      text: match.targets.map((ref) => a.resolve(ref).textContent),
+    }
+  })
+  assert.deepEqual(result, { decision: 'matched', count: 1, text: ['订单 1'] })
+})

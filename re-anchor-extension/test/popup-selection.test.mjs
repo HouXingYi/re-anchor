@@ -245,3 +245,111 @@ test('没有可核验的弹层时 F8 明确失败，受保护的面板不能降�
     payload: { reason: 'POPUP_UNVERIFIED' },
   })
 })
+
+test('固定顶部导航栏内的搜索输入框不会误报 POPUP_UNVERIFIED，可正常点选并唯一命中', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1180, height: 760 } })
+  t.after(() => page.close())
+  const markup = `<!doctype html>
+    <style>
+      body{margin:0}
+      .bili-header{position:fixed;top:0;left:0;width:100%;height:64px;display:flex;align-items:center;gap:16px;background:#fff;z-index:100}
+      .search-box{position:relative;width:360px;height:40px}
+      .nav-search-input{width:100%;height:36px;box-sizing:border-box}
+      .search-panel{position:absolute;top:40px;left:0;width:360px;height:140px;display:none}
+    </style>
+    <header class="bili-header">
+      <div class="v-popover-wrap"><a href="/live">直播</a></div>
+      <div class="search-box">
+        <form id="nav-searchform">
+          <input class="nav-search-input" type="text" placeholder="搜索视频" autocomplete="off" />
+        </form>
+        <div class="search-panel"><a href="/hot">热搜</a></div>
+      </div>
+    </header>`
+  await page.route('**/*', (route) =>
+    route.request().url() === 'https://local.test/'
+      ? route.fulfill({ contentType: 'text/html;charset=utf-8', body: markup })
+      : route.abort(),
+  )
+  await page.goto('https://local.test/')
+  await page.addScriptTag({ content: bundle })
+  await page.evaluate(() => window.start())
+  await page.locator('.nav-search-input').click()
+  const res = await page.evaluate(() => window.result())
+  assert.equal(res?.type, 'capture.picked')
+  assert.equal(res.payload.candidates[0]?.count, 1)
+})
+
+test('AntD 风格复合 combobox（含 new-password）和 Portal 虚拟下拉菜单均能正常采集与核验', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 1180, height: 760 } })
+  t.after(() => page.close())
+  const markup = `<!doctype html>
+    <style>
+      body{margin:0;padding:20px}
+      .ant-select{position:relative;display:inline-flex;align-items:center;width:160px;height:32px;border:1px solid #ccc;padding:0 8px}
+      .ant-select-content{flex:1;position:relative;height:24px;display:flex;align-items:center}
+      .ant-select-input{width:100%;height:22px;border:0;outline:none;background:transparent}
+      .ant-select-suffix{width:12px;height:12px;display:flex;align-items:center;justify-content:center}
+      .ant-select-dropdown{position:absolute;left:20px;top:60px;width:220px;height:100px;background:#fff;border:1px solid #ddd}
+      .ant-select-item-option{height:32px;line-height:32px;padding:0 12px}
+    </style>
+    <section id="components-select-demo-search">
+      <div class="ant-select css-13xtzji">
+        <div class="ant-select-content" title="Lucy">
+          <input id="_r_93_" class="ant-select-input" role="combobox" type="text" autocomplete="new-password" aria-controls="_r_93__list" />
+        </div>
+        <div class="ant-select-suffix">
+          <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4"></path></svg>
+        </div>
+      </div>
+    </section>
+    <div>
+      <div class="ant-select-dropdown css-13xtzji">
+        <div>
+          <div role="listbox" id="_r_93__list" style="height:0;width:0;overflow:hidden">
+            <div role="option" aria-label="aojunhao123">aojunhao123</div>
+            <div role="option" aria-label="jack">jack</div>
+          </div>
+          <div class="rc-virtual-list">
+            <div class="ant-select-item ant-select-item-option" title="aojunhao123">
+              <div class="ant-select-item-option-content">aojunhao123</div>
+            </div>
+            <div class="ant-select-item ant-select-item-option" title="jack">
+              <div class="ant-select-item-option-content">jack</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`
+  await page.route('**/*', (route) =>
+    route.request().url() === 'https://local.test/'
+      ? route.fulfill({ contentType: 'text/html;charset=utf-8', body: markup })
+      : route.abort(),
+  )
+  await page.goto('https://local.test/')
+  await page.addScriptTag({ content: bundle })
+
+  // 1) 点选内部带 autocomplete="new-password" 的 combobox 输入框：不触发敏感拦截且归并到整组下拉框
+  await page.evaluate(() => window.start())
+  await page.locator('#_r_93_').click()
+  const inputPick = await page.evaluate(() => window.result())
+  assert.equal(inputPick?.type, 'capture.picked')
+  assert.equal(inputPick.payload.candidates[0]?.count, 1)
+
+  // 2) 点选右侧 12×12 下拉箭头：同样归并到整组下拉框，不停留在 12×12 图标包装上
+  await page.evaluate(() => window.start())
+  await page.locator('.ant-select-suffix svg').click()
+  const arrowPick = await page.evaluate(() => window.result())
+  assert.equal(arrowPick?.type, 'capture.picked')
+  assert.deepEqual(arrowPick.payload.fingerprint, inputPick.payload.fingerprint)
+
+  // 3) 点选 Portal 虚拟列表下拉菜单里的选项：正常识别为浮层内可核验控件并产出离线证据
+  await page.evaluate(() => window.start())
+  await page.locator('.ant-select-item-option-content').first().click()
+  const optionPick = await page.evaluate(() => window.result())
+  assert.equal(optionPick?.type, 'capture.picked')
+  assert.ok(optionPick.payload.evidenceId)
+  const proof = await page.evaluate(() => window.proof())
+  assert.equal(proof.pick.fingerprint.target.popup.relation, 'idref')
+  assert.equal(proof.pick.fingerprint.intent, 'aojunhao123')
+})

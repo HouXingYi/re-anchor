@@ -109,6 +109,20 @@ describe('区域选择与本地核对', () => {
       'clarify',
     )
     expect(correctedSelection(found, { ...next, fragmented: '栏目' }).status).toBe('clarify')
+    // 单目标草稿首次未解析出 picks（action=append 或 indices=[0]）时，经 roundAdvice 归一化后与二次成功替换对齐，不再误拒
+    const firstFailed = roundAdvice(draft, { ...found, picks: [], action: 'append', indices: [0] })
+    const secondFixed = roundAdvice(draft, {
+      ...found,
+      picks: [entry('编辑首段')],
+      unresolved: [],
+      action: 'replace',
+      indices: undefined,
+    })
+    expect(correctedSelection(firstFailed, secondFixed)).toMatchObject({
+      status: 'found',
+      action: 'replace',
+      picks: [entry('编辑首段')],
+    })
   })
 })
 

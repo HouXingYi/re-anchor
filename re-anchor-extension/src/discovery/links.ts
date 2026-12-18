@@ -14,7 +14,15 @@ import {
   type Feature,
   visible,
 } from '@re-anchor/matcher'
-import { simpleClass, stableId } from '../locator/anchors'
+import {
+  actionKeys,
+  attr,
+  dataKey,
+  moduleHashClass,
+  safeAttr,
+  stableClasses,
+  stableId,
+} from '../locator/anchors'
 import { safeText } from './controls'
 import { navigationSelector } from './landmarks'
 import type { Candidate } from '../locator/strategies'
@@ -143,8 +151,37 @@ export function samePublicDestination(left: Element, right: Element) {
   return destination !== undefined && destination === publicLinkKey(right)
 }
 
+/** 统计节点在父元素下同标签直接兄弟的数量。 */
+function sameTagSiblingCount(el: Element) {
+  if (!el.parentElement) return 0
+  return Array.from(el.parentElement.children).filter(
+    (sibling) => sibling.localName === el.localName,
+  ).length
+}
+
+/** 判断节点是否属于存在同类兄弟的列表行/项容器（`li`/`tr`/`article`/`[role=listitem]`/`[role=row]`）。 */
+function isRepeatingRow(el: Element) {
+  return el.matches('li,tr,article,[role=listitem],[role=row]') && sameTagSiblingCount(el) > 1
+}
+
+/**
+ * 判断候选容器是否位于重复列表行内部（例如 `<li><div data-testid="title-wrap-1">...</div></li>`）：
+ * 若节点自身或到达外层地标前的祖先是带兄弟的列表行，则该节点属于行内局部包装，不能充当整组列表的 `region`。
+ */
+function insideRepeatingRow(el: Element) {
+  for (let cur: Element | null = el; cur && !cur.matches('html,body'); cur = cur.parentElement) {
+    if (isRepeatingRow(cur)) return true
+    if (cur.matches(landmark)) return false
+  }
+  return false
+}
+
 /**
  * 沿父链寻找距离链接最近的、在当前 DOM 根下全局唯一且可见的语义地标/容器选择器。
+ * 依次尝试稳定 ID、操作/测试属性（`data-testid` 等）、安全业务 `data-*` 属性、地标 `aria-label`、
+ * 稳定类名与标准地标标签；若父节点是重复列表行或嵌套在重复列表行内部的唯一包装层，
+ * 则继续向上寻找包含全部兄弟行的共同列表区域，避免把整个列表缩窄为单行；
+ * 同时保留左右并列带独立稳定 `#id` 的非列表面板（如 `#left-panel` / `#right-panel`）。
  *
  * @param element 链接元素
  * @returns 唯一区域选择器；找不到则返回 `undefined`
@@ -156,13 +193,35 @@ function nearestRegion(element: Element) {
     parent && !parent.matches('html,body');
     parent = parent.parentElement
   ) {
+    if (insideRepeatingRow(parent)) continue
+    const siblingCount = sameTagSiblingCount(parent)
+    if (siblingCount > 1 && !parent.matches(landmark) && !stableId(parent.id)) continue
     const tag = CSS.escape(parent.localName)
     const selectors: string[] = []
-    if (parent.matches(landmark)) selectors.push(tag)
-    const cls = simpleClass(parent)
-    if (cls && !privatePath.test(cls)) selectors.push(tag + '.' + CSS.escape(cls))
     if (stableId(parent.id) && !privatePath.test(parent.id))
       selectors.push('#' + CSS.escape(parent.id))
+    for (const { name, value } of Array.from(parent.attributes)) {
+      if (
+        (actionKeys.includes(name) || dataKey(name)) &&
+        safeAttr(value) &&
+        !privatePath.test(value)
+      ) {
+        selectors.push(tag + attr(name, value))
+      }
+    }
+    const aria = parent.getAttribute('aria-label')?.trim()
+    if (
+      aria &&
+      parent.matches(landmark) &&
+      aria.length <= 60 &&
+      safeText(aria) === aria &&
+      !privatePath.test(aria)
+    ) {
+      selectors.push(tag + attr('aria-label', aria))
+    }
+    const cls = stableClasses(parent).find((c) => !privatePath.test(c))
+    if (cls) selectors.push(tag + '.' + CSS.escape(cls))
+    if (parent.matches(landmark)) selectors.push(tag)
     for (const css of selectors) {
       if (root.querySelectorAll(css).length === 1 && visible(parent)) return css
     }
@@ -170,57 +229,128 @@ function nearestRegion(element: Element) {
 }
 
 /**
- * 提取链接的结构形态家族选择器（区分封面媒体链接、标题内链接与普通纯文字链接），
- * 用于把同一卡片内指向相同 URL 的“封面”与“标题”明确拆开，不依赖 DOM 顺序或动态文本。
+ * 提取链接的结构形态家族选择器（区分封面媒体链接、标题外包/内嵌链接、可复用操作属性链接与普通纯文字链接），
+ * 用于把同一卡片内指向相同 URL 的“封面”与“标题”明确拆开，也能区分现代列表中“商品/Issue 标题”与价格/作者/标签链接。
  *
  * @param element 链接元素
- * @returns 家族选择器 `family`、是否含视觉媒体 `visual` 及是否具备结构特征 `structured`
+ * @param scopeRoot 用于统计 `actionKey` 是否在所属列表/区域内共享复用的作用域容器（避免跨独立列表误判）
+ * @param regionEl 可选的已确定外层区域节点（若 `regionEl` 本身即是标题节点，不再重复叠加 `h1 ` 祖先约束）
+ * @returns 家族选择器 `family`、不含外层标题前缀的内层片段 `innerFamily`、外层标题节点 `heading`、
+ *          是否含视觉媒体 `visual`、是否仅靠哈希类区分 `hashOnly` 及是否具备结构特征 `structured`
  */
-export function linkShape(element: Element) {
+export function linkShape(element: Element, scopeRoot?: ParentNode, regionEl?: Element | null) {
+  const scope =
+    scopeRoot ??
+    element.closest('ul,ol,tbody,[role=list],[role=feed],section,nav,aside,header,footer') ??
+    (element.getRootNode() as DomRoot)
   const tag = CSS.escape(element.localName)
   const base = element.matches('a[href]') ? 'a[href]' : tag + '[role="link"]'
-  const className = simpleClass(element)
+  // 仅当操作属性在当前列表/区域内存在多个同值副本时才视为同类“形态家族”；逐项唯一属性（含跨不同列表重复的 item-1）不拆散同类分组
+  const actionKey = actionKeys.find((k) => {
+    const val = element.getAttribute(k) || ''
+    return (
+      safeAttr(val) &&
+      !privatePath.test(val) &&
+      scope.querySelectorAll(base + attr(k, val)).length > 1
+    )
+  })
+  // 保留前 3 个稳定语义类并规范排序（消除同类元素 class 书写顺序差异，自动跳过易变状态类与 CSS Modules 哈希类），
+  // 同时与共享 actionKey 叠加（不再互斥二选一），防止通用类 `.link` 或通用 `data-testid="row-link"` 掩盖 `.product-title`
+  const safeClasses = stableClasses(element)
+    .filter((c) => !privatePath.test(c))
+    .sort()
+    .slice(0, 3)
+  const hasHashClass = Array.from(element.classList).some((c) => moduleHashClass.test(c))
   const visual = !!element.querySelector(media)
-  const heading = element.parentElement?.closest('h1,h2,h3,h4,h5,h6,[role=heading]')
-  let family = base
-  if (className && !privatePath.test(className)) family += '.' + CSS.escape(className)
-  if (visual) family += ':has(' + media + ')'
-  else if (heading) family = CSS.escape(heading.localName) + ' ' + family
-  else family += ':not(:has(' + media + '))'
-  return { family, visual, structured: Boolean(heading || visual || className) }
+  const rawHeading = element.parentElement?.closest('h1,h2,h3,h4,h5,h6,[role=heading]')
+  // 若 region 本身就是该标题元素（如 `#firstHeading`）或其后代，不能再在局部选择器里叠加 `h1 `，否则拼出 `#firstHeading h1 a` 永不命中
+  const heading =
+    rawHeading && (!regionEl || (regionEl !== rawHeading && regionEl.contains(rawHeading)))
+      ? rawHeading
+      : null
+  // 兼容 HTML5 标准写法：链接包裹标题（如 `<a class="..."><h2 ...>商品标题</h2></a>`）
+  const innerHeading = !visual && !rawHeading ? element.querySelector('h1,h2,h3,h4,h5,h6') : null
+  let innerFamily = base
+  if (actionKey) innerFamily += attr(actionKey, element.getAttribute(actionKey)!)
+  for (const cls of safeClasses) innerFamily += '.' + CSS.escape(cls)
+  let family = innerFamily
+  if (visual) {
+    innerFamily += ':has(' + media + ')'
+    family = innerFamily
+  } else if (heading) {
+    family = CSS.escape(heading.localName) + ' ' + innerFamily
+  } else if (innerHeading) {
+    innerFamily += ':has(' + CSS.escape(innerHeading.localName) + ')'
+    family = innerFamily
+  } else {
+    innerFamily += ':not(:has(' + media + '))'
+    family = innerFamily
+  }
+  const hasSemanticTrait = Boolean(
+    actionKey || heading || innerHeading || visual || safeClasses.length,
+  )
+  return {
+    family,
+    innerFamily,
+    heading,
+    visual,
+    hashOnly: hasHashClass && !hasSemanticTrait,
+    structured: hasSemanticTrait,
+  }
 }
 
 /**
- * 在 `linkShape` 基础上进一步识别链接所在的可重复卡片包装选择器（`article`/`li` 或重复出现的类名容器）。
+ * 在 `linkShape` 基础上进一步识别链接所在的可重复卡片包装选择器（`article`/`li`、重复 `data-*` 容器或重复出现的类名容器）。
+ * 当平铺重复标题本身充当卡片包装（如 `<div id="results"><h3 class="title"><a>...</a></h3>...</div>`）时，
+ * 自动消除 `card` 与 `heading` 的重复叠加（避免拼出 `h3.title h3 a`）。
  *
  * @param element 链接元素
  * @param area 当前已确定的外层区域选择器（向上查找时到此为止）
- * @returns 含卡片选择器 `card` 的完整链接家族描述
+ * @param regionEl 可选的已确定外层区域节点
+ * @returns 含卡片选择器 `card` 及去重后组内形态 `groupFamily` 的完整链接家族描述
  */
-function linkFamily(element: Element, area?: string) {
-  const shape = linkShape(element)
+function linkFamily(element: Element, area?: string, regionEl?: Element | null) {
+  const shape = linkShape(element, regionEl ?? undefined, regionEl)
   // 同一个卡片中的封面与标题经常跳转到同一地址。用控件结构与局部容器区分，
   // 不依赖列表顺序、播放计数和鼠标悬停时出现的文案。
   let card: string | undefined
+  let cardEl: Element | undefined
   for (
     let parent = element.parentElement;
     parent && !parent.matches('html,body');
     parent = parent.parentElement
   ) {
     if (area && parent.matches(area)) break
-    const cls = simpleClass(parent)
-    if (!parent.matches('article,li,[role=listitem]') && (!cls || privatePath.test(cls))) continue
-    const selector =
-      CSS.escape(parent.localName) + (cls && !privatePath.test(cls) ? '.' + CSS.escape(cls) : '')
-    if (
-      parent.parentElement &&
-      parent.parentElement.querySelectorAll(':scope > ' + selector).length > 1
-    ) {
-      card = selector
+    if (!parent.parentElement) continue
+    const candidates: string[] = []
+    // 优先识别带重复语义 `data-*` / 操作属性的现代列表项容器（如 `div[data-component-type="s-search-result"]`）
+    for (const { name, value } of Array.from(parent.attributes)) {
+      if (
+        (dataKey(name) || actionKeys.includes(name)) &&
+        safeAttr(value) &&
+        !privatePath.test(value)
+      ) {
+        candidates.push(CSS.escape(parent.localName) + attr(name, value))
+      }
+    }
+    const safeCls = stableClasses(parent).find((c) => !privatePath.test(c))
+    if (parent.matches('article,li,[role=listitem]') || safeCls) {
+      candidates.push(CSS.escape(parent.localName) + (safeCls ? '.' + CSS.escape(safeCls) : ''))
+    }
+    const matched = candidates.find(
+      (selector) => parent.parentElement!.querySelectorAll(':scope > ' + selector).length > 1,
+    )
+    if (matched) {
+      card = matched
+      cardEl = parent
       break
     }
   }
-  return { ...shape, card, structured: Boolean(card || shape.structured) }
+  // 若重复卡片自身即是外层标题（如平铺 `h3.title > a`），去掉 family 前置的重复 `h3 `
+  const groupFamily = cardEl && shape.heading === cardEl ? shape.innerFamily : shape.family
+  // 若链接仅携带被过滤的 CSS Modules 哈希类且无任何稳定语义特征，禁止仅凭外层 li/card 泛化为无差别 `li > a` 规则（防动态新增异用途链接误屏蔽）
+  const structured = shape.hashOnly ? false : Boolean(card || shape.structured)
+  return { ...shape, card, groupFamily, structured }
 }
 
 /** 为链接候选指纹写入目标 CSS、`must` 约束（含可见性与可选名称）及权重信号。 */
@@ -254,14 +384,15 @@ export function linkCandidates(element: Element, base: FingerprintV1, label: str
     one.region = { css: area, cardinality: 'one' }
     one.verify.ready = 'regionVisible'
   }
-  const { family, card, visual, structured } = linkFamily(element, area)
+  const root = element.getRootNode() as DomRoot
+  const regionEl = area ? root.querySelector(area) : null
+  const region = regionEl ?? root
+  const { family, groupFamily, card, visual, structured } = linkFamily(element, area, regionEl)
   const path = publicDestination(element)
   const safeLabel =
     label && !label.includes('[脱敏]') && label !== '封面链接' && label === accessibleName(element)
       ? label
       : undefined
-  const root = element.getRootNode() as DomRoot
-  const region = area ? root.querySelector(area)! : root
   const selector = family + (path || '')
   const alternatives = region.querySelectorAll(selector)
   // 查询串可能才是视频 / 文章标识。不能仅凭去掉参数后的公共路径锁定对象。
@@ -310,15 +441,16 @@ export function linkCandidates(element: Element, base: FingerprintV1, label: str
     empty: 'reject',
     coverage: group.units ? 'eachUnit' : 'target',
   }
-  let groupSelector = structured ? [card, family].filter(Boolean).join(' ') : selector
+  let groupSelector = structured ? [card, groupFamily].filter(Boolean).join(' ') : selector
   // 当每个导航项都有相同的直接包装层，限定两段父子关系，不把展开菜单的同名项混进来。
   if (
+    structured &&
     area &&
     card &&
     element.parentElement?.matches(card) &&
     element.parentElement.parentElement === region
   ) {
-    groupSelector = ':is(' + area + ' > ' + card + ') > ' + family
+    groupSelector = ':is(' + area + ' > ' + card + ') > ' + groupFamily
   }
   if (!group.units) {
     // 当多个相邻分区没有可区分的锚点时，向上找到的唯一祖先可能涵盖它们全部。

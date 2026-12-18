@@ -92,7 +92,6 @@ export function roundAdvice(board: Board, answer: ConfigResult): ConfigResult {
   if (
     board.targets.length !== 1 ||
     answer.status !== 'found' ||
-    !answer.picks.length ||
     (answer.action && answer.action !== 'append' && answer.action !== 'replace')
   )
     return answer
@@ -101,7 +100,9 @@ export function roundAdvice(board: Board, answer: ConfigResult): ConfigResult {
     action: 'replace',
     indices: answer.indices?.length === 1 && answer.indices[0] === 0 ? undefined : answer.indices,
     reason:
-      answer.action === 'replace' ? answer.reason : '已重新定位当前目标，请核对页面上的高亮范围。',
+      !answer.picks.length || answer.action === 'replace'
+        ? answer.reason
+        : '已重新定位当前目标，请核对页面上的高亮范围。',
   }
 }
 

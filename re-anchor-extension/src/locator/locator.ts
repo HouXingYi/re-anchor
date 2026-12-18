@@ -21,6 +21,7 @@ import {
   safeAttr,
   shadowPath,
   simpleClass,
+  stableClasses,
   stableId,
 } from './anchors'
 import { isSensitive, safeText } from '../discovery/controls'
@@ -39,31 +40,63 @@ const pathOrigin = () => ({ origin: location.origin, pathPrefix: location.pathna
  * @param el 目标控件元素
  * @returns 业务行上下文（行节点、区域锚点、属性名/值、行选择器）；不存在时返回 `undefined`
  */
+/** 识别 RFC 4122 随机 UUID v4 值：此类值常在每次页面渲染时随机重发，不能作为跨刷新的稳定业务行键。 */
+const randomUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
 function rowContext(el: Element) {
   for (let row = el.parentElement; row?.parentElement; row = row.parentElement) {
     const container: Element = row.parentElement
     for (const { name, value } of Array.from(row.attributes)) {
-      if (!dataKey(name) || !safeAttr(value)) continue
-      const css = '[' + name + ']'
-      const peers = [...container.children].filter((child) => child.hasAttribute(name))
+      if (!dataKey(name) || !safeAttr(value) || randomUuid.test(value)) continue
+      const allWithAttr = [...container.children].filter((child) => child.hasAttribute(name))
+      const peers = allWithAttr.filter((child) => {
+        const v = child.getAttribute(name) || ''
+        return safeAttr(v) && !randomUuid.test(v)
+      })
       if (peers.length < 2 && !row.matches('article,tr,li,[role="row"],[role="listitem"],.row'))
         continue
       if (new Set(peers.map((peer) => peer.getAttribute(name))).size !== peers.length) continue
+      // 若同容器内存在空值占位横幅（如 data-asin=""），用 :not([name=""]) 仅匹配真正带有效业务键的数据行
+      const baseCss =
+        allWithAttr.length === peers.length
+          ? '[' + name + ']'
+          : '[' + name + ']:not([' + name + '=""])'
       let regionCss: string | undefined
       try {
         regionCss = anchor(container)
       } catch {
-        const all = (el.getRootNode() as DomRoot).querySelectorAll(css)
-        if (all.length !== peers.length) continue
+        // 父容器无唯一锚点时，将在下方要求行选择器在当前 DOM 根内精确仅命中 peers
       }
-      // 尽量通过语义标签识别行，避免某行缺少身份属性时漏掉该行。
       const tag = row.localName
-      const byTag =
+      const rowCandidates: string[] = []
+      // 尽量通过语义行标签识别行，避免某行临时缺少身份属性时漏掉该行
+      if (
         regionCss &&
         row.matches('article,tr,li') &&
-        container.querySelectorAll(tag).length === peers.length &&
         peers.every((peer) => peer.localName === tag)
-      return { row, regionCss, key: name, value, css: byTag ? tag : css }
+      )
+        rowCandidates.push(tag)
+      // 若所有有效行共享稳定的行分类属性（如 data-component-type="s-search-result"），优先叠加它，
+      // 既能隔离行内带相同业务键的子容器（如 Amazon 加购按钮的内部同 ASIN 节点），又能隔离后续插入的非同类占位行
+      for (const { name: kindKey, value: kindVal } of Array.from(row.attributes)) {
+        if (kindKey === name || (!dataKey(kindKey) && !actionKeys.includes(kindKey))) continue
+        if (!safeAttr(kindVal) || randomUuid.test(kindVal)) continue
+        if (peers.every((peer) => peer.getAttribute(kindKey) === kindVal)) {
+          rowCandidates.push(attr(kindKey, kindVal) + baseCss)
+        }
+      }
+      const sharedClass = stableClasses(row).find((cls) =>
+        peers.every((peer) => peer.classList.contains(cls)),
+      )
+      if (sharedClass) rowCandidates.push(CSS.escape(tag) + '.' + CSS.escape(sharedClass) + baseCss)
+      rowCandidates.push(baseCss)
+      const scope: ParentNode = regionCss ? container : (el.getRootNode() as DomRoot)
+      const css = rowCandidates.find((selector) => {
+        const hits = Array.from(scope.querySelectorAll(selector))
+        return hits.length === peers.length && hits.every((hit) => peers.includes(hit))
+      })
+      if (!css) continue
+      return { row, regionCss, key: name, value, css }
     }
   }
 }
@@ -107,6 +140,9 @@ function controlSelector(el: Element, inRow: boolean, action?: string) {
     try {
       return anchor(el)
     } catch {
+      // 复合下拉框包装层（本身非 combobox 但仅包含唯一内部 `[role=combobox]`）附加结构伪类，避免退化为宽泛裸 `div`
+      if (!el.matches('[role=combobox]') && el.querySelectorAll('[role=combobox]').length === 1)
+        return CSS.escape(el.localName) + ':has([role="combobox"])'
       return el.localName
     }
   }

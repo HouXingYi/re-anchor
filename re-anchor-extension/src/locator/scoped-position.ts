@@ -33,7 +33,7 @@ import { agrees, type Candidate } from './strategies'
 export function scopedPosition(target: Element, adapter: LocalRootAdapter): Candidate | undefined {
   const path: string[] = []
   let child = target
-  for (let parent = child.parentElement; parent && path.length < 3; parent = parent.parentElement) {
+  for (let parent = child.parentElement; parent && path.length < 5; parent = parent.parentElement) {
     if (parent.matches('html,body') || parent.childElementCount > 40) return
     const tag = CSS.escape(child.localName)
     const cls = simpleClass(child)

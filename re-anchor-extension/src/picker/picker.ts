@@ -14,7 +14,13 @@ import {
   type LocalRootAdapter,
 } from '@re-anchor/matcher'
 import { generate } from '../locator/locator'
-import { clickable, interactive, isPageSurface, isSensitive } from '../discovery/controls'
+import {
+  clickable,
+  customControl,
+  interactive,
+  isPageSurface,
+  isSensitive,
+} from '../discovery/controls'
 import { headingSelector, pointedHeading } from '../discovery/headings'
 import { pageElements } from '../discovery/discovery'
 import {
@@ -341,10 +347,12 @@ export function picker(
     return findPopup(leaf, blocked, triggers, strict)
   }
 
-  /** 在悬浮面板内，点到交互控件选该控件，点到面板空白或纯文本则直接选整块面板外壳。 */
+  /** 在悬浮面板内，点到交互控件或自定义下拉选项（如带 `title` 的虚拟列表项）选该控件，点到面板空白或纯文本则直接选整块面板外壳。 */
   function popupTarget(leaf: Element, popup: PopupSelection) {
-    const control = leaf.closest(interactive)
-    return control && popup.panel.contains(control) ? control : popup.panel
+    const control = leaf.closest(interactive) ?? leaf.closest(customControl)
+    return control && control !== popup.panel && popup.panel.contains(control)
+      ? control
+      : popup.panel
   }
 
   /**

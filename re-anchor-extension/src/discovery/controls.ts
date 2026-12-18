@@ -34,23 +34,39 @@ export const safeText = (value: string) =>
  * @param el 待检查元素
  * @returns 是否属于受保护的敏感控件
  */
+/**
+ * 仅豁免非密码类型且显式写成 `autocomplete="new-password"` 的 ARIA 组合框
+ * （部分组件库以此抑制浏览器历史自动填充）；`autocomplete="current-password"` 等明确登录凭据语义仍严格拦截。
+ */
+const benignComboboxAutofill = (el: Element) =>
+  el.matches('[role=combobox][autocomplete="new-password" i]:not([type=password])')
+
 export const isSensitive = (el: Element) =>
   !!el.closest(
-    'input[type=password],input[type=file],[autocomplete*=password],[autocomplete=one-time-code],[autocomplete^="cc-"]',
+    'input[type=password],input[type=file],[autocomplete*=password i]:not([role=combobox][autocomplete="new-password" i]:not([type=password])),[autocomplete=one-time-code i],[autocomplete^="cc-" i]',
   ) ||
   /pass(word|wd)?|token|secret|captcha|credential|otp|密码|验证码|支付|信用卡/i.test(
-    ['id', 'name', 'autocomplete', 'placeholder', 'aria-label']
+    [
+      'id',
+      'name',
+      ...(benignComboboxAutofill(el) ? [] : ['autocomplete']),
+      'placeholder',
+      'aria-label',
+    ]
       .map((k) => el.getAttribute(k))
       .join(' '),
   )
 
 /** 原生可交互控件与标准 ARIA 交互角色选择器。 */
 export const interactive =
-  'button,a[href],input,textarea,select,summary,[role=link],[role=button],[role=option],[role=tab],[role=menuitem],[contenteditable=true]'
+  'button,a[href],input,textarea,select,summary,[role=link],[role=button],[role=combobox],[role=option],[role=tab],[role=menuitem],[contenteditable=true]'
+
+/** 具有明确动作语义的自定义控件选择器（不含仅用于提示的 `div[title]`/`span[title]`）。 */
+export const actionableCustomControl =
+  '[onclick],[role=checkbox],[role=switch],[data-action],[data-command],[tabindex="0"]'
 
 /** 业务网页中常见的自定义交互控件特征选择器（如绑定 `onclick`/`data-action`/`tabindex="0"` 或带静态提示的图标按钮）。 */
-export const customControl =
-  '[onclick],[role=checkbox],[role=switch],[data-action],[data-command],[tabindex="0"],div[title],span[title]'
+export const customControl = actionableCustomControl + ',div[title],span[title]'
 
 /** 页面一级主标题选择器（用于将页面主标题与普通榜单/模块标题区分处理）。 */
 export const primaryHeading = 'h1,[role=heading][aria-level="1"]'
@@ -142,7 +158,51 @@ export function iconButtonName(el: Element) {
  * @param original 指针或点击事件命中的原始叶子元素
  * @returns 规范化后的默认操作目标元素
  */
+/**
+ * 若点击落在复合下拉框（如含单一 `[role=combobox]` 与下拉箭头图标的紧凑组件外壳）内部，
+ * 向上归并到紧包该唯一组合框的紧凑组件容器（`<= 560×120`），避免停留在微小箭头图标或内部隐形输入框上。
+ */
+function compositeCombobox(original: Element) {
+  const host = original.closest('[role=combobox]')
+  // 点击落在组合框之外的任何独立交互或自定义动作控件（如相邻 switch/checkbox/button）上时，绝不跨控件归并到旁边的组合框
+  if (!host && original.closest(interactive + ',' + actionableCustomControl)) return
+  let candidate: Element | undefined
+  for (
+    let el = host?.parentElement ?? original.parentElement, depth = 0;
+    el && depth < 4;
+    el = el.parentElement, depth++
+  ) {
+    if (
+      el.matches('body,html,main,nav,header,footer,form,section,article,table,tr,li,[inert]') ||
+      isPageSurface(el) ||
+      isSensitive(el)
+    )
+      break
+    const rect = el.getBoundingClientRect()
+    if (!compact(rect)) break
+    const boxes = el.querySelectorAll('[role=combobox]')
+    if (boxes.length !== 1) {
+      if (boxes.length > 1) break
+      continue
+    }
+    const combo = boxes[0]
+    // 候选容器除该唯一组合框外不得包含任何其他原生或自定义动作控件（防止吞掉工具栏里的相邻开关或按钮）
+    const hasForeignControl = Array.from(
+      el.querySelectorAll(interactive + ',' + actionableCustomControl),
+    ).some((node) => node !== combo && !combo.contains(node))
+    if (hasForeignControl) break
+    candidate = el
+  }
+  return candidate
+}
+
+/** 禁止将已命中的原生交互控件（如 `<a>`、`<button>`）向同边界文本修饰、标题或列表项标签上提，以免丢失交互语义。 */
+const semanticNonControlWrapper =
+  'b,strong,i,em,u,s,small,mark,sub,sup,h1,h2,h3,h4,h5,h6,li,p,dt,dd'
+
 export function clickable(original: Element) {
+  const combobox = compositeCombobox(original)
+  if (combobox) return combobox
   const control = original.closest(interactive) ?? original.closest(customControl)
   let current = control ?? original
   if (!control && getComputedStyle(current).cursor === 'pointer') {
@@ -156,10 +216,12 @@ export function clickable(original: Element) {
   }
   const bounds = current.getBoundingClientRect()
   if (!bounds.width || !bounds.height) return current
+  const keepInteractiveSemantics = !!control && control.matches(interactive)
   while (current.parentElement) {
     const wrapper = current.parentElement
     if (
       wrapper.matches('body,html,main,[inert]') ||
+      (keepInteractiveSemantics && wrapper.matches(semanticNonControlWrapper)) ||
       isPageSurface(wrapper) ||
       isSensitive(wrapper) ||
       [...wrapper.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim())

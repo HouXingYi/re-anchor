@@ -193,7 +193,7 @@ export function popupEvidence(
       url: location.href,
       trigger: new WeakRef(pair.trigger),
       ...(container && { container: new WeakRef(container) }),
-      panelId: pair.panel.id,
+      panelId: pair.controlledId ?? pair.panel.id,
       triggerKey: popupEvidenceIdentity(pair.trigger, 'trigger'),
       panelKey: popupEvidenceIdentity(pair.panel, 'panel'),
       ...(target !== pair.panel && { targetKey: popupEvidenceIdentity(target) }),

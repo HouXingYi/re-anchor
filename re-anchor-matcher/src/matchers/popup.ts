@@ -71,21 +71,35 @@ export function locatePopup(root: DomRoot, anchor: PopupAnchor, panelCss: string
   if (panels.length !== 1)
     return { trigger, container, reason: panels.length ? 'POPUP_AMBIGUOUS' : 'POPUP_CLOSED' }
   const panel = panels[0]
-  const related = container
-    ? container !== panel && container.contains(panel)
-    : panel.id &&
-      root.querySelectorAll('#' + CSS.escape(panel.id)).length === 1 &&
-      ['aria-controls', 'aria-owns', 'popovertarget'].some((name) =>
-        trigger.getAttribute(name)?.trim().split(/\s+/).includes(panel.id),
+  const idrefMatch = () => {
+    const ids = ['aria-controls', 'aria-owns', 'popovertarget'].flatMap(
+      (name) => trigger.getAttribute(name)?.trim().split(/\s+/).filter(Boolean) ?? [],
+    )
+    if (panel.id && ids.includes(panel.id)) {
+      return root.querySelectorAll('#' + CSS.escape(panel.id)).length === 1
+    }
+    // 兼容 Portal 弹层外壳（如组件库下拉面板）：触发器的 aria-controls/aria-owns 指向面板内部唯一的 listbox/menu 节点
+    return ids.some((id) => {
+      const hits = root.querySelectorAll('#' + CSS.escape(id))
+      return (
+        hits.length === 1 &&
+        panel.contains(hits[0]) &&
+        hits[0].matches('[role=listbox],[role=menu],[popover]')
       )
+    })
+  }
+  const related = container ? container !== panel && container.contains(panel) : idrefMatch()
   if (!related || panel.contains(trigger) || trigger.contains(panel))
     return { trigger, container, reason: 'POPUP_ANCHOR_CHANGED' }
   return { trigger, panel, container }
 }
 
-/** 禁止自动化/匹配触碰的敏感表单控件选择器（密码、本地文件、验证码、支付卡信息） */
+/**
+ * 禁止自动化/匹配触碰的敏感表单控件选择器（密码、本地文件、验证码、支付卡信息）。
+ * 豁免非密码类型的 ARIA `combobox`（许多 UI 组件库为抑制浏览器自动填充会在下拉检索框上设置 `autocomplete="new-password"`）。
+ */
 const protectedInput =
-  'input[type=password],input[type=file],[autocomplete*=password i],' +
+  'input[type=password],input[type=file],[autocomplete*=password i]:not([role=combobox][autocomplete="new-password" i]:not([type=password])),' +
   '[autocomplete=one-time-code i],[autocomplete^="cc-" i]'
 
 /** 模态对话框、告警对话框与惰性遮罩选择器 */

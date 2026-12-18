@@ -141,7 +141,9 @@ function split(selection: Selection[]) {
     const byOperation = roots.get(root) ?? new Map<string, Selection[]>()
     roots.set(root, byOperation)
     const path = el.querySelector('svg path[d]')
-    const name = isLink ? linkShape(el).family : elementName(el) || (path && iconPath(path))
+    const name = isLink
+      ? linkShape(el, root instanceof Element ? root : undefined).family
+      : elementName(el) || (path && iconPath(path))
     const key = JSON.stringify([roleOf(el), name])
     if (!byOperation.has(key)) {
       const items: Selection[] = []
@@ -154,7 +156,7 @@ function split(selection: Selection[]) {
 }
 
 /**
- * 从用户意图中解析显式的“前 N 项 / 首 N 个 / first N / top N”数量要求（支持阿拉伯数字与中文数字 1~99）。
+ * 从用户意图中解析显式的“前 N 项 / 最前面的 N 条 / 首 N 个 / first N / top N”数量要求（支持阿拉伯数字与中文数字 1~99）。
  * 使用负向后行断言排除“当前”“目前”“之前”“以前”中的“前”字干扰；
  * 仅在用户明确要求从头计数且本轮给出的节点集合严格等于前 N 项时才启用 `target.take`。
  *
@@ -166,7 +168,7 @@ function requestedPrefix(intent: string) {
   const token = intent
     .normalize('NFKC')
     .match(
-      /(?:(?<![当目之以])前(?:面)?|首|\b(?:first|top)\b)\s*(\d+|[一二两三四五六七八九十]+)/i,
+      /(?:(?<![当目之以])前(?:面)?(?:的)?|最前面(?:的)?|首|\b(?:first|top)\b)\s*(\d+|[一二两三四五六七八九十]+)/i,
     )?.[1]
   if (!token) return
   if (/^\d+$/.test(token)) return Number(token)
@@ -218,6 +220,7 @@ function resolve(selection: Selection[], name: string, intent: string, adapter: 
         fingerprint: { ...fp, target: { ...fp.target, take } },
       }
     }
+    // 严格遵守实际命中集合与预期节点集合一一相等，禁止任何越权扩大范围
     if (agrees(candidate, adapter, expected)) candidates.push(candidate)
   }
   const extra =

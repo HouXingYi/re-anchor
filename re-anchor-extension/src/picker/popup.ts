@@ -16,7 +16,7 @@ import {
   type DomRoot,
   type FingerprintV1,
 } from '@re-anchor/matcher'
-import { anchor, shadowPath, simpleClass } from '../locator/anchors'
+import { anchor, attr, shadowPath, simpleClass } from '../locator/anchors'
 import {
   customControl,
   interactive,
@@ -32,8 +32,9 @@ import { protectedControls } from '../discovery/regions'
 const popupName =
   /(?:^|[\s_-])(?:popover|popper|popup|dropdown|flyout|menu|hover-panel)(?:$|[\s_-])/i
 
-/** 可作为浮层触发入口的标准交互与自定义控件选择器。 */
-const triggerSelector = 'button,a[href],[role=button],[role=link],[aria-haspopup],' + customControl
+/** 可作为浮层触发入口的标准交互、组合框与自定义控件选择器。 */
+const triggerSelector =
+  'button,a[href],[role=button],[role=link],[role=combobox],[aria-haspopup],' + customControl
 
 /** WAI-ARIA 与 HTML Popover API 声明“触发器 -> 面板 ID”映射的标准属性列表。 */
 const relations = ['aria-controls', 'aria-owns', 'popovertarget']
@@ -46,6 +47,8 @@ export type PopupSelection = {
   trigger: Element
   /** 指向面板外壳的唯一 CSS 选择器（同时用作指纹的 `region.css`）。 */
   panelCss: string
+  /** 当采用 `idref` 关联时实际被触发器 `aria-controls`/`aria-owns`/`popovertarget` 引用的节点 ID（Portal 弹层下可能位于面板内部）。 */
+  controlledId?: string
   /** 写入 `FingerprintV1.target.popup` 的结构化触发关联描述（`idref` 或 `container`）。 */
   popup: NonNullable<FingerprintV1['target']['popup']>
 }
@@ -103,11 +106,20 @@ function qualifiedPanel(panel: Element, blocked: (el: Element) => boolean) {
   const controls = panel.querySelectorAll(interactive)
   // 滚动面板可以包含很多屏外条目。对整个面板保留敏感控件检查，
   // 已屏蔽项则在选中具体范围时排除，不连带否决其他独立控件。
-  if (!controls.length || controls.length > 1024) return false
+  if (controls.length > 1024) return false
   let rendered = false
   for (const control of controls) {
     if (isSensitive(control)) return false
     rendered ||= visible(control)
+  }
+  if (!rendered) {
+    // 兼容虚拟滚动下拉框（如 rc-virtual-list）：无障碍 listbox 节点常为 0×0 隐藏镜像，实际可见项为自定义控件（如 div[title]）
+    const custom = panel.querySelectorAll(customControl)
+    if (!custom.length || controls.length + custom.length > 1024) return false
+    for (const item of custom) {
+      if (isSensitive(item)) return false
+      rendered ||= visible(item)
+    }
   }
   return rendered
 }
@@ -148,19 +160,38 @@ function qualifiedTrigger(panel: Element, trigger: Element) {
 }
 
 /**
- * 若面板拥有 `id`，在同一 DOM 根内反查通过 `aria-controls` / `aria-owns` / `popovertarget`
- * 显式声明指向该面板的所有触发器。
+ * 在同一 DOM 根内反查通过 `aria-controls` / `aria-owns` / `popovertarget`
+ * 显式声明指向该面板（或指向 Portal 弹层外壳内部唯一 `[role=listbox]` / `[role=menu]`）的触发器列表。
  *
  * @param panel 候选悬浮面板
- * @returns 声明引用该面板的触发器列表
+ * @returns 命中的触发器数组与对应的受控节点 ID（供 `explicitPopup` 复用）
  */
-function explicitTriggers(panel: Element) {
-  if (!panel.id) return []
+function explicitTriggers(panel: Element): { triggers: Element[]; controlledId?: string } {
   const root = panel.getRootNode() as DomRoot
-  const id = CSS.escape(panel.id)
-  return Array.from(
-    root.querySelectorAll(relations.map((key) => '[' + key + '~="' + id + '"]').join(',')),
-  )
+  const lookup = (targetId: string) => {
+    const id = CSS.escape(targetId)
+    return Array.from(
+      root.querySelectorAll(relations.map((key) => '[' + key + '~="' + id + '"]').join(',')),
+    )
+  }
+  if (panel.id) {
+    const direct = lookup(panel.id)
+    if (direct.length) return { triggers: direct, controlledId: panel.id }
+  }
+  // 兼容 Portal 弹层外壳（如 Ant Design Select 下拉框）：外层定位容器没有 id，但内部含唯一受控 listbox/menu
+  if (popupShape(panel) === 3) {
+    const inner = Array.from(
+      panel.querySelectorAll('[role=listbox][id],[role=menu][id],[popover][id]'),
+    )
+    if (inner.length === 1 && inner[0].id) {
+      const id = inner[0].id
+      if (root.querySelectorAll('#' + CSS.escape(id)).length === 1) {
+        const indirect = lookup(id)
+        if (indirect.length) return { triggers: indirect, controlledId: id }
+      }
+    }
+  }
+  return { triggers: [] }
 }
 
 /**
@@ -234,10 +265,10 @@ function qualifiedCss(node: Element, css: string) {
  * @param trigger 显式引用该面板的触发控件
  * @returns 基于 `idref` 关系的 `PopupSelection`
  */
-function explicitPopup(panel: Element, trigger: Element): PopupSelection {
+function explicitPopup(panel: Element, trigger: Element, controlledId = panel.id): PopupSelection {
   if (
-    !/^[a-z][\w:-]{0,79}$/i.test(panel.id) ||
-    /secret|private|token|password|credential|session|cookie/i.test(panel.id)
+    !/^[a-z_][\w:-]{0,79}$/i.test(controlledId) ||
+    /secret|private|token|password|credential|session|cookie/i.test(controlledId)
   )
     throw Error('AMBIGUOUS_ROOT')
   let panelCss: string
@@ -245,19 +276,37 @@ function explicitPopup(panel: Element, trigger: Element): PopupSelection {
   try {
     panelCss = anchor(panel)
   } catch {
-    // 声明式 ARIA 关联常见带数字后缀的 ID；只要公开且唯一即可用于本关系，若后续 DOM 换号回放会自动拒绝。
-    panelCss = qualifiedCss(panel, '#' + CSS.escape(panel.id))
+    // 声明式 ARIA 关联常见带数字后缀或 React useId 下划线前缀的 ID；只要公开且唯一即可用于本关系，若后续 DOM 换号回放会自动拒绝。
+    const escapedId = '#' + CSS.escape(controlledId)
+    let fallback = escapedId
+    if (controlledId !== panel.id) {
+      // 沿 panel 到内部受控节点的直接子链构造 :has(> ... > #id)，防止裸 div:has(#id) 同时命中 Portal 挂载父容器
+      const controlled = (panel.getRootNode() as DomRoot).getElementById(controlledId)
+      const chain: string[] = [escapedId]
+      for (
+        let cur = controlled?.parentElement;
+        cur && cur !== panel && chain.length < 8;
+        cur = cur.parentElement
+      ) {
+        chain.unshift(CSS.escape(cur.localName))
+      }
+      fallback =
+        controlled && panel.contains(controlled) && chain.length < 8
+          ? localSelector(panel) + ':has(> ' + chain.join(' > ') + ')'
+          : localSelector(panel) + ':has(' + escapedId + ')'
+    }
+    panelCss = qualifiedCss(panel, fallback)
   }
   try {
     triggerCss = anchor(trigger)
   } catch {
-    const id = CSS.escape(panel.id)
+    const id = CSS.escape(controlledId)
     triggerCss = qualifiedCss(
       trigger,
       ':is(' + relations.map((key) => '[' + key + '~="' + id + '"]').join(',') + ')',
     )
   }
-  return { panel, trigger, panelCss, popup: { triggerCss, relation: 'idref' } }
+  return { panel, trigger, panelCss, controlledId, popup: { triggerCss, relation: 'idref' } }
 }
 
 /**
@@ -272,7 +321,22 @@ function relativeSelector(node: Element, scope: string) {
     return anchor(node)
   } catch {
     const path = node.matches('a[href]') ? (publicDestination(node) ?? '') : ''
-    return qualifiedCss(node, scope + ' ' + localSelector(node) + path)
+    const base = scope + ' ' + localSelector(node) + path
+    try {
+      return qualifiedCss(node, base)
+    } catch {
+      // 同类下拉选项在面板内常靠静态 title 或 aria-label 区分
+      for (const key of ['title', 'aria-label'] as const) {
+        const value = node.getAttribute(key)?.trim()
+        if (!value || value.length > 80 || safeText(value) !== value) continue
+        try {
+          return qualifiedCss(node, base + attr(key, value))
+        } catch {
+          // 存在同名项则继续尝试
+        }
+      }
+      throw Error('AMBIGUOUS_ROOT')
+    }
   }
 }
 
@@ -325,7 +389,15 @@ export function findPopup(
   ) {
     // 若已找到有效浮层，继续向上一旦越过其触发器说明已离开浮层边界，立即停止
     if (best && panel.contains(best.trigger)) break
-    const explicit = explicitTriggers(panel)
+    const { triggers: explicit, controlledId } = explicitTriggers(panel)
+    const explicitRole = panel.matches('[popover],[role=menu],[role=listbox]')
+    // 仅跳过无显式浮层声明或角色的常驻页面骨架（页头/导航/页脚/搜索栏/表单），不误伤显式声明的 <nav role="menu"> 浮层
+    if (
+      !explicit.length &&
+      !explicitRole &&
+      panel.matches('header,nav,footer,[role=banner],[role=navigation],[role=search],form')
+    )
+      continue
     const shape = popupShape(panel)
     const priority = explicit.length ? 4 : shape
     if (priority <= rank || panel.matches(interactive) || popoverTrigger(panel)) continue
@@ -340,11 +412,21 @@ export function findPopup(
       trigger = source
       break
     }
-    // 点击明确的悬浮外壳时若未能验证，不把它悄悄降级成普通导航区。
+    // 点击明确的悬浮外壳时若未能验证，不把它悄悄降级成普通导航区；
+    // 但全宽吸顶栏等超尺寸页面骨架以及常规搜索表单内普通输入框不应被误判为“未核验浮层”。
+    const bounds = popupBounds(panel)
+    const view = panel.ownerDocument.defaultView
+    const pageSizedBar =
+      !!view &&
+      !!bounds &&
+      (bounds.width >= view.innerWidth * 0.68 || bounds.height >= view.innerHeight * 0.85)
+    const inSearchForm =
+      leaf.matches('input:not([type=password]):not([type=file]),textarea') &&
+      !!leaf.closest('form,[role=search]')
     const declared =
       panel.matches('[popover]') ||
       (shape === 3 &&
-        (popupName.test(labels(panel)) || panel.matches('[role=menu],[role=listbox]'))) ||
+        (explicitRole || (!pageSizedBar && !inSearchForm && popupName.test(labels(panel))))) ||
       (!!explicit.length && !!shape)
     if (!trigger && !declared) continue
     if (trigger && !explicit.length && shape === 2 && !popupName.test(labels(panel))) {
@@ -352,7 +434,10 @@ export function findPopup(
       if (!trigger.hasAttribute('aria-haspopup') && !panel.matches('[role=menu],[role=listbox]'))
         continue
     }
-    if (declared || (shape === 3 && trigger)) {
+    if (
+      (declared || (shape === 3 && trigger && !inSearchForm)) &&
+      (!pageSizedBar || explicitRole)
+    ) {
       rank = priority
       best = undefined
       rejected =
@@ -366,7 +451,9 @@ export function findPopup(
     )
       continue
     try {
-      best = container ? localPopup(panel, trigger, container) : explicitPopup(panel, trigger)
+      best = container
+        ? localPopup(panel, trigger, container)
+        : explicitPopup(panel, trigger, controlledId)
       rank = priority
       if (explicit.length) return best
     } catch {
@@ -426,7 +513,21 @@ export function popupForTrigger(trigger: Element, blocked: (el: Element) => bool
       if (!id) continue
       declared = true
       const node = root.getElementById(id)
-      if (node) check(node)
+      if (node) {
+        check(node)
+        if (!panels.size) {
+          for (
+            let shell = node.parentElement, depth = 0;
+            shell && !shell.matches('html,body') && depth < 6;
+            shell = shell.parentElement, depth++
+          ) {
+            if (popupShape(shell) === 3) {
+              check(shell)
+              break
+            }
+          }
+        }
+      }
     }
   }
   if (declared) return panels.size === 1 ? panels.values().next().value : undefined

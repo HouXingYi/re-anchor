@@ -9,7 +9,13 @@
  */
 import { visible } from '@re-anchor/matcher'
 import { simpleClass } from '../locator/anchors'
-import { interactive, isPageSurface, isSensitive, safeText } from './controls'
+import {
+  actionableCustomControl,
+  interactive,
+  isPageSurface,
+  isSensitive,
+  safeText,
+} from './controls'
 
 /** 标准语义标题元素选择器（`h1`~`h6` 及 `[role=heading]`）。 */
 export const headingSelector = 'h1,h2,h3,h4,h5,h6,[role=heading]'
@@ -26,16 +32,21 @@ const maxDepth = 5
 
 /**
  * 解析鼠标点中的文本叶子是否属于一个独立标题：
- * 若落在标题内部的链接或按钮上，仍以交互控件为准；落在纯标题文字上则向上取完整标题节点。
+ * 若落在标题内部的链接、原生控件或显式动作控件（如 `[data-action]` 下拉按钮）上，仍以交互控件为准；
+ * 落在纯标题文字上则向上取完整标题节点。
  *
  * @param leaf 事件命中的最内层元素
  * @returns 可见且非整页表面的标题元素；否则返回 `undefined`
  */
 export function pointedHeading(leaf: Element) {
-  if (leaf.closest(interactive)) return
+  if (leaf.closest(interactive + ',' + actionableCustomControl)) return
   const title = leaf.closest(headingSelector) ?? leaf.closest(marker)
   if (!title || !visible(title) || isPageSurface(title)) return
-  if (!title.matches(headingSelector) && title.querySelector(interactive)) return
+  if (
+    !title.matches(headingSelector) &&
+    title.querySelector(interactive + ',' + actionableCustomControl)
+  )
+    return
   return title
 }
 

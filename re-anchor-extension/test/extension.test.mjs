@@ -1919,3 +1919,630 @@ test('前 N 行与字段条件不能同时表达时拒绝扩大为无条件屏�
   assert.equal((await call('matcher.preview', filtered)).count, 1)
   assert.equal((await call('matcher.preview', prefix)).count, 2)
 })
+
+test('语义强调/标题/列表项包裹链接时不降级链接，标题内自定义动作按钮不被 h1 劫持', async (t) => {
+  const { pick, call } = await board(
+    t,
+    `<main>
+      <p><b><a id="wiki-link" href="/wiki/calc">电子计算器</a></b></p>
+      <ul aria-label="Issues"><li><h3><a data-testid="issue-title" href="/issues/1">Issue 1</a></h3></li></ul>
+      <h1 style="display:flex;justify-content:space-between;width:800px;height:42px;align-items:center">
+        <span>1-16 of 1,000 results</span>
+        <span class="a-button a-button-dropdown">
+          <span class="a-button-text" data-action="a-dropdown-button" role="button" tabindex="0">
+            <span>Sort by:</span><span class="a-dropdown-prompt">Featured</span>
+          </span>
+        </span>
+      </h1>
+    </main>`,
+  )
+  const wiki = await pick('#wiki-link')
+  assert.match(wiki.layers.find((layer) => layer.id === wiki.layerId).name, /^链接 · /)
+  assert.equal((await call('matcher.preview', wiki)).count, 1)
+
+  const issue = await pick('[data-testid="issue-title"]')
+  assert.match(issue.layers.find((layer) => layer.id === issue.layerId).name, /^链接 · /)
+  assert.equal((await call('matcher.preview', issue)).count, 1)
+
+  const sort = await pick('.a-dropdown-prompt')
+  const sortLayer = sort.layers.find((layer) => layer.id === sort.layerId).name
+  assert.doesNotMatch(sortLayer, /^标题 · /)
+  assert.equal((await call('matcher.preview', sort)).count, 1)
+})
+
+test('纵向重复列表支持“最前面的N条”和“所有标题”动态合并（含 data-testid、a>h2、data-* 卡片容器）', async (t) => {
+  const { page, call } = await board(
+    t,
+    `<main>
+      <ul aria-label="Issues">
+        ${Array.from(
+          { length: 10 },
+          (_, i) =>
+            '<li><h3><a data-testid="issue-listitem-title-link" class="anchor__PSAOdR" href="/org/repo/issues/' +
+            (i + 1) +
+            '">Issue ' +
+            (i + 1) +
+            '</a></h3><a href="/users/u' +
+            i +
+            '">author' +
+            i +
+            '</a><a href="/labels/bug">bug</a></li>',
+        ).join('')}
+      </ul>
+      <div data-component-type="s-search-results">
+        <a class="banner" href="/promo">Promo Banner</a>
+        ${Array.from(
+          { length: 4 },
+          (_, i) =>
+            '<div data-component-type="s-search-result"><a class="a-link-normal" href="/dp/P' +
+            (i + 1) +
+            '"><h2>USB-C Cable ' +
+            (i + 1) +
+            '</h2></a><a class="a-link-normal" href="/dp/P' +
+            (i + 1) +
+            '#price">$9.99</a></div>',
+        ).join('')}
+      </div>
+    </main>`,
+  )
+  const { elements } = await call('capture.discover')
+  const issueLinks = elements.filter((e) => e.role === 'link' && /^Issue \d+$/.test(e.name))
+  // 1) GitHub 风格：“最前面的三条” -> 单条 take: 3 动态规则，仅命中标题链接且排序后仍取前 3
+  const top3 = await call('capture.resolve', {
+    intent: '屏蔽最前面的三条 Issue 标题链接，不要选作者和标签',
+    groups: [{ name: '前三条 Issue 标题', ids: issueLinks.slice(0, 3).map((e) => e.id) }],
+  })
+  assert.equal(top3.picks.length, 1)
+  assert.equal(top3.picks[0].fingerprint.target.take, 3)
+
+  // 2) GitHub 风格：提供全部可见标题编号，合并为单条动态 many 规则，后续新增行自动受控（0 条作者/标签）
+  const allIssues = await call('capture.resolve', {
+    intent: '屏蔽这个 Issue 列表中所有标题链接',
+    groups: [{ name: '所有 Issue 标题', ids: issueLinks.map((e) => e.id) }],
+  })
+  assert.equal(allIssues.picks.length, 1)
+  assert.equal(allIssues.picks[0].fingerprint.target.take, undefined)
+
+  // 3) Amazon 风格：a > h2 + data-component-type="s-search-result"，“最前面的两个” -> 单条 take: 2，排除价格链接与横幅
+  const productLinks = elements.filter((e) => e.role === 'link' && /^USB-C Cable \d+$/.test(e.name))
+  const top2Products = await call('capture.resolve', {
+    intent: '只屏蔽最前面的两个商品标题链接，不要影响价格和横幅广告',
+    groups: [{ name: '前两个商品标题', ids: productLinks.slice(0, 2).map((e) => e.id) }],
+  })
+  assert.equal(top2Products.picks.length, 1)
+  assert.equal(top2Products.picks[0].fingerprint.target.take, 2)
+
+  // 4) 依次验证三条动态规则的实时预览命中与排序稳定性
+  assert.deepEqual((await call('matcher.preview', top3.picks[0])).items, [
+    'Issue 1',
+    'Issue 2',
+    'Issue 3',
+  ])
+  await page.locator('ul[aria-label="Issues"]').evaluate((ul) => ul.prepend(ul.lastElementChild))
+  assert.deepEqual((await call('matcher.preview', top3.picks[0])).items, [
+    'Issue 10',
+    'Issue 1',
+    'Issue 2',
+  ])
+  assert.equal((await call('matcher.preview', allIssues.picks[0])).count, 10)
+  assert.deepEqual((await call('matcher.preview', top2Products.picks[0])).items, [
+    'USB-C Cable 1',
+    'USB-C Cable 2',
+  ])
+})
+
+test('边界安全反例：不得把排除语义扩成全列表、不得把 BEM 作者混入标题、不得绕过敏感额外节点', async (t) => {
+  const issueMarkup =
+    '<main><ul aria-label="Issues">' +
+    Array.from(
+      { length: 8 },
+      (_, i) =>
+        '<li><h3><a data-testid="issue-title" class="issue-title" href="/issues/' +
+        (i + 1) +
+        '">Issue ' +
+        (i + 1) +
+        '</a></h3><a href="/users/u' +
+        i +
+        '">Author ' +
+        i +
+        '</a></li>',
+    ).join('') +
+    '</ul></main>'
+  const ctx1 = await board(t, issueMarkup)
+  const d1 = await ctx1.call('capture.discover')
+  const subIds = ['Issue 2', 'Issue 4'].map(
+    (name) => d1.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const r1 = await ctx1.call('capture.resolve', {
+    intent: '只屏蔽第二、第四条 Issue 标题，其余所有标题都保留',
+    groups: [{ name: '指定两条标题', ids: subIds }],
+  })
+  const items1 = []
+  for (const pick of r1.picks) {
+    items1.push(...(await ctx1.call('matcher.preview', pick)).items)
+  }
+  assert.ok(
+    items1.length === 0 ||
+      (items1.length === 2 && items1.every((item) => ['Issue 2', 'Issue 4'].includes(item))),
+  )
+
+  const bemMarkup =
+    '<main><ul aria-label="商品列表">' +
+    Array.from(
+      { length: 4 },
+      (_, i) =>
+        '<li><a class="item__title" href="/p/' +
+        (i + 1) +
+        '">商品 ' +
+        (i + 1) +
+        '</a> <a class="item__author" href="/u/' +
+        (i + 1) +
+        '">作者 ' +
+        (i + 1) +
+        '</a></li>',
+    ).join('') +
+    '</ul></main>'
+  const ctx2 = await board(t, bemMarkup)
+  const d2 = await ctx2.call('capture.discover')
+  const bemIds = ['商品 1', '商品 2', '商品 3', '商品 4'].map(
+    (name) => d2.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const r2 = await ctx2.call('capture.resolve', {
+    intent: '只选择所有商品标题链接，不要作者链接',
+    groups: [{ name: '所有商品标题', ids: bemIds }],
+  })
+  assert.equal(r2.picks.length, 1)
+  const preview2 = await ctx2.call('matcher.preview', r2.picks[0])
+  assert.equal(preview2.count, 4)
+  assert.ok(!preview2.items.some((item) => item.includes('作者')))
+
+  const sensitiveMarkup =
+    '<main><ul aria-label="Documents">' +
+    '<li><a data-testid="document-title" href="/doc/1">文档 1</a></li>' +
+    '<li><a data-testid="document-title" href="/doc/2">文档 2</a></li>' +
+    '<li><a data-testid="document-title" href="/doc/3" aria-label="password">设置</a></li>' +
+    '</ul></main>'
+  const ctx3 = await board(t, sensitiveMarkup)
+  const d3 = await ctx3.call('capture.discover')
+  const docIds = ['文档 1', '文档 2'].map(
+    (name) => d3.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const r3 = await ctx3.call('capture.resolve', {
+    intent: '屏蔽所有文档的标题链接，保留设置',
+    groups: [{ name: '文档标题', ids: docIds }],
+  })
+  const items3 = []
+  for (const pick of r3.picks) {
+    items3.push(...(await ctx3.call('matcher.preview', pick)).items)
+  }
+  assert.ok(items3.length <= 2 && !items3.some((item) => /设置|脱敏/.test(item)))
+})
+
+test('边界正例与控件保护：逐项唯一 data-testid 不拆散分组、独立 switch 不被组合框吞并、current-password 仍拦截、显式 nav 浮层留证据', async (t) => {
+  const makeList = (uniqueLink, uniqueRow) =>
+    '<main><ul aria-label="Issues">' +
+    Array.from(
+      { length: 6 },
+      (_, i) =>
+        '<li' +
+        (uniqueRow ? ' data-testid="issue-row-' + (i + 1) + '"' : '') +
+        '><h3><a data-testid="issue-title' +
+        (uniqueLink ? '-' + (i + 1) : '') +
+        '" class="issue-title" href="/issues/' +
+        (i + 1) +
+        '">Issue ' +
+        (i + 1) +
+        '</a></h3><a href="/users/u' +
+        i +
+        '">Author ' +
+        i +
+        '</a></li>',
+    ).join('') +
+    '</ul></main>'
+
+  for (const [uniqueLink, uniqueRow] of [
+    [true, false],
+    [false, true],
+  ]) {
+    const ctx = await board(t, makeList(uniqueLink, uniqueRow))
+    const { elements } = await ctx.call('capture.discover')
+    const ids = ['Issue 1', 'Issue 2', 'Issue 3'].map(
+      (name) => elements.find((e) => e.role === 'link' && e.name === name).id,
+    )
+    const res = await ctx.call('capture.resolve', {
+      intent: '只屏蔽列表前三条 Issue 标题链接',
+      groups: [{ name: '前三条 Issue 标题', ids }],
+    })
+    assert.equal(res.picks.length, 1)
+    assert.equal(res.picks[0].fingerprint.target.take, 3)
+    assert.deepEqual((await ctx.call('matcher.preview', res.picks[0])).items, [
+      'Issue 1',
+      'Issue 2',
+      'Issue 3',
+    ])
+  }
+
+  // 紧凑工具栏中点击独立 switch，不得被合并到旁边的 combobox 或整条工具栏
+  const toolbarCtx = await board(
+    t,
+    '<main><div id="toolbar" style="display:flex;align-items:center;width:350px;height:48px;gap:16px">' +
+      '<div id="combo" style="display:flex;width:160px;height:32px"><input role="combobox" aria-expanded="false" aria-label="搜索项目" style="width:110px"><span>▼</span></div>' +
+      '<span id="switch" role="switch" tabindex="0" aria-checked="false">自动应用</span></div></main>',
+  )
+  const sw = await toolbarCtx.pick('#switch')
+  const swSnap = await toolbarCtx.call('capture.snapshot', { fingerprint: sw.fingerprint })
+  const swHasCombo = await toolbarCtx.page.evaluate(({ html, expected }) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const hit = [...doc.querySelectorAll('[data-ra-id]')].filter((el) =>
+      expected.includes(el.getAttribute('data-ra-id')),
+    )
+    return {
+      count: hit.length,
+      id: hit[0]?.id,
+      hasCombo: !!hit[0]?.querySelector('[role=combobox]'),
+    }
+  }, swSnap)
+  assert.deepEqual(swHasCombo, { count: 1, id: 'switch', hasCombo: false })
+
+  // 非密码类型但明确 autocomplete="current-password" 的组合框仍须敏感保护拦截
+  const pwCtx = await board(
+    t,
+    '<main><div style="width:180px;height:36px"><input id="access" type="text" role="combobox" autocomplete="current-password" placeholder="Access phrase" style="width:150px;height:28px"></div></main>',
+  )
+  const pwDisc = await pwCtx.call('capture.discover')
+  assert.equal(pwDisc.elements.filter((e) => e.name?.includes('Access phrase')).length, 0)
+  await pwCtx.call('capture.pick')
+  const pwStart = await pwCtx.relay.evaluate(() => messages.length)
+  await pwCtx.page.locator('#access').click()
+  const pwEvent = await (
+    await pwCtx.relay.waitForFunction(
+      (start) =>
+        messages
+          .slice(start)
+          .find((m) => m.type === 'capture.picked' || m.type === 'capture.error'),
+      pwStart,
+    )
+  ).jsonValue()
+  assert.equal(pwEvent.type, 'capture.error')
+  assert.equal(pwEvent.payload.reason, 'SENSITIVE_CONTROL')
+
+  // 显式 aria-controls 指向的 <nav role="menu"> 浮层仍应保留展开证据与 popup 关系
+  const navPopupCtx = await board(
+    t,
+    '<style>.h{position:relative;display:inline-block}#menu{display:none;position:absolute;z-index:10;top:25px;left:0;width:180px;height:95px;padding:10px;background:white;border:1px solid}.h:hover #menu{display:block}</style>' +
+      '<main><div class="h"><button id="trigger" aria-haspopup="menu" aria-controls="menu">更多</button><nav id="menu" role="menu"><a id="option" role="menuitem" href="/manage">管理</a></nav></div></main>',
+  )
+  await navPopupCtx.page.locator('#trigger').hover()
+  const navPick = await navPopupCtx.pick('#option')
+  assert.ok(navPick.evidenceId)
+  assert.equal(navPick.fingerprint.target.popup?.relation, 'idref')
+})
+
+test('动态运行时防误屏蔽：哈希类、通用类(.link)与通用data-testid叠加语义类时，运行期新增作者均不被拦截', async (t) => {
+  const variants = [
+    {
+      titleAttrs: 'class="Title__aBcDe product-title"',
+      authorAttrs: { className: 'Author__xYzAb product-author' },
+    },
+    {
+      titleAttrs: (i) =>
+        i % 2 === 0 ? 'class="link product-title"' : 'class="product-title link"',
+      authorAttrs: { className: 'link product-author' },
+    },
+    {
+      titleAttrs: 'data-testid="row-link" class="product-title"',
+      authorAttrs: { className: 'product-author', testid: 'row-link' },
+    },
+  ]
+  for (const variant of variants) {
+    const ctx = await board(
+      t,
+      '<main><ul id="results">' +
+        Array.from(
+          { length: 3 },
+          (_, i) =>
+            '<li><a ' +
+            (typeof variant.titleAttrs === 'function'
+              ? variant.titleAttrs(i)
+              : variant.titleAttrs) +
+            ' href="/p/' +
+            (i + 1) +
+            '">标题 ' +
+            (i + 1) +
+            '</a></li>',
+        ).join('') +
+        '</ul></main>',
+    )
+    const { elements } = await ctx.call('capture.discover')
+    const ids = ['标题 1', '标题 2', '标题 3'].map(
+      (name) => elements.find((e) => e.role === 'link' && e.name === name).id,
+    )
+    const resolved = await ctx.call('capture.resolve', {
+      intent: '屏蔽所有商品标题链接',
+      groups: [{ name: '商品标题', ids }],
+    })
+    assert.equal(resolved.picks.length, 1)
+    const fp = resolved.picks[0].fingerprint
+    await ctx.page.evaluate(() => {
+      window.observedClicks = []
+      document.addEventListener('click', (e) => {
+        const a = e.target.closest('a')
+        if (a) {
+          window.observedClicks.push(a.textContent)
+          e.preventDefault()
+        }
+      })
+    })
+    await ctx.call('policy.apply', {
+      targets: [
+        { id: 'title-rule', revision: 1, enabled: true, mask: 'transparent', fingerprint: fp },
+      ],
+      url: ctx.page.url(),
+    })
+    await ctx.relay.waitForFunction(() =>
+      messages.some((m) => m.type === 'policy.status' && m.payload.ids.includes('title-rule')),
+    )
+    await ctx.page.locator('#results').evaluate((ul, spec) => {
+      ;[...ul.children].forEach((li, i) => {
+        const a = document.createElement('a')
+        a.className = spec.className
+        if (spec.testid) a.setAttribute('data-testid', spec.testid)
+        a.href = '/u/' + (i + 1)
+        a.textContent = '作者 ' + (i + 1)
+        li.append(' ', a)
+      })
+    }, variant.authorAttrs)
+    await ctx.page.waitForTimeout(200)
+    const preview = await ctx.call('matcher.preview', { fingerprint: fp })
+    assert.equal(preview.count, 3)
+    assert.ok(!preview.items.some((s) => s.includes('作者')))
+    const blockedBefore = await ctx.relay.evaluate(
+      () => messages.filter((m) => m.type === 'matcher.blocked').length,
+    )
+    await ctx.page.locator('.product-author').first().click()
+    await ctx.page.waitForTimeout(150)
+    const blockedAfter = await ctx.relay.evaluate(
+      () => messages.filter((m) => m.type === 'matcher.blocked').length,
+    )
+    assert.equal(blockedAfter, blockedBefore)
+    const delivered = await ctx.page.evaluate(() => window.observedClicks.slice())
+    assert.ok(delivered.includes('作者 1'))
+  }
+})
+
+test('随机 UUID 行键过滤与行内同 ASIN 子容器隔离：刷新换号仍命中、前 N 跳过横幅且不受动态 UUID 占位行挤出', async (t) => {
+  const ctx = await board(
+    t,
+    `<main><div class="s-main-slot">
+      <div class="s-result-item" data-uuid="11111111-1111-4111-8111-111111111111" data-asin=""><span>Results Header</span></div>
+      <div class="s-result-item" data-component-type="s-search-result" data-uuid="c308ddb6-855c-4d02-b41b-d15364af3723" data-asin="B088NRLMPV">
+        <a class="a-link-normal s-line-clamp-3" href="/Anker-Cable/dp/B088NRLMPV/ref=sr_1_1"><h2>Anker USB C Cable</h2></a>
+        <a class="a-link-normal" href="/Anker-Cable/dp/B088NRLMPV/ref=sr_1_1#price">$9.99</a>
+        <div class="puis-atcb-add-container" data-asin="B088NRLMPV"><button>Add to cart</button></div>
+      </div>
+      <div class="s-result-item" data-component-type="s-search-result" data-uuid="22222222-2222-4222-8222-222222222222" data-asin="B0CG1LGWR6">
+        <a class="a-link-normal s-line-clamp-3" href="/LISEN-Cable/dp/B0CG1LGWR6/ref=sr_1_2"><h2>LISEN USB C Cable</h2></a>
+        <a class="a-link-normal" href="/LISEN-Cable/dp/B0CG1LGWR6/ref=sr_1_2#price">$12.99</a>
+        <div class="puis-atcb-add-container" data-asin="B0CG1LGWR6"><button>Add to cart</button></div>
+      </div>
+      <div class="s-result-item" data-component-type="s-search-result" data-uuid="33333333-3333-4333-8333-333333333333" data-asin="B099THIRD">
+        <a class="a-link-normal s-line-clamp-3" href="/Third-Cable/dp/B099THIRD/ref=sr_1_3"><h2>Third USB C Cable</h2></a>
+        <div class="puis-atcb-add-container" data-asin="B099THIRD"><button>Add to cart</button></div>
+      </div>
+    </div></main>`,
+  )
+  // 1) 前两个商品标题不受首部空 data-asin 横幅与卡片内部同 ASIN 加购子容器干扰
+  const { elements } = await ctx.call('capture.discover')
+  const ids = ['Anker USB C Cable', 'LISEN USB C Cable'].map(
+    (name) => elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const top2 = await ctx.call('capture.resolve', {
+    intent: '只屏蔽搜索结果列表中最前面的两个商品标题链接，不包括价格与封面。',
+    groups: [{ name: '前两个商品标题', ids }],
+  })
+  assert.equal(top2.picks.length, 1)
+  assert.equal(top2.picks[0].fingerprint.target.take, 2)
+  assert.equal(top2.picks[0].fingerprint.units?.unitKey, 'data-asin')
+  assert.match(top2.picks[0].fingerprint.units?.css ?? '', /data-component-type="s-search-result"/)
+
+  // 2) 单项点选不能把 data-uuid 写进指纹，换新 UUID（模拟页面重载）后仍 1/1 命中
+  const picked = await ctx.pick(
+    '[data-component-type="s-search-result"][data-asin="B088NRLMPV"] a h2',
+  )
+  assert.doesNotMatch(JSON.stringify(picked.fingerprint), /data-uuid|c308ddb6/)
+  await ctx.page.evaluate(() => {
+    for (const el of document.querySelectorAll('[data-uuid]')) {
+      el.setAttribute(
+        'data-uuid',
+        'd496f8e3-4e40-4f94-84fb-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0'),
+      )
+    }
+  })
+  const reloaded = await ctx.call('matcher.preview', picked)
+  assert.equal(reloaded.decision, 'matched')
+  assert.equal(reloaded.count, 1)
+  const top2Preview = await ctx.call('matcher.preview', top2.picks[0])
+  assert.deepEqual(top2Preview.items, ['B088NRLMPV', 'B0CG1LGWR6'])
+  assert.deepEqual(top2Preview.labels, ['Anker USB C Cable', 'LISEN USB C Cable'])
+
+  // 3) 动态插入非商品占位横幅（带 data-uuid、无 s-search-result）后，前 2 项商品仍保持不变
+  await ctx.page
+    .locator('.s-main-slot')
+    .evaluate((slot) =>
+      slot.insertAdjacentHTML(
+        'afterbegin',
+        '<div class="s-result-item" data-uuid="a9dc8705-5b75-4f29-a63d-723a722b30c8" data-asin=""><a class="a-link-normal" href="/promo"><span>Sponsored Banner</span></a></div>',
+      ),
+    )
+  const afterBanner = await ctx.call('matcher.preview', top2.picks[0])
+  assert.equal(afterBanner.decision, 'matched')
+  assert.deepEqual(afterBanner.items, ['B088NRLMPV', 'B0CG1LGWR6'])
+  assert.deepEqual(afterBanner.labels, ['Anker USB C Cable', 'LISEN USB C Cable'])
+})
+
+test('结构边界：消除双重祖先约束（#firstHeading/平铺h3）、嵌套行包装、跨列表重复testid与aria-hidden下拉包装', async (t) => {
+  // 1) Wikipedia 风格 h1#firstHeading 内小编辑链接不再拼出 #firstHeading h1 a
+  const wikiCtx = await board(
+    t,
+    '<main><header><h1 id="firstHeading">电子计算机<span class="mw-editsection"><a href="/w/index.php?title=Computer&amp;action=edit&amp;section=0" title="编辑首段">编辑</a></span></h1></header>' +
+      '<nav><a href="/w/index.php?title=Computer&amp;action=edit" title="编辑该页面">编辑</a></nav>' +
+      '<section><h2>发展历史<span class="mw-editsection"><a href="/w/index.php?title=Computer&amp;action=edit&amp;section=1" title="编辑章节">编辑</a></span></h2></section></main>',
+  )
+  const wikiDisc = await wikiCtx.call('capture.discover', {
+    intent: '只屏蔽主标题旁的编辑首段链接',
+  })
+  const editLead = wikiDisc.elements.find((e) => e.role === 'link' && e.name === '编辑首段')
+  assert.ok(editLead)
+  const wikiRes = await wikiCtx.call('capture.resolve', {
+    intent: '只屏蔽主标题旁的编辑首段链接，保留导航编辑',
+    groups: [{ name: '编辑首段', ids: [editLead.id] }],
+  })
+  assert.equal(wikiRes.picks.length, 1)
+  assert.equal((await wikiCtx.call('matcher.preview', wikiRes.picks[0])).count, 1)
+
+  // 2) 平铺 h3 重复标题链接支持前两项且不拼出 h3.title h3 a
+  const flatCtx = await board(
+    t,
+    '<main><div id="results">' +
+      Array.from(
+        { length: 4 },
+        (_, i) =>
+          '<h3 class="title"><a data-testid="result-title" href="/p/' +
+          (i + 1) +
+          '">文章 ' +
+          (i + 1) +
+          '</a></h3>',
+      ).join('') +
+      '</div></main>',
+  )
+  const flatDisc = await flatCtx.call('capture.discover')
+  const flatIds = ['文章 1', '文章 2'].map(
+    (name) => flatDisc.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const flatRes = await flatCtx.call('capture.resolve', {
+    intent: '只屏蔽前两条文章标题链接',
+    groups: [{ name: '前两条文章', ids: flatIds }],
+  })
+  assert.equal(flatRes.picks.length, 1)
+  assert.deepEqual((await flatCtx.call('matcher.preview', flatRes.picks[0])).items, [
+    '文章 1',
+    '文章 2',
+  ])
+
+  // 3) 嵌套在 li 内部的唯一包装层与两个独立列表复用逐项 data-testid 均支持前三条
+  const nestedCtx = await board(
+    t,
+    '<main><ul aria-label="Issues">' +
+      Array.from(
+        { length: 5 },
+        (_, i) =>
+          '<li><div data-testid="title-wrap-' +
+          (i + 1) +
+          '"><h3><a data-testid="issue-title" class="issue-title" href="/issues/' +
+          (i + 1) +
+          '">Issue ' +
+          (i + 1) +
+          '</a></h3></div></li>',
+      ).join('') +
+      '</ul></main>',
+  )
+  const nestedDisc = await nestedCtx.call('capture.discover')
+  const nestedIds = ['Issue 1', 'Issue 2', 'Issue 3'].map(
+    (name) => nestedDisc.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const nestedRes = await nestedCtx.call('capture.resolve', {
+    intent: '只屏蔽列表前三条 Issue 标题链接',
+    groups: [{ name: '前三条', ids: nestedIds }],
+  })
+  assert.equal(nestedRes.picks.length, 1)
+  assert.deepEqual((await nestedCtx.call('matcher.preview', nestedRes.picks[0])).items, [
+    'Issue 1',
+    'Issue 2',
+    'Issue 3',
+  ])
+
+  const dupPanel = (name) =>
+    '<section aria-label="' +
+    name +
+    '"><h2>' +
+    name +
+    '</h2><ul>' +
+    Array.from(
+      { length: 4 },
+      (_, i) =>
+        '<li><h3><a data-testid="issue-title-' +
+        (i + 1) +
+        '" class="issue-title" href="/' +
+        name +
+        '/' +
+        (i + 1) +
+        '">' +
+        name +
+        ' Issue ' +
+        (i + 1) +
+        '</a></h3></li>',
+    ).join('') +
+    '</ul></section>'
+  const dupCtx = await board(t, '<main>' + dupPanel('甲') + dupPanel('乙') + '</main>')
+  const dupDisc = await dupCtx.call('capture.discover')
+  const dupIds = ['甲 Issue 1', '甲 Issue 2', '甲 Issue 3'].map(
+    (name) => dupDisc.elements.find((e) => e.role === 'link' && e.name === name).id,
+  )
+  const dupRes = await dupCtx.call('capture.resolve', {
+    intent: '只屏蔽甲列表最前面的三条 Issue 标题链接',
+    groups: [{ name: '甲列表前三条', ids: dupIds }],
+  })
+  assert.equal(dupRes.picks.length, 1)
+  assert.deepEqual((await dupCtx.call('matcher.preview', dupRes.picks[0])).items, [
+    '甲 Issue 1',
+    '甲 Issue 2',
+    '甲 Issue 3',
+  ])
+
+  // 4) 同标签兄弟面板带唯一 ID 时仍能精确定位左侧面板同名同址链接
+  const panelCtx = await board(
+    t,
+    '<main><div style="display:flex;gap:36px"><div id="left-panel"><h2>左侧</h2><a class="details" href="/details">详情</a></div><div id="right-panel"><h2>右侧</h2><a class="details" href="/details">详情</a></div></div></main>',
+  )
+  const leftPick = await panelCtx.pick('#left-panel a')
+  assert.equal((await panelCtx.call('matcher.preview', leftPick)).count, 1)
+
+  // 5) 反例：点击 aria-hidden 外观节点绝不可向上扩大成包含相邻按钮或敏感密码输入的父容器
+  const sortSiblingCtx = await board(
+    t,
+    '<main><div id="toolbar" style="display:flex;align-items:center;gap:12px;width:320px;height:42px">' +
+      '<span id="sort-visual" aria-hidden="true">Sort by</span><button id="buy">Buy</button><button id="del">Delete</button></div></main>',
+  )
+  await sortSiblingCtx.call('capture.pick')
+  const sortStart = await sortSiblingCtx.relay.evaluate(() => messages.length)
+  await sortSiblingCtx.page.locator('#sort-visual').click()
+  const sortEvent = await (
+    await sortSiblingCtx.relay.waitForFunction(
+      (start) =>
+        messages
+          .slice(start)
+          .find((m) => m.type === 'capture.picked' || m.type === 'capture.error'),
+      sortStart,
+    )
+  ).jsonValue()
+  assert.equal(sortEvent.type, 'capture.error')
+
+  const pwSiblingCtx = await board(
+    t,
+    '<main><span id="toolbar" style="display:inline-flex;align-items:center;gap:8px;width:300px;height:40px">' +
+      '<i id="icon" aria-hidden="true">Sort icon</i><input id="pw" type="password" placeholder="Secret"></span></main>',
+  )
+  await pwSiblingCtx.call('capture.pick')
+  const pwIconStart = await pwSiblingCtx.relay.evaluate(() => messages.length)
+  await pwSiblingCtx.page.locator('#icon').click()
+  const pwIconEvent = await (
+    await pwSiblingCtx.relay.waitForFunction(
+      (start) =>
+        messages
+          .slice(start)
+          .find((m) => m.type === 'capture.picked' || m.type === 'capture.error'),
+      pwIconStart,
+    )
+  ).jsonValue()
+  assert.equal(pwIconEvent.type, 'capture.error')
+})

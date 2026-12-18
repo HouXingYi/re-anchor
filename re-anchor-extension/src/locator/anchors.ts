@@ -25,27 +25,50 @@ export const actionKeys = [
 const volatile = /^(active|selected|disabled|loading|is-|css-|ant-|ng-)|[0-9]{4,}/i
 
 /**
- * 从元素 `classList` 中挑选首个安全、简洁且非易变状态的类名（2~65 字符）。
+ * 识别 CSS Modules 风格随机哈希类名（如 `anchor__PSAOdR`、`Title__aBcDe`、`ListItem-module__ul--v8`），
+ * 仅过滤含 `module__` 或 `__` 后包含大写字母/数字高熵后缀的类名，保留纯小写词的标准 BEM 语义类（如 `item__title`、`kit-popover__reference`）。
+ */
+export const moduleHashClass =
+  /(?:module__[A-Za-z0-9_-]{3,}|__(?=[A-Za-z0-9_-]*[A-Z0-9])[A-Za-z0-9_-]{4,})/
+
+/**
+ * 返回元素 `classList` 中全部安全、简洁、非易变且非 CSS Modules 哈希的稳定语义类名列表（2~65 字符）。
  *
  * @param el 目标元素
- * @returns 首个稳定类名；无符合条件类名时返回 `undefined`
+ * @returns 稳定语义类名数组
  */
-export const simpleClass = (el: Element) =>
-  Array.from(el.classList).find((s) => /^[a-z_][a-z0-9_-]{1,64}$/i.test(s) && !volatile.test(s))
+export const stableClasses = (el: Element) =>
+  Array.from(el.classList).filter(
+    (s) => /^[a-z_][a-z0-9_-]{1,64}$/i.test(s) && !volatile.test(s) && !moduleHashClass.test(s),
+  )
+
+/**
+ * 从元素 `classList` 中挑选首个安全、简洁、非易变且非 CSS Modules 哈希的类名（2~65 字符）。
+ * 当哈希类排在前面（如 `Title__aBcDe product-title`）时自动跳过哈希类，继续命中后面的稳定语义类。
+ *
+ * @param el 目标元素
+ * @returns 首个稳定语义类名；无符合条件类名时返回 `undefined`
+ */
+export const simpleClass = (el: Element) => stableClasses(el)[0]
 
 /**
  * 判断元素 `id` 是否适合作为跨刷新稳定的选择器锚点：
- * 要求字母/下划线开头、非易变前缀、且不以数字结尾（排除框架自动递增生成的 ID）。
+ * 要求字母/下划线开头、非易变前缀、非 React `useId()` 自动生成模式（`_r_..._` / `_R_..._`），
+ * 且不以数字结尾（排除框架自动递增生成的 ID）。
  *
  * @param str 元素的 `id` 字符串
  * @returns 是否为稳定公共 ID
  */
 export const stableId = (str: string) =>
-  /^[a-z_][a-z0-9_-]{1,64}$/i.test(str) && !volatile.test(str) && !/\d$/.test(str)
+  /^[a-z_][a-z0-9_-]{1,64}$/i.test(str) &&
+  !volatile.test(str) &&
+  !/^_[rR]_[a-z0-9]+_/.test(str) &&
+  !/\d$/.test(str)
 
 /**
  * 判断 `data-*` 属性名是否适合作为业务行键（`unitKey`）或稳定数据锚点：
- * 排除操作键、安全敏感词（令牌/密码/签名/邮箱/手机号/客户/地址等）以及易变状态/序号/库存/价格字段。
+ * 排除操作键、安全敏感词（令牌/密码/签名/邮箱/手机号/客户/地址等）、易变状态/序号/库存/价格字段，
+ * 以及每次页面刷新都会重新生成的瞬态标识（`uuid`/`guid`/`trace`/`request-id`/`render`/`impression` 等）。
  *
  * @param key 属性名
  * @returns 是否为安全稳定的业务数据键
@@ -53,7 +76,7 @@ export const stableId = (str: string) =>
 export const dataKey = (key: string) =>
   /^data-[a-z][a-z0-9_-]{0,50}$/.test(key) &&
   !actionKeys.includes(key) &&
-  !/secret|password|token|signature|sign|access[-_]?key|credential|cookie|spm|^data-v-|phone|mail|customer|address|user|auth|session|nonce|track|react|vue|style|state|index|position|ordinal|offset|status|count|rank|stock|price|quantity/.test(
+  !/secret|password|token|signature|sign|access[-_]?key|credential|cookie|spm|^data-v-|phone|mail|customer|address|user|auth|session|nonce|track|react|vue|style|state|index|position|ordinal|offset|status|count|rank|stock|price|quantity|uuid|guid|trace|req(?:uest)?[-_]?id|render|instance|ephemeral|random|temp|impression|cel[-_]?widget/.test(
     key,
   )
 

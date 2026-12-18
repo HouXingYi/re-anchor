@@ -173,6 +173,11 @@ export function semanticCandidate(
     if (first.getAttribute('aria-label') === name) css += attr('aria-label', name)
   } else if (d) {
     css += ':has(svg path' + attr('d', d) + ')'
+  } else if (
+    !first.matches('[role=combobox]') &&
+    elements.every((el) => el.querySelectorAll('[role=combobox]').length === 1)
+  ) {
+    css += ':has([role="combobox"])'
   } else return
   must.push({ kind: 'self', css })
   const fingerprint: FingerprintV1 = {

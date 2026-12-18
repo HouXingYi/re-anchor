@@ -52,7 +52,7 @@ export const protectedControls: Feature = {
   conditions: [
     {
       kind: 'descendant',
-      css: 'input[type=password],[autocomplete*=password],[autocomplete=one-time-code],[autocomplete^="cc-"]',
+      css: 'input[type=password],[autocomplete*=password i]:not([role=combobox][autocomplete="new-password" i]:not([type=password])),[autocomplete=one-time-code i],[autocomplete^="cc-" i]',
     },
     { kind: 'layoutDescendant', css: 'input[type=file]' },
   ],
