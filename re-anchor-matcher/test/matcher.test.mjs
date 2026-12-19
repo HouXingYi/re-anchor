@@ -1174,3 +1174,57 @@ test('持久化业务 UUID v4 行键在运行期保持兼容，不误伤存量�
   })
   assert.deepEqual(result, { decision: 'matched', count: 1, text: ['订单 1'] })
 })
+
+/** 验证卡片自身既是 units 行单元又是 target 目标时，verify 查询与实时事件拦截（checkTarget）均一致命中 */
+test('重复卡片自身作为 units 单元时，按位置与按条件筛选在预览和实时拦截下保持一致', async (t) => {
+  const html = `
+    <div id="feed">
+      <div class="video-card"><a href="/video/BV1">普通视频一</a><span>UP甲</span></div>
+      <div class="video-card"><a href="/video/BV2">推广内容</a><span>广告</span></div>
+      <div class="video-card"><a href="/video/BV3">普通视频三</a><span>UP乙</span></div>
+    </div>`
+  const page = await fixture(t, html)
+  const result = await page.evaluate(() => {
+    const base = {
+      schemaVersion: 1,
+      enginePolicy: 'dom-v1',
+      intent: '重复卡片测试',
+      scope: { origin: location.origin, pathPrefix: location.pathname, roots: [] },
+      region: { css: '#feed', cardinality: 'one' },
+      units: { css: 'div.video-card' },
+      target: {
+        cardinality: 'onePerUnit',
+        css: ['div.video-card'],
+        must: [{ kind: 'visible', equals: true }],
+        exclude: [],
+        signals: [],
+      },
+      verify: { ready: 'regionVisible', coverage: 'eachUnit', empty: 'reject' },
+    }
+    const cards = [...document.querySelectorAll('.video-card')]
+    const adPlan = sdk.compile({
+      ...base,
+      mode: 'condition',
+      condition: { css: ':scope', op: 'contains', value: '广告' },
+    })
+    const posPlan = sdk.compile({ ...base, mode: 'position', position: 3 })
+    const adVerify = a.query(adPlan, 'verify')
+    const posVerify = a.query(posPlan, 'verify')
+    return {
+      adMatched: adVerify.targets.map((ref) => a.resolve(ref).querySelector('a')?.textContent),
+      adLiveHit: a.checkTarget(adPlan, [cards[1].querySelector('a'), cards[1]]),
+      adLiveMiss: a.checkTarget(adPlan, [cards[0].querySelector('a'), cards[0]]),
+      posMatched: posVerify.targets.map((ref) => a.resolve(ref).querySelector('a')?.textContent),
+      posLiveHit: a.checkTarget(posPlan, [cards[2].querySelector('a'), cards[2]]),
+      posLiveMiss: a.checkTarget(posPlan, [cards[0].querySelector('a'), cards[0]]),
+    }
+  })
+  assert.deepEqual(result, {
+    adMatched: ['推广内容'],
+    adLiveHit: 'match',
+    adLiveMiss: 'exclude',
+    posMatched: ['普通视频三'],
+    posLiveHit: 'match',
+    posLiveMiss: 'exclude',
+  })
+})

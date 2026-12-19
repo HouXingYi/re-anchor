@@ -393,7 +393,7 @@ export function pickArea(
   }
 }
 
-/** 根据轮播、标题、角色与链接数量为区域生成简洁的中文类别名。 */
+/** 根据轮播、标题、角色、同构兄弟卡片与链接数量为区域生成简洁的中文类别名。 */
 function areaName(el: Element, heading: boolean, links: number) {
   if (isCarousel(el)) return '轮播图'
   if (heading) return '内容模块'
@@ -401,5 +401,16 @@ function areaName(el: Element, heading: boolean, links: number) {
     return '分类标签栏'
   if (el.matches('[role=toolbar]')) return '工具栏'
   if (el.matches('[role=search]')) return '搜索区域'
-  return links >= 2 || el.matches(navigation) ? '导航区域' : '控件区域'
+  if (el.matches(navigation)) return '导航区域'
+  const cls = simpleClass(el)
+  if (
+    el.matches('article,li,[role=listitem]') ||
+    (cls &&
+      el.parentElement &&
+      el.parentElement.querySelectorAll(
+        ':scope > ' + CSS.escape(el.localName) + '.' + CSS.escape(cls),
+      ).length >= 2)
+  )
+    return '列表卡片'
+  return links >= 2 ? '导航区域' : '控件区域'
 }

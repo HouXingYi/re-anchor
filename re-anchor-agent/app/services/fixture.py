@@ -16,7 +16,7 @@
 import re
 from urllib.parse import urlsplit
 
-from app.schemas.configure import Advice, Choice, ConfigureInput, Element, Group
+from app.schemas.configure import Advice, Choice, ConfigureInput, Element, Group, Strategy
 
 # 用户自然语言中的屏蔽视觉样式关键词到协议枚举值的映射表。
 MASKS = {"透明": "transparent", "模糊": "blur", "遮罩": "overlay"}
@@ -272,6 +272,59 @@ def configure_fixture(data: ConfigureInput) -> Advice:
     mask = next((value for text, value in MASKS.items() if text in query), None)
     selected = _mentioned_targets(data)
     has_targets = bool(data.draft and data.draft.targets)
+
+    # 0. 自动接管无法唯一定位的点选区域（L3 澄清）：结合 selection 给出明确追问，绝不静默改动草稿。
+    if data.selection and "无法直接唯一确定" in query:
+        label = _label(data.selection.name) or "所选区域"
+        return Advice(
+            status="clarify",
+            reason=f"点选的「{label}」存在多种理解，需要先确认屏蔽方式。",
+            question=f"你点中了「{label}」，想按固定位置屏蔽、只屏蔽这一条，还是按条件/同类批量屏蔽？",
+        )
+
+    # 0b. 围绕当前点选锚点执行结构化策略变形（供离线测试与无外网场景复用；跳过大图旁固定布局块）。
+    if data.selection and data.selection.id and not re.search(r"轮播图?|大图", query):
+        anchor = next((e for e in data.elements if e.id == data.selection.id), None)
+        if anchor:
+            expand = bool(re.search(r"整(?:张|个)?(?:视频|推荐)?卡(?:片)?|扩大", query))
+            if pos := re.search(r"第\s*(\d+|[一二两三四五六七八九十]+)\s*(?:个|张|条|项)", query):
+                raw_n = pos[1]
+                nums = {word: i for i, word in enumerate("零一二三四五六七八九十")}
+                position = int(raw_n) if raw_n.isdecimal() else nums.get(raw_n.replace("两", "二"))
+                if position and position >= 1:
+                    return Advice(
+                        status="found",
+                        action="replace" if has_targets else "append",
+                        groups=[Group(name=f"第 {position} 个位置", ids=[anchor.id])],
+                        strategy=Strategy(mode="position", position=position, expandToCard=expand or None),
+                        reason=f"已按固定第 {position} 个位置定位。",
+                    )
+            if cond := re.search(r"(?:包含|含有|带(?:有)?|属于)[「“\"']?([^」”\"'，。；\s]{1,24})[」”\"']?", query):
+                keyword = re.sub(r"(?:标签|角标|字样)?的?(?:卡片|内容|项)?$", "", cond[1]).strip()
+                if keyword:
+                    return Advice(
+                        status="found",
+                        action="replace" if has_targets else "append",
+                        groups=[Group(name=f"含「{keyword}」的卡片", ids=[anchor.id])],
+                        strategy=Strategy(mode="condition", contains=keyword, expandToCard=expand or True),
+                        reason=f"已按包含「{keyword}」筛选同类卡片。",
+                    )
+            if expand and re.search(r"所有|全部|同类", query):
+                return Advice(
+                    status="found",
+                    action="replace" if has_targets else "append",
+                    groups=[Group(name="全部同类卡片", ids=[anchor.id])],
+                    strategy=Strategy(mode="many", expandToCard=True),
+                    reason="已扩展为同类全部卡片。",
+                )
+            if expand:
+                return Advice(
+                    status="found",
+                    action="replace" if has_targets else "append",
+                    groups=[Group(name="整张卡片", ids=[anchor.id])],
+                    strategy=Strategy(mode="specific", expandToCard=True),
+                    reason="已扩展到当前所属整张卡片。",
+                )
 
     # 1. 移除草稿中的指定目标。
     if has_targets and re.search(r"移除|去掉|删除目标", query):

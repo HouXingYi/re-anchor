@@ -2546,3 +2546,97 @@ test('结构边界：消除双重祖先约束（#firstHeading/平铺h3）、嵌�
   ).jsonValue()
   assert.equal(pwIconEvent.type, 'capture.error')
 })
+
+test('重复瀑布流卡片点选进入 L2 产出完整已核验候选，并支持 AI 结构化策略（位置/前N/条件/整卡扩展）', async (t) => {
+  const html = `
+    <main id="bili-feed">
+      <div class="bili-video-card" style="display:none"><a href="/video/BV000">隐藏占位</a></div>
+      <div class="bili-video-card" style="padding:12px"><a href="/video/BV101">普通视频一</a><span>UP甲</span></div>
+      <div class="bili-video-card" style="padding:12px"><a href="/video/BV102">推广视频二</a><span>广告</span></div>
+      <div class="bili-video-card" style="padding:12px"><a href="/video/BV103">小伙子懂不懂实力</a><span>友浪 | Simon</span></div>
+      <div class="bili-video-card" style="padding:12px"><a href="/video/BV104">普通视频四</a><span>UP丁</span></div>
+      <div class="bili-video-card" style="padding:12px"><a href="/video/BV105">推广视频五</a><span>广告</span></div>
+    </main>`
+  const { page, call, pick } = await board(t, html)
+
+  // 1. 点击第 3 张可见卡片的容器留白 -> L2 重复卡片结构消歧，给出 4 个已核验候选（仍保持 ambiguous Fail-Closed 等待确认）
+  const card3 = await pick('#bili-feed .bili-video-card >> nth=3', { position: { x: 4, y: 4 } })
+  assert.equal(card3.clarification?.kind, 'ambiguous')
+  assert.equal(card3.clarification?.siblingIndex, 3)
+  assert.equal(card3.clarification?.siblingCount, 5)
+  assert.equal(card3.candidates.length, 4)
+  assert.match(card3.candidates[0].name, /第 3 个位置/)
+  assert.match(card3.candidates[1].name, /整张卡片/)
+  assert.match(card3.candidates[2].name, /所有同类卡片（共 5 张）/)
+  // 每一个 L2 候选都必须真实命中且精准匹配期望数量
+  assert.equal((await call('matcher.preview', card3.candidates[0])).count, 1)
+  assert.equal((await call('matcher.preview', card3.candidates[1])).count, 1)
+  assert.equal((await call('matcher.preview', card3.candidates[2])).count, 5)
+  assert.equal((await call('matcher.preview', card3.candidates[3])).count, 1)
+
+  // 2. capture.discover 携带已点选卡片的 layerId 时，必须把该卡片作为 selection.id 注入 elements 并带位置上下文
+  const discovered = await call('capture.discover', {
+    id: card3.layerId,
+    intent: '只屏蔽带广告的卡片',
+  })
+  assert.ok(discovered.selection?.id)
+  const injected = discovered.elements.find((e) => e.id === discovered.selection.id)
+  assert.ok(injected)
+  assert.match(injected.context, /重复卡片 · 第 3 张 \/ 共 5 张/)
+
+  // 3. 大模型返回 condition 策略（即便 groups.ids 多附带了当前样本卡，也应按实际条件命中 2 张广告卡）
+  const byCondition = await call('capture.resolve', {
+    groups: [{ name: '广告卡片', ids: [injected.id] }],
+    intent: '把下面带推广小标签的那种卡片都藏起来',
+    selectedLayerId: card3.layerId,
+    strategy: { mode: 'condition', contains: '广告', expandToCard: true },
+  })
+  assert.deepEqual(byCondition.unresolved, [])
+  assert.equal(byCondition.picks.length, 1)
+  assert.equal((await call('matcher.preview', byCondition.picks[0])).count, 2)
+
+  // 4. L1 起点打通：用户先点选卡片内部的标题链接，再通过 strategy 扩展为固定第 3 位 / 前 2 张 / 该视频整张卡片
+  const titlePick = await pick('#bili-feed a[href="/video/BV103"]')
+  assert.equal(titlePick.clarification, undefined)
+  const titleDiscover = await call('capture.discover', {
+    id: titlePick.layerId,
+    intent: '固定屏蔽第 3 个位置',
+  })
+  assert.ok(titleDiscover.selection?.id)
+
+  const byPos = await call('capture.resolve', {
+    groups: [{ name: '第 3 张卡片', ids: [titleDiscover.selection.id] }],
+    intent: '就固定屏蔽第三个位置',
+    selectedLayerId: titlePick.layerId,
+    strategy: { mode: 'position', position: 3, expandToCard: true },
+  })
+  assert.equal(byPos.picks.length, 1)
+  assert.equal((await call('matcher.preview', byPos.picks[0])).count, 1)
+
+  const byTake = await call('capture.resolve', {
+    groups: [{ name: '前 2 张卡片', ids: [titleDiscover.selection.id] }],
+    intent: '屏蔽前两张卡片',
+    selectedLayerId: titlePick.layerId,
+    strategy: { mode: 'many', take: 2, expandToCard: true },
+  })
+  assert.equal(byTake.picks.length, 1)
+  assert.equal((await call('matcher.preview', byTake.picks[0])).count, 2)
+
+  const byWholeCard = await call('capture.resolve', {
+    groups: [{ name: '该视频整张卡片', ids: [titleDiscover.selection.id] }],
+    intent: '扩大到整张卡片',
+    selectedLayerId: titlePick.layerId,
+    strategy: { mode: 'specific', expandToCard: true },
+  })
+  assert.equal(byWholeCard.picks.length, 1)
+  assert.equal((await call('matcher.preview', byWholeCard.picks[0])).count, 1)
+  // 即使在前面动态插入一张新卡片，按内容反锚的整张卡片依然跟着原视频走，而按位置的仍锁死第 3 位
+  await page.locator('#bili-feed').evaluate((feed) => {
+    feed.insertAdjacentHTML(
+      'afterbegin',
+      '<div class="bili-video-card" style="padding:12px"><a href="/video/BV999">新插视频</a><span>新UP</span></div>',
+    )
+  })
+  assert.equal((await call('matcher.preview', byWholeCard.picks[0])).count, 1)
+  assert.equal((await call('matcher.preview', byPos.picks[0])).count, 1)
+})

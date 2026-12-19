@@ -117,6 +117,7 @@ function run(command: Command) {
         payload.intent ?? '',
         payload.selectedLayerId,
         payload.referenceId,
+        payload.strategy,
       )
     case 'capture.hint':
       selection.hint(payload.enabled ? payload.id : undefined)

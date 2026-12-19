@@ -13,6 +13,7 @@ import {
   type FingerprintV1,
   type LocalRootAdapter,
 } from '@re-anchor/matcher'
+import type { AdviceStrategy } from '../../../contracts/policy'
 import { generate } from '../locator/locator'
 import {
   clickable,
@@ -35,6 +36,7 @@ import { expandCardGroup, resolveGroups } from '../discovery/resolve-groups'
 import { semanticCandidate } from '../locator/semantic'
 import { enrich } from '../locator/strategies'
 import { areaAt, pickArea, isAreaContainer } from '../discovery/regions'
+import { repeatingCardPick, resolveStrategy } from '../discovery/repeating-cards'
 import {
   declaredPanels,
   findPopup,
@@ -319,7 +321,12 @@ export function picker(
     }
     const target = exact ? leaf : pickTarget(leaf)
     if (!target || !visible(target) || target.closest('[inert]')) throw Error('OBSCURED_TARGET')
-    const result = pickArea(target, adapter, true, target === leaf) ?? pickControl(target, adapter)
+    const areaResult = pickArea(target, adapter, true, target === leaf)
+    // 当普通区域容器因存在多个同结构兄弟无法唯一定位时，尝试进入 L2 重复卡片结构消歧，给出已核验候选集
+    const result =
+      (areaResult && !areaResult.candidates.length
+        ? (repeatingCardPick(target, adapter) ?? areaResult)
+        : areaResult) ?? pickControl(target, adapter)
     if (isAreaContainer(target) && Array.from(target.querySelectorAll('*')).some(blocked)) {
       // 此层只能用于回到尚可选择的子层，不能把已屏蔽的后代并入新规则。
       applyFrameScope(current, [result.fingerprint])
@@ -435,6 +442,7 @@ export function picker(
     intent: string,
     selectedLayerId?: string,
     referenceId?: string,
+    strategy?: AdviceStrategy | null,
   ) {
     if (referenceId) {
       const reference = indexed.group(referenceId)
@@ -479,22 +487,49 @@ export function picker(
       groups.length === 1 && ordinary.length === 1 && selectedLayerId
         ? indexed.lookupLayer(selectedLayerId)
         : undefined
-    const expanded = anchor
-      ? expandCardGroup(ordinary[0], intent, anchor, nodes, adapter, blocked)
-      : undefined
-    const result = expanded
-      ? { picks: [expanded.pick], unresolved: [], issues: [] }
-      : resolveGroups(ordinary, intent, nodes, adapter, layouts, blocked)
+    // 若大模型输出了结构化策略（位置 / 前 N / 全部同类 / 文本条件 / 扩整卡），优先围绕样本锚点执行精确编译与核验
+    const byStrategy =
+      strategy && groups.length === 1 && ordinary.length === 1
+        ? resolveStrategy(
+            strategy,
+            [
+              ...(anchor ? [anchor] : []),
+              ...ordinary[0].ids
+                .map((id) => nodes.get(id))
+                .filter((node): node is Element => !!node),
+            ],
+            ordinary[0].name.trim().slice(0, 120) || '目标',
+            adapter,
+            blocked,
+          )
+        : undefined
+    const expanded =
+      !byStrategy && anchor
+        ? expandCardGroup(ordinary[0], intent, anchor, nodes, adapter, blocked)
+        : undefined
+    const result = byStrategy
+      ? {
+          picks: [{ ...byStrategy.pick, ids: ordinary[0].ids }],
+          unresolved: [],
+          issues: [],
+        }
+      : expanded
+        ? { picks: [expanded.pick], unresolved: [], issues: [] }
+        : resolveGroups(ordinary, intent, nodes, adapter, layouts, blocked)
     const current = binding()
     const picks = result.picks.map(({ layout, ...pick }) => {
-      const first = expanded?.card ?? layout?.cards[0].deref() ?? nodes.get(pick.ids[0])
+      const first =
+        byStrategy?.card ?? expanded?.card ?? layout?.cards[0].deref() ?? nodes.get(pick.ids[0])
       applyFrameScope(current, [pick.fingerprint, ...pick.candidates.map((c) => c.fingerprint)])
       if (!first) return pick
-      const leaf = expanded
-        ? anchor
-        : layout && layout.cards.length > 1
-          ? first.parentElement!
-          : first
+      const leaf =
+        byStrategy && anchor && first.contains(anchor)
+          ? anchor
+          : expanded
+            ? anchor
+            : layout && layout.cards.length > 1
+              ? first.parentElement!
+              : first
       return { ...pick, ...levels(first, leaf, undefined, layout) }
     })
     return {

@@ -7,7 +7,13 @@
  *   点选器（`picker/*`）、发现层（`discovery/*`）和定位层（`locator/*`）共同引用，是扩展内唯一消息契约出口。
  */
 import type { Route } from '../../../contracts/relay'
-import type { Target, Mask, IndexedElement, TargetGroup } from '../../../contracts/policy'
+import type {
+  AdviceStrategy,
+  Target,
+  Mask,
+  IndexedElement,
+  TargetGroup,
+} from '../../../contracts/policy'
 export type { Outbound, Route } from '../../../contracts/relay'
 import type { FingerprintV1, RootHop } from '@re-anchor/matcher'
 
@@ -114,6 +120,8 @@ export interface Payload {
   referenceId?: string
   /** 批量解析（`capture.resolve`）提交的分组列表。 */
   groups?: ElementGroup[]
+  /** Agent 输出的可选结构化策略指令（位置 / 前 N / 全部同类 / 条件筛选 / 扩整卡）。 */
+  strategy?: AdviceStrategy | null
   /** 用户的自然语言意图文本。 */
   intent?: string
   /** 批量预览（`matcher.previewGroup`）提交的指纹数组。 */

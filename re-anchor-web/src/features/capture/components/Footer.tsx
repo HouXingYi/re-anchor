@@ -59,7 +59,10 @@ export function Footer({
       ? '原目标已停用'
       : '保存后生效'
   const others = affected(board, data)
-  const problem = routeProblem(board, data, url) || verification.problem
+  const needsConfirmation = !!entry && requiresCandidateChoice(entry.fields)
+  const problem =
+    routeProblem(board, data, url) ||
+    (needsConfirmation ? '请在上方 AI 对话中确认定位方式' : verification.problem)
   const canSave = !readOnly && !problem && !!verification.valid
 
   // 按目标类型（常规元素 / 网格卡片与行列 / 悬浮面板展开与收起态）拼装精确的高亮证明文案

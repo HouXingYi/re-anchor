@@ -22,6 +22,7 @@ import {
 import { landmarkSelector } from './landmarks'
 import { addStructure } from '../locator/structure'
 import { isAreaContainer, regionLabel } from './regions'
+import { findRepeatingCard } from './repeating-cards'
 import { currentCards, type CardGroup } from './card-groups'
 import { documentPrefix, elementLimit, shortlist, type DiscoveredElement } from '../protocol/wire'
 
@@ -229,10 +230,44 @@ export function indexElements(
     describeElement(el, id, true),
   )
 
-  /** 在本轮结构结果中定位当前草稿选区或点选参照；若是任意卡位组合未在主动发现列表中，则补充为可引用条目。 */
+  /** 在本轮结构结果中定位当前草稿选区或点选参照；若未在主动发现列表中，则补充为可引用条目供 AI 直接关联。 */
   function candidate(layer?: Element | CardGroup) {
     if (!layer) return
-    if (layer instanceof Element) return hierarchy.find(({ id }) => nodes.get(id) === layer)
+    if (layer instanceof Element) {
+      const existing = hierarchy.find(({ id }) => nodes.get(id) === layer)
+      if (existing) return existing
+      const area = isAreaContainer(layer)
+      if (
+        !visible(layer) ||
+        isSensitive(layer) ||
+        isPageSurface(layer) ||
+        blocked(layer) ||
+        (!area && !layer.matches(discoverable) && !pointerButton(layer))
+      )
+        return
+      const id = 'layer' + nodes.size
+      const base = describeElement(layer, id, area)
+      const repeating = area ? findRepeatingCard(layer, true) : undefined
+      const preview = safeText(
+        layer instanceof HTMLElement ? layer.innerText : layer.textContent || '',
+      ).slice(0, 140)
+      const context = repeating
+        ? '重复卡片 · 第 ' +
+          repeating.index +
+          ' 张 / 共 ' +
+          repeating.allCards.length +
+          ' 张' +
+          (preview ? ' · ' + preview : '')
+        : base.context || preview
+      const item: DiscoveredElement = {
+        ...base,
+        ...(area && { kind: 'region' as const }),
+        context: context.slice(0, 180),
+      }
+      nodes.set(id, layer)
+      hierarchy.push(item)
+      return item
+    }
     const cards = currentCards(layer, blocked)
     if (!cards) return
     const found = hierarchy.find(({ id }) => {

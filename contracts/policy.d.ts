@@ -91,6 +91,13 @@ export type CaptureAttestation = {
 export type TargetGroup = { name: string; ids: string[] }
 export type SelectionHint = Pick<IndexedElement, 'name' | 'role' | 'rect'> & { id?: string }
 export type TargetChoice = { id: string; label: string }
+export type AdviceStrategy = {
+  mode: Mode
+  position?: number | null
+  take?: number | null
+  contains?: string | null
+  expandToCard?: boolean | null
+}
 export type Advice = {
   choices?: TargetChoice[]
   needsReference?: boolean
@@ -104,6 +111,7 @@ export type Advice = {
   source: string
   action?: 'append' | 'replace' | 'update' | 'remove'
   indices?: number[]
+  strategy?: AdviceStrategy | null
 }
 export type ConfigureRequest = Omit<
   ConfigInput,

@@ -139,10 +139,9 @@ export function candidateSearch(
       for (const el of direct.get(boundary) ?? []) consider(el, true)
     } else {
       for (const css of target.css) {
-        // `querySelectorAll` 不会匹配查询根自身。当整块模块既是 `region` 又是 `target` 时，
-        // 同步事件路径和局部查询也必须额外检查 `boundary` 自身，保证与全量预览一致。
+        // `querySelectorAll` 不会匹配查询根自身。当整块模块或卡片单元既是 `boundary`（`region` 或 `units` 行节点）
+        // 又是 `target` 时，同步事件路径和局部查询也必须额外检查 `boundary` 自身，保证与全量预览一致。
         if (
-          !units &&
           boundary.nodeType === 1 &&
           !css.includes(':scope') &&
           (boundary as Element).matches(css)
@@ -155,6 +154,10 @@ export function candidateSearch(
     // L1：只要配置了软特征（且非 `many` 集合 / 非悬浮规则），即便 L0 直接 CSS 命中唯一，
     // 仍必须扫描同边界内的同类竞争者，既支持 CSS 样式漂移恢复，也能发现同分/近似并列冲突。
     if (target.signals.length && target.cardinality !== 'many' && !target.popup) {
+      if (boundary.nodeType === 1 && (boundary as Element).matches(fallback)) {
+        if (--budget < 0) return undefined
+        consider(boundary as Element, false)
+      }
       for (const candidate of boundary.querySelectorAll(fallback)) {
         if (--budget < 0) return undefined
         consider(candidate, false)

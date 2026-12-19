@@ -47,7 +47,15 @@ export interface PickedTarget {
   intent: string
   fingerprint: FP
   candidates: Candidate[]
-  clarification?: { kind: string; heading?: string; linkCount?: number }
+  clarification?: {
+    kind: string
+    reason?: string
+    heading?: string
+    linkCount?: number
+    siblingIndex?: number
+    siblingCount?: number
+    label?: string
+  }
 }
 
 /** 扩展侧对单条指纹在当前文档中执行匹配后返回的实时验证证据。 */

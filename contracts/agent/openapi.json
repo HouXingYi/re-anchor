@@ -8,6 +8,7 @@
     "/health": {
       "get": {
         "summary": "Health",
+        "description": "健康检查与本地模型配置状态探针（每次动态读取本地配置，不输出任何密钥）。",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -26,6 +27,7 @@
     "/analyze": {
       "post": {
         "summary": "Configure",
+        "description": "执行单轮无状态屏蔽配置分析并返回经防幻觉校验的草稿建议。\n\n主流程与异常处理分层：\n1. 初始化请求级 `CallTrace` 并加载本地 `ModelConfig`；若处于 `off` 模式直接返回 503（回执记为 `AI_DISABLED`）；\n2. 根据模式路由到离线规则引擎（`fixture`）或在 82 秒总预算下调用外部多模态模型（`external`）；\n3. 统一通过 `validate_advice()` 做防幻觉证据校验（核对本轮节点 ID、去重、澄清剥离改动等）；\n4. 按失败类型收敛为确定性 HTTP 错误码并写入 `X-RA-Trace`：\n   - `TimeoutError` -> `504 AI_TIMEOUT`（超出 82 秒总预算）；\n   - `ValueError` -> `422 INVALID_EVIDENCE`（模型引用了本轮不存在/重复的节点 ID 或非法草稿下标）；\n   - 其他 `Exception` -> `503 AI_UNAVAILABLE`（吞掉上游原文防隐私泄漏，由 `CallTrace` 细分 `PROVIDER_*`）。",
         "operationId": "configure_analyze_post",
         "requestBody": {
           "content": {
@@ -102,7 +104,8 @@
           "id",
           "label"
         ],
-        "title": "Choice"
+        "title": "Choice",
+        "description": "澄清阶段提供给用户二选一/三选一的可见候选项。"
       },
       "ConfigureInput": {
         "properties": {
@@ -201,7 +204,8 @@
           "snapshot",
           "elements"
         ],
-        "title": "ConfigureInput"
+        "title": "ConfigureInput",
+        "description": "`POST /analyze` 的完整入参模型，封装单轮屏蔽配置所需的全部页面证据与对话上下文。"
       },
       "ConfigureResult": {
         "properties": {
@@ -312,6 +316,16 @@
             ],
             "title": "Mask"
           },
+          "strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Strategy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -327,7 +341,8 @@
           "reason",
           "source"
         ],
-        "title": "ConfigureResult"
+        "title": "ConfigureResult",
+        "description": "`POST /analyze` 最终返回给客户端的已校验配置结果。\n\n继承 `Advice` 的全部业务字段，并由服务端权威追加 `source` 标识建议来源（`fixture` 或 `external`），\n该字段不在大模型输出 Schema 中，防止模型自行伪造来源。"
       },
       "Correction": {
         "properties": {
@@ -358,7 +373,7 @@
           "failedGroups"
         ],
         "title": "Correction",
-        "description": "A bounded explanation of the previous attempt, with no previous node IDs."
+        "description": "上一轮建议在浏览器端校验失败后的有界纠错说明（不包含任何历史节点编号）。"
       },
       "Draft": {
         "properties": {
@@ -386,7 +401,8 @@
           "targets",
           "activeIndex"
         ],
-        "title": "Draft"
+        "title": "Draft",
+        "description": "客户端正在编辑的最新屏蔽规则草稿，作为本轮对话修改的唯一基准（SSOT）。"
       },
       "DraftTarget": {
         "properties": {
@@ -416,7 +432,8 @@
           "mask",
           "fingerprint"
         ],
-        "title": "DraftTarget"
+        "title": "DraftTarget",
+        "description": "当前草稿中已存在的一条屏蔽目标项（手动点选与 AI 对话共用）。"
       },
       "Element": {
         "properties": {
@@ -484,7 +501,8 @@
           "context",
           "rect"
         ],
-        "title": "Element"
+        "title": "Element",
+        "description": "本轮页面快照中的单个候选元素或整块区域描述。\n\n浏览器扩展将真实 DOM 清洗为轻量结构化对象后传入：模型只看得到这些受控字段，\n看不到原始 HTML/class/data 属性，从源头上杜绝模型编造脆弱的 CSS 选择器。"
       },
       "Group": {
         "properties": {
@@ -511,7 +529,8 @@
           "name",
           "ids"
         ],
-        "title": "Group"
+        "title": "Group",
+        "description": "单个屏蔽目标分组：包含面向用户的分组名称和本轮候选节点编号列表。"
       },
       "HTTPValidationError": {
         "properties": {
@@ -557,7 +576,8 @@
           "provider",
           "model"
         ],
-        "title": "Health"
+        "title": "Health",
+        "description": "`GET /health` 健康检查响应模型，仅公开非敏感的运行态元数据。"
       },
       "Message": {
         "properties": {
@@ -580,7 +600,8 @@
           "role",
           "content"
         ],
-        "title": "Message"
+        "title": "Message",
+        "description": "近期对话历史中的单条消息，仅允许 `user` 与 `assistant` 角色以防提示词注入。"
       },
       "Rect": {
         "properties": {
@@ -610,7 +631,8 @@
           "width",
           "height"
         ],
-        "title": "Rect"
+        "title": "Rect",
+        "description": "元素相对于当前浏览器视口左上角的矩形几何信息（单位：CSS 像素）。"
       },
       "SelectionHint": {
         "properties": {
@@ -647,7 +669,8 @@
           "role",
           "rect"
         ],
-        "title": "SelectionHint"
+        "title": "SelectionHint",
+        "description": "用户在页面上点选的参照或当前选中对象线索。"
       },
       "Snapshot": {
         "properties": {
@@ -664,7 +687,77 @@
           }
         },
         "type": "object",
-        "title": "Snapshot"
+        "title": "Snapshot",
+        "description": "页面视觉快照载荷，仅承载可选的本地视口截图 Data URL。"
+      },
+      "Strategy": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "specific",
+              "position",
+              "many",
+              "condition"
+            ],
+            "title": "Mode"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "take": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 32.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Take"
+          },
+          "contains": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contains"
+          },
+          "expandToCard": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expandtocard"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "Strategy",
+        "description": "围绕当前点选锚点或同类重复元素生成定位规则的结构化策略。\n\n仅在用户明确要求按位置、前 N 项、同类全部、按文字/角标/作者条件筛选，\n或扩大到所属整张卡片时填写；普通单一控件或无需上述变形时保持为 None。"
       },
       "ValidationError": {
         "properties": {

@@ -18,7 +18,8 @@ import { invoke, fault } from '../../../lib/bridge'
 import { Mode } from '../../../shared/components/Primitives'
 import { useStudio } from '../../../shared/hooks/useStudio'
 import { modeOf } from '../../../shared/utils/rules'
-import { forAssistant, toTarget, type Board } from '../model/board'
+import { forAssistant, changeEntry, toTarget, type Board } from '../model/board'
+import { requiresCandidateChoice } from '../model/plan'
 import {
   inspectAdvice,
   reviewTargets,
@@ -33,8 +34,16 @@ import { ChoiceList } from './ChoiceList'
 /** 发送给后端的标准化对话历史条目。 */
 type Message = NonNullable<ConfigInput['history']>[number]
 
-/** 前端消息气泡展示结构，扩展了改动摘要 note、澄清选项列表及「参考元素」气泡标记。 */
-type Reply = Message & { note?: string; choices?: TargetChoice[]; pickedReference?: boolean }
+/** L2 算法结构消歧提供的已核验本地候选按钮描述。 */
+type LocalChoice = { index: number; label: string; detail?: string }
+
+/** 前端消息气泡展示结构，扩展了改动摘要 note、AI 澄清选项、L2 本地候选选项及「参考元素」气泡标记。 */
+type Reply = Message & {
+  note?: string
+  choices?: TargetChoice[]
+  localChoices?: LocalChoice[]
+  pickedReference?: boolean
+}
 
 /** 向桌面宿主回传本次 AI 建议的本地验收结论（accepted / rejected / skipped），供追踪审计。 */
 function report(id: string | undefined, { verdict, reason }: Pick<Outcome, 'verdict' | 'reason'>) {
@@ -42,8 +51,14 @@ function report(id: string | undefined, { verdict, reason }: Pick<Outcome, 'verd
 }
 const skipped = { verdict: 'skipped', reason: '页面已变化或用户已停止等待。' } as const
 
-/** 单轮在途 AI 分析事务上下文，持有出发前画板快照、原始请求、traceId 以及首次失败后的重试基准结果。 */
-type Turn = { before: Board; request: ConfigInput; traceId?: string; first?: ConfigResult }
+/** 单轮在途 AI 分析事务上下文，持有出发前画板快照、原始请求、traceId、首次失败基准及是否属于 L3 自动接管。 */
+type Turn = {
+  before: Board
+  request: ConfigInput
+  traceId?: string
+  first?: ConfigResult
+  auto?: boolean
+}
 
 /** 待用户进一步澄清或点选网页参考元素的上下文状态。 */
 type Clarification = {
@@ -52,6 +67,13 @@ type Clarification = {
   direct?: boolean
   canPickReference?: boolean
 }
+
+/** L2 算法本地消歧上下文状态（仅在对应画板尚未被用户修改前有效）。 */
+type LocalTriage = { board: Board; reply: Reply }
+
+/** L3 自动接管时发往大模型的标准澄清提示（不会显示为用户气泡）。 */
+const AUTO_CLARIFY_INTENT =
+  '用户刚点选了当前 selection 区域，但当前结构无法直接唯一确定。请结合截图简短说明用户点中了什么，并向用户确认想按哪种方式屏蔽。'
 
 /**
  * AI 配置助手状态机 Hook，统筹自然语言配置、候选点选、自动单次纠错与本地预览验证闭环。
@@ -77,18 +99,32 @@ export function useAssistant(
   paused: boolean,
   picking: boolean,
 ) {
+  const { mode } = useStudio()
   const [input, write] = useState('')
   const [messages, setMessages] = useState<Reply[]>([])
   const [thinking, setThinking] = useState(false)
   const [correcting, setCorrecting] = useState(false)
+  const [autoClarifying, setAutoClarifying] = useState(false)
+  const [focusTick, bumpFocus] = useState(0)
   // 用 ref 指向当前在途分析事务，作为跨异步回调与卸载清理的唯一竞态凭证
   const current = useRef<Turn>()
   const [proposal, suggest] = useState<Proposal>()
   const [followup, offer] = useState<Clarification>()
+  const [triage, setTriage] = useState<LocalTriage>()
   // 只有画板、网址均未漂移且未暂停时，上一次的澄清选项/参考点选入口才保持有效
   const clarification =
     followup?.turn.before === board && followup.turn.request.url === url && !paused
       ? followup
+      : undefined
+  // 仅当当前画板仍停留在产生 L2 选项的同一快照且尚未确认范围时，本地快捷选项才保持可点击
+  const activeEntry = board.targets[board.active]
+  const localTriage =
+    triage &&
+    triage.board === board &&
+    activeEntry &&
+    requiresCandidateChoice(activeEntry.fields) &&
+    !paused
+      ? triage
       : undefined
 
   // 临时 AI 提案与正式手动草稿共用同一个实时验证通道：
@@ -107,8 +143,10 @@ export function useAssistant(
     report(turn.traceId, outcome)
     setThinking(false)
     setCorrecting(false)
+    setAutoClarifying(false)
     suggest(undefined)
-    const { content, note, accepted, choices } = outcome
+    const { content, accepted, choices } = outcome
+    const note = turn.auto && outcome.note === '草稿保持不变。' ? undefined : outcome.note
     const reply: Reply = { role: 'assistant', content, note, choices }
     if (choices || outcome.canPickReference)
       offer({
@@ -118,13 +156,27 @@ export function useAssistant(
         canPickReference: outcome.canPickReference,
       })
     setMessages((old) => [...old, reply])
-    // 建议被拒绝时回填原意图至输入框，方便用户补充限定词后快速重发
-    if (outcome.verdict === 'rejected') write((value) => value || turn.request.intent)
+    // 建议被拒绝时回填用户真实意图至输入框（L3 自动澄清失败时不回填内部系统提示）
+    if (outcome.verdict === 'rejected' && !turn.auto) write((value) => value || turn.request.intent)
+    if (turn.auto) bumpFocus((n) => n + 1)
     if (accepted) apply(accepted)
+  }
+
+  /** 静默中止在途自动澄清回合（供用户抢答打字或重新点选时无缝接管，不产生干扰提示）。 */
+  function abortSilent() {
+    const turn = current.current
+    if (!turn) return
+    current.current = undefined
+    report(turn.traceId, skipped)
+    setThinking(false)
+    setCorrecting(false)
+    setAutoClarifying(false)
+    suggest(undefined)
   }
 
   /** 用户主动停止等待或上下文变化时取消在途分析并保持原草稿不变。 */
   function cancel() {
+    if (current.current?.auto) return abortSilent()
     settle({ ...skipped, content: '已停止分析，保留原配置。' })
   }
 
@@ -140,6 +192,7 @@ export function useAssistant(
   // 每次渲染后同步检查：失效旧澄清、中断因切页/手改失效的在途分析，或在临时提案完成页面验证后推进采纳/重试/拒绝
   useLayoutEffect(() => {
     if (followup && !clarification) offer(undefined)
+    if (triage && !localTriage) setTriage(undefined)
     const turn = current.current
     if (!turn) return
     if (paused || turn.request.url !== url || turn.before !== board) return cancel()
@@ -155,7 +208,119 @@ export function useAssistant(
   })
 
   /**
+   * 点选或切换层级后的三层分诊入口：
+   * - L1（算法唯一确定）：保持安静，不打扰用户；
+   * - L2（存在简单结构歧义且算法已核验出候选集）：0ms 在顶部对话区弹出快捷选项卡片并聚焦输入框；
+   * - L3（算法无法产出有效候选）：AI 在线时自动发起可随时打断的多模态澄清请求；离线时平滑降级为本地指引。
+   */
+  function triagePick(nextBoard: Board) {
+    const entry = nextBoard.targets[nextBoard.active]
+    if (current.current?.auto) abortSilent()
+    setTriage(undefined)
+    offer(undefined)
+    if (!entry || !requiresCandidateChoice(entry.fields)) return
+
+    // L2：算法已产出经核验的封闭候选集合，直接 0ms 呈现快捷选项，同时允许用户打字无缝升级至 L3
+    if (entry.pick.candidates.length > 0) {
+      const info = entry.pick.clarification
+      const intro =
+        info?.siblingIndex && info?.siblingCount
+          ? '你点中了这类卡片中的第 ' +
+            info.siblingIndex +
+            ' 张（共 ' +
+            info.siblingCount +
+            ' 张）' +
+            (info.label ? '「' + info.label + '」' : '') +
+            '。请选择定位方式，或在下方直接描述更细的规则：'
+          : entry.pick.summary ||
+            '当前点选存在多种定位方式，请选择一种，或在下方直接告诉我你的要求：'
+      const localChoices: LocalChoice[] = entry.pick.candidates.map((c, index) => ({
+        index,
+        label: c.name,
+        detail: c.explanation,
+      }))
+      const reply: Reply = { role: 'assistant', content: intro, localChoices }
+      setMessages((old) => [...old, reply])
+      setTriage({ board: nextBoard, reply })
+      bumpFocus((n) => n + 1)
+      return
+    }
+
+    // L3：算法无法生成任何已核验候选 -> 在线时由真 AI 自动看图接管反问，离线时平滑降级
+    if (!mode || mode === 'off') {
+      setMessages((old) => [
+        ...old,
+        {
+          role: 'assistant',
+          content:
+            '点选的区域存在多个同结构容器，且当前未开启 AI。你可以切换下方「选择层级」缩小到内部链接或按钮，或在高级配置中填写定位 CSS。',
+        },
+      ])
+      return
+    }
+    if (current.current || paused) return
+    const turn: Turn = {
+      before: nextBoard,
+      auto: true,
+      request: {
+        intent: AUTO_CLARIFY_INTENT,
+        url,
+        singleTarget: true,
+        selectedLayerId: entry.pick.layerId,
+        draft: forAssistant(nextBoard),
+        history: messages
+          .filter((reply) => !reply.pickedReference)
+          .slice(-12)
+          .map(({ role, content, choices }) => ({
+            role,
+            content: [content, ...(choices ?? []).map((c, i) => i + 1 + '、' + c.label)]
+              .join('\n')
+              .slice(0, 1000),
+          })),
+      },
+    }
+    current.current = turn
+    setThinking(true)
+    setAutoClarifying(true)
+    bumpFocus((n) => n + 1)
+    void analyze(turn)
+  }
+
+  /** L2 快捷选项点击：0ms 直接采纳扩展已核验的候选指纹并清除待确认状态，随后仍可继续跟 AI 微调。 */
+  function chooseLocal(index: number) {
+    if (!localTriage || paused || picking) return
+    const entry = board.targets[board.active]
+    const chosen = entry?.pick.candidates[index]
+    if (!entry || !chosen) return
+    const fp = chosen.fingerprint
+    setTriage(undefined)
+    setMessages((old) => [
+      ...old,
+      {
+        role: 'assistant',
+        content: '已切换为「' + chosen.name + '」，请核对左侧页面高亮范围。',
+        note: chosen.explanation,
+      },
+    ])
+    apply(
+      changeEntry(board, {
+        name: chosen.name.slice(0, 160),
+        fields: {
+          ...entry.fields,
+          index,
+          css: fp.target.css[0],
+          unconfirmedCss: undefined,
+          mode: modeOf(fp),
+          position: fp.position ?? entry.fields.position,
+          condition: fp.condition ?? entry.fields.condition,
+        },
+      }),
+    )
+  }
+
+  /**
    * 发起一轮新的 AI 配置分析（支持自由输入意图，或点击 AI 澄清候选项）。
+   * 若此时正处于 L3 自动接管分析中且用户直接打字抢答，立刻静默打断自动分析并优先执行用户指令。
    *
    * @param choice 可选的用户点击的澄清候选项
    */
@@ -168,7 +333,12 @@ export function useAssistant(
         ? choice.label
         : '我选「' + choice.label + '」，请按刚才的要求处理。'
       : input.trim()
-    if (!intent || current.current || paused || picking) return
+    if (!intent || paused || picking) return
+    if (current.current) {
+      if (current.current.auto && !choice) abortSilent()
+      else return
+    }
+    setTriage(undefined)
     const selected = board.targets[board.active]
     const picked = selected?.pick.fingerprint
     const checked = verification.valid?.fingerprints[board.active]
@@ -301,10 +471,15 @@ export function useAssistant(
   return {
     messages,
     clarification: clarification?.reply,
+    localTriage: localTriage?.reply,
     canPickReference: clarification?.canPickReference,
     directChoice: clarification?.direct,
     resumeWithReference,
+    triagePick,
+    chooseLocal,
     thinking,
+    autoClarifying,
+    focusTick,
     cancel,
     send,
     input,
@@ -342,17 +517,24 @@ export function Conversation({
   const { mode } = useStudio()
   const { messages, thinking, input, send } = chat
   const log = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<any>(null)
   // 每次新增消息、进入思考/纠错态或切换参考点选提示时自动滚至底部
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [messages, thinking, chat.correcting, pickingReference])
+  // L2 弹出选项或 L3 自动澄清发起/完成后，自动聚焦输入框方便用户随时补充自然语言规则
+  useEffect(() => {
+    if (chat.focusTick > 0) inputRef.current?.focus?.()
+  }, [chat.focusTick])
   const offline = !mode || mode === 'off'
-  const canSend = !thinking && !disabled && !offline && !!input.trim()
-  const hint = chat.clarification
-    ? '直接回复，或进一步描述你想屏蔽的内容'
-    : targetName
-      ? '例如，所有视频播放页都屏蔽这个按钮'
-      : '例如，屏蔽列表里所有「编辑」按钮'
+  // L3 自动分析期间允许用户直接打字抢答并打断自动分析
+  const canSend = (!thinking || chat.autoClarifying) && !disabled && !offline && !!input.trim()
+  const hint =
+    chat.localTriage || chat.clarification || chat.autoClarifying
+      ? '直接回复想要的规则，例如：固定屏蔽第 3 个 / 屏蔽前 5 个 / 只屏蔽带广告的卡片'
+      : targetName
+        ? '例如，扩大到整张卡片 / 屏蔽这类所有卡片 / 所有视频页生效'
+        : '例如，屏蔽列表里所有「编辑」按钮'
   return (
     <section className="cap-conversation">
       <header className="line">
@@ -383,6 +565,26 @@ export function Conversation({
         {messages.map((reply, i) => (
           <div key={i} className={reply.pickedReference ? 'cap-reference' : 'cap-' + reply.role}>
             <p>{reply.content}</p>
+            {reply.localChoices &&
+              (reply === chat.localTriage && !disabled ? (
+                <div className="cap-choices" role="group" aria-label="选择定位方式">
+                  {reply.localChoices.map((item, idx) => (
+                    <button
+                      type="button"
+                      key={item.index}
+                      data-testid={'local-choice-' + idx}
+                      title={item.detail}
+                      onClick={() => chat.chooseLocal(item.index)}
+                    >
+                      <span>{idx + 1}</span>
+                      {item.label}
+                    </button>
+                  ))}
+                  <small>点击立刻生效；也可以直接在下方打字交给 AI 处理更细的条件。</small>
+                </div>
+              ) : (
+                <small>{reply.localChoices.map((c) => c.label).join(' / ')}</small>
+              ))}
             {reply.choices &&
               (reply === chat.clarification && !disabled && !offline ? (
                 <ChoiceList items={reply.choices} choose={send} direct={chat.directChoice} />
@@ -415,14 +617,17 @@ export function Conversation({
               ? '正在核对当前页面上的目标…'
               : chat.correcting
                 ? '正在重新检查父级和周边区域，仅重试一次…'
-                : chat.usingReference
-                  ? '正在结合点选参考核对刚才的请求…'
-                  : '正在结合页面和当前配置分析…'}
+                : chat.autoClarifying
+                  ? '正在结合截图分析你点选的区域，也可直接打字说明要求…'
+                  : chat.usingReference
+                    ? '正在结合点选参考核对刚才的请求…'
+                    : '正在结合页面和当前配置分析…'}
           </div>
         )}
       </div>
       <div className="cap-compose">
         <Input.TextArea
+          ref={inputRef}
           data-testid="intent"
           aria-label="告诉 AI 怎么屏蔽"
           variant="borderless"

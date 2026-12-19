@@ -6,7 +6,12 @@
  * - 下游：通过回调 `request(peer, method, payload)` 扇出到各内容脚本端口，利用 `background/routes.ts`
  *   的拓扑与偏移信息汇总结果、换算跨 frame 视口坐标，并调用 `protocol/wire.ts` 执行全局预算截断。
  */
-import type { CaptureAttestation, ResolutionIssue, SelectionHint } from '../../../contracts/policy'
+import type {
+  AdviceStrategy,
+  CaptureAttestation,
+  ResolutionIssue,
+  SelectionHint,
+} from '../../../contracts/policy'
 import type { FingerprintV1 } from '@re-anchor/matcher'
 import { address, findFrame, peers, scopeOf, type Peer } from './routes'
 import {
@@ -156,6 +161,7 @@ async function resolve(
   request: Request,
   selectedLayerId?: string,
   referenceId?: string,
+  strategy?: AdviceStrategy | null,
 ) {
   if (
     groups.length > targetLimit ||
@@ -204,6 +210,7 @@ async function resolve(
         groups: [...parts].map(([group, ids]) => ({ name: group.name, ids })),
         ...(peer === selected && { selectedLayerId }),
         ...(referenceId && { referenceId }),
+        ...(strategy && groups.length === 1 && destinations.size === 1 ? { strategy } : {}),
       }),
     ),
   )
@@ -314,6 +321,7 @@ export async function dispatchBatch(from: Peer, command: Command, request: Reque
         request,
         payload.selectedLayerId,
         payload.referenceId,
+        payload.strategy,
       )
     case 'capture.hint':
     case 'capture.layer': {

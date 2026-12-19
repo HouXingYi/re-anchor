@@ -217,6 +217,20 @@ class Choice(BaseModel):
     label: str = Field(min_length=1, max_length=80)  # 面向用户的简短可见特征描述，不含内部编号或技术术语
 
 
+class Strategy(BaseModel):
+    """围绕当前点选锚点或同类重复元素生成定位规则的结构化策略。
+
+    仅在用户明确要求按位置、前 N 项、同类全部、按文字/角标/作者条件筛选，
+    或扩大到所属整张卡片时填写；普通单一控件或无需上述变形时保持为 None。
+    """
+
+    mode: Literal["specific", "position", "many", "condition"]
+    position: int | None = Field(default=None, ge=1, le=1_000_000)
+    take: int | None = Field(default=None, ge=1, le=32)
+    contains: str | None = Field(default=None, max_length=120)
+    expandToCard: bool | None = None
+
+
 class Advice(BaseModel):
     """大模型或本地模拟引擎产出的单轮原始结构化建议。
 
@@ -236,6 +250,7 @@ class Advice(BaseModel):
     indices: list[int] = Field(default_factory=list, max_length=MAX_TARGETS)  # 被替换/修改/移除的 draft.targets 下标（0-based）
     pattern: str | None = Field(default=None, max_length=4096)  # 生效页面范围的完整 URL 正则（未要求改动时为 None）
     mask: Mask | None = None  # 屏蔽视觉样式（未要求改动时为 None）
+    strategy: Strategy | None = None  # 可选的结构化定位策略（位置/前N/全部同类/条件筛选/扩整卡）
 
 
 class ConfigureResult(Advice):
@@ -292,6 +307,25 @@ def _clarification(data: ConfigureInput, advice: Advice, source: str) -> Configu
         choices=choices if len(choices) >= 2 else [],
         source=source,
     )
+
+
+def _normalize_strategy(strategy: Strategy | None) -> Strategy | None:
+    """校验并规整可选的结构化定位策略，剥离与当前 mode 互斥的冗余字段。"""
+    if strategy is None:
+        return None
+    expand = True if strategy.expandToCard else None
+    if strategy.mode == "position":
+        if strategy.position is None:
+            raise ValueError("invalid strategy position")
+        return Strategy(mode="position", position=strategy.position, expandToCard=expand)
+    if strategy.mode == "condition":
+        keyword = (strategy.contains or "").strip()
+        if not keyword:
+            raise ValueError("invalid strategy condition")
+        return Strategy(mode="condition", contains=keyword, expandToCard=expand)
+    if strategy.mode == "many":
+        return Strategy(mode="many", take=strategy.take, expandToCard=expand)
+    return Strategy(mode="specific", expandToCard=expand)
 
 
 def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> ConfigureResult:
@@ -393,10 +427,12 @@ def validate_advice(data: ConfigureInput, advice: Advice, source: str) -> Config
         removed = (len(selected) or 1) if replacing else 0
         if count - removed + len(advice.groups) > MAX_TARGETS:
             raise ValueError("too many targets")
+        advice.strategy = _normalize_strategy(advice.strategy)
     else:
         # 4b. update 分支：仅修改草稿元信息（网址正则/屏蔽样式）或移除目标，不允许顺带返回新元素 groups。
         if advice.groups or advice.action not in (None, "update", "remove"):
             raise ValueError("unexpected mutation")
+        advice.strategy = None
         advice.action = advice.action or "update"
         # 移除操作必须有可删目标，且不能混杂 mask/pattern 变更，保持语义单一清晰。
         if advice.action == "remove" and (not count or advice.mask or advice.pattern):

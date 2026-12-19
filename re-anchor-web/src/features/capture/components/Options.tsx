@@ -131,7 +131,7 @@ export function Options({ draft, update, pick }: Props) {
         匹配范围
         {waitingForChoice ? (
           <span className="muted">
-            {pick.candidates.length ? '待选择' : '请重选或填写定位 CSS'}
+            {pick.candidates.length ? '待上方确认' : '等待上方 AI 确认定位'}
           </span>
         ) : popup ? (
           <span data-testid="popup-scope">{matchLabel(fp)}</span>

@@ -369,3 +369,67 @@ test('收起的悬浮参考使用已核验的现场，保留有界索引和当�
   )
   assert.deepEqual(result.picks, [])
 })
+
+test('模型返回结构化 strategy 时，即使草稿待确认也透传 selectedLayerId 和 strategy 到扩展解析', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  const url = 'https://www.bilibili.com/'
+  const card = {
+    id: 'p_layer0',
+    kind: 'region',
+    role: 'group',
+    name: '列表卡片',
+    region: '',
+    context: '重复卡片 · 第 3 张 / 共 20 张',
+    rect: { x: 300, y: 580, width: 245, height: 213 },
+  }
+  const calls = []
+  const page = {
+    wc: { getURL: () => url, isDestroyed: () => false },
+    main: { tab: 4, frame: 0, documentEpoch: 'current' },
+    command: async (method, payload) => {
+      calls.push({ method, payload })
+      if (method === 'capture.discover')
+        return { elements: [card], truncated: false, selection: card }
+      assert.equal(method, 'capture.resolve')
+      assert.equal(payload.selectedLayerId, 'layer_card_3')
+      assert.deepEqual(payload.strategy, {
+        mode: 'condition',
+        contains: '广告',
+        expandToCard: true,
+      })
+      return {
+        picks: [
+          { name: '广告卡片', ids: [card.id], intent: '广告卡片', fingerprint: {}, candidates: [] },
+        ],
+        unresolved: [],
+      }
+    },
+    viewport: async () => undefined,
+  }
+  global.fetch = async () =>
+    Response.json({
+      status: 'found',
+      action: 'replace',
+      reason: '按广告筛选卡片',
+      source: 'external',
+      groups: [{ name: '广告卡片', ids: [card.id] }],
+      strategy: { mode: 'condition', contains: '广告', expandToCard: true },
+    })
+  const result = await assist(
+    page,
+    {
+      url,
+      intent: '只屏蔽带广告标签的卡片',
+      singleTarget: true,
+      selectedLayerId: 'layer_card_3',
+      draft: { pattern: '^https://www\\.bilibili\\.com/$', activeIndex: 0, targets: [] },
+    },
+    () => true,
+  )
+  assert.equal(result.status, 'found')
+  assert.equal(result.picks.length, 1)
+  assert.equal(calls.filter((c) => c.method === 'capture.resolve').length, 1)
+})

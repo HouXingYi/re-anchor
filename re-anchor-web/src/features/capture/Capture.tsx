@@ -541,7 +541,9 @@ function Round({
       if (!chat.resumeWithReference(picked)) report('参考元素无法继续当前追问，请重新描述。')
       return
     }
-    apply({ ...board, targets: [pickedEntry(picked, entry)], active: 0 })
+    const next = { ...board, targets: [pickedEntry(picked, entry)], active: 0 }
+    apply(next)
+    chat.triagePick(next)
   })
   useWire('capture.cancelled', stopPicking)
   useWire<{ reason: string }>('capture.error', (event) => {
@@ -648,7 +650,9 @@ function Round({
                 const version = roundVersion.current
                 const pick = await invoke<PickedTarget>('capture.layer', { id })
                 if (!alive.current || version !== roundVersion.current) return
-                apply(changeEntry(board, pickedEntry(pick, entry)))
+                const next = changeEntry(board, pickedEntry(pick, entry))
+                apply(next)
+                chat.triagePick(next)
               })
             }
           />

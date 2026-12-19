@@ -299,13 +299,21 @@ async function propose(
     (!advice.action || advice.action === 'replace')
       ? id(input.verifiedLayerId)
       : undefined
-  // 将模型选出的元素 ID 交回扩展端做真实 DOM 指纹解析与命中核验。
+  // 当大模型返回结构化策略（位置 / 前 N / 全部同类 / 条件筛选 / 扩整卡）时，
+  // 即使当前草稿仍处于待确认态（verifiedLayerId 为空），也要把用户刚点选的 selectedLayerId 作为锚点传给扩展。
+  const anchorLayer =
+    verifiedLayer ??
+    (advice.strategy && input.singleTarget && input.selectedLayerId
+      ? id(input.selectedLayerId)
+      : undefined)
+  // 将模型选出的元素 ID 与可选结构化策略交回扩展端做真实 DOM 指纹解析与命中核验。
   const resolved = await page
     .command('capture.resolve', {
       groups,
       intent: input.intent,
-      ...(verifiedLayer && { selectedLayerId: verifiedLayer }),
+      ...(anchorLayer && { selectedLayerId: anchorLayer }),
       ...(referenceLayerId && { referenceId: referenceLayerId }),
+      ...(advice.strategy && { strategy: advice.strategy }),
     })
     .catch((error) => {
       if (referenceLayerId && error instanceof Error && error.message === 'STALE_REFERENCE') return
@@ -313,7 +321,9 @@ async function propose(
     })
   verifyPage()
   if (!resolved) return missingReference()
-  const fragmented = fragmentedRegion(index, groups, resolved.picks.length)
+  const fragmented = advice.strategy
+    ? undefined
+    : fragmentedRegion(index, groups, resolved.picks.length)
   return { ...advice, ...resolved, ...(fragmented && { fragmented }) }
 }
 

@@ -399,3 +399,79 @@ def test_advice_cannot_apply_stale_or_ambiguous_mutations():
     model.question = "需要保留收藏吗？"
     safe = validate_advice(config, model, "external")
     assert safe.status == "clarify" and not safe.groups and safe.mask is None
+
+
+def test_advice_strategy_validation_and_fixture_triage(client):
+    """验证 Advice.strategy 的强类型校验、冗余字段剥离、以及 fixture 模式下的 L3 澄清与锚点策略变形。"""
+    config = ConfigureInput.model_validate(with_draft("固定屏蔽第 3 个位置"))
+    # 1. position 策略合法通过并剥离无关字段
+    pos = validate_advice(
+        config,
+        Advice(
+            status="found",
+            reason="按第 3 个位置定位",
+            groups=[{"name": "第 3 张卡片", "ids": ["1"]}],
+            strategy={"mode": "position", "position": 3, "contains": "应被剥离", "expandToCard": True},
+        ),
+        "external",
+    )
+    assert pos.strategy and pos.strategy.mode == "position" and pos.strategy.position == 3
+    assert pos.strategy.contains is None and pos.strategy.expandToCard is True
+
+    # 2. condition 策略要求非空关键词，position 策略要求位置正整数
+    for bad_strategy in [
+        {"mode": "position"},
+        {"mode": "condition", "contains": "   "},
+    ]:
+        with pytest.raises(ValueError):
+            validate_advice(
+                config,
+                Advice(
+                    status="found",
+                    reason="无效策略",
+                    groups=[{"name": "卡片", "ids": ["1"]}],
+                    strategy=bad_strategy,
+                ),
+                "external",
+            )
+
+    # 3. clarify 时必须丢弃 strategy，绝不边追问边附带定位指令
+    clarified = validate_advice(
+        config,
+        Advice(
+            status="clarify",
+            reason="需确认",
+            question="想怎么屏蔽？",
+            strategy={"mode": "many"},
+        ),
+        "external",
+    )
+    assert clarified.status == "clarify" and clarified.strategy is None
+
+    # 4. fixture 模式支持 L3 自动澄清与围绕 selection 的位置/条件策略
+    payload = page_sections()
+    card = payload["elements"][0]
+    auto = client.post(
+        "/analyze",
+        json=payload
+        | {
+            "intent": "用户刚点选了当前 selection 区域，但当前结构无法直接唯一确定。请结合截图确认。",
+            "selection": {k: card[k] for k in ("id", "name", "role", "rect")},
+        },
+    ).json()
+    assert auto["status"] == "clarify" and auto.get("strategy") is None
+
+    cond = client.post(
+        "/analyze",
+        json=payload
+        | {
+            "intent": "只屏蔽带广告标签的卡片",
+            "selection": {k: card[k] for k in ("id", "name", "role", "rect")},
+        },
+    ).json()
+    assert cond["status"] == "found"
+    assert cond["strategy"] == {
+        "mode": "condition",
+        "contains": "广告",
+        "expandToCard": True,
+    }

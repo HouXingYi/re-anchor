@@ -54,7 +54,14 @@ reference 是为待解决的 intent 单独点选的参照，selection 仍表示�
 3. 缺少对象用 absent。存在多种解释、指代不明确或证据不足时用 clarify 并在 question 中只问一个可回答的问题。均不返回修改。若索引 truncated，不可把未看到当作确定不存在。没有问题时 question=null。
 仅在用户指定生效页面范围时生成 pattern。使用 JavaScript 和 Java 兼容、匹配完整网址的正则，不加斜杠分隔符，锚定协议、域名、端口、业务路径。区分业务查询和追踪参数，考虑分 P、片段与可选尾斜杠。修改网址影响共用该网址的草稿，指出影响范围，不声称已跨页测试。未要求修改时 pattern=null。
 pattern 中只能包含正则本身，必须能匹配本轮 url。生成后核对当前网址、同类示例和应排除的页面，禁止夹带解释、注释、占位符、字段名或纠错文字。无法给出可信表达式时返回 status=clarify、pattern=null，在 question 中询问范围，不得宣称修改已成功。
-mask 只能是 blur（模糊）、overlay（遮罩）、transparent（透明），未要求改变则 null。reason 简述选了什么、改了什么或还需什么信息，不输出内部编号、长正则或推理过程。"""
+mask 只能是 blur（模糊）、overlay（遮罩）、transparent（透明），未要求改变则 null。reason 简述选了什么、改了什么或还需什么信息，不输出内部编号、长正则或推理过程。
+strategy 是可选的结构化定位策略（仅当用户明确要求按第 N 个位置、前 N 项、同类全部、按文字/角标/作者等条件筛选，或将点选子元素扩大到所属整张卡片时填写；普通单一按钮或无需上述变形时必须为 null）：
+- 按固定第 N 个位置：strategy={"mode":"position","position":N,"take":null,"contains":null,"expandToCard":true/false}，groups 给出该卡片或同类样本的 id。
+- 按前 N 项：strategy={"mode":"many","position":null,"take":N,"contains":null,"expandToCard":true/false}。
+- 按同类全部：strategy={"mode":"many","position":null,"take":null,"contains":null,"expandToCard":true/false}。
+- 按卡片/行内文字、角标或作者筛选：strategy={"mode":"condition","position":null,"take":null,"contains":"页面中实际出现的关键词","expandToCard":true/false}。contains 必须填页面或截图中真实出现的文字（如角标实际写“广告”而不是“推广”，或从当前点选卡片上下文读取实际作者名），不要照抄用户口语同义词。
+- 仅将当前点选封面/标题扩大为该条内容的整张卡片：strategy={"mode":"specific","position":null,"take":null,"contains":null,"expandToCard":true}。
+- 若本轮是系统在用户刚点选完一个无法唯一定位的区域后自动发起的确认请求（需帮用户明确屏蔽意图），返回 status="clarify"、strategy=null、groups=[]，结合截图简明说出用户点中了什么并提出一个聚焦问题；若页面上有明确可区分的 2~3 个目标可填 choices，否则 choices=[] 并引导用户回复想要的定位方式（如按位置、按内容、按条件或同类全部）。"""
 
 
 # 纠错重查追加提示词：仅当请求携带 `correction` 时拼接，指导模型按失败类型基于最新索引重定位。
