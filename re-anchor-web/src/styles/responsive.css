@@ -17,12 +17,11 @@
     gap: 5px;
   }
   .workspace {
-    gap: 8px;
     padding: 8px;
   }
 }
 
-/* === 窄窗口断点（<= 920px）：收起品牌文字与导航图标，固定右侧采集栏宽度 === */
+/* === 窄窗口断点（<= 920px）：收起品牌文字与导航图标 === */
 @media (max-width: 920px) {
   .brand {
     font-size: 0;
@@ -33,9 +32,6 @@
   }
   .nav nav svg {
     display: none;
-  }
-  .workspace:not(.wide) {
-    grid-template-columns: minmax(0, 1fr) 322px;
   }
   .unit {
     padding: 14px;

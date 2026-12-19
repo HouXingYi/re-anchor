@@ -132,6 +132,7 @@ export class Studio {
     }
 
     this.pages = this.newPages()
+    wc.on('before-input-event', (event, input) => this.pages.devToolsShortcut(event, input))
     ipcMain.handle('studio:request', handler)
     this.win.on('closed', () => {
       this.closing = true
@@ -202,7 +203,10 @@ export class Studio {
     // 登录过期时原生视图会早于 React 卸载旧工作区而关闭，放行收尾性的隐藏/清理命令避免误报。
     if (
       !signedIn() &&
-      ((method === 'view.bounds' && payload.visible === false) || resetPreview(method, payload))
+      (((method === 'view.bounds' || method === 'devtools.bounds') && payload.visible === false) ||
+        (method === 'devtools.toggle' && payload.open === false) ||
+        (method === 'view.freeze' && payload.active === false) ||
+        resetPreview(method, payload))
     )
       return
     const pages = this.pages
@@ -251,6 +255,14 @@ export class Studio {
         return this.switchWorkspace(payload.workspace)
       case 'view.bounds':
         return this.pages.resize(payload)
+      case 'devtools.toggle':
+        return this.pages.toggleDevTools(
+          typeof payload.open === 'boolean' ? payload.open : undefined,
+        )
+      case 'devtools.bounds':
+        return this.pages.resizeDevTools(payload)
+      case 'view.freeze':
+        return this.pages.freeze(payload)
     }
     if (resetPreview(method, payload)) {
       return this.pages.resetPreview(method, payload)

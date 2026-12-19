@@ -3,7 +3,7 @@
  * 在界面/业务链路中的位置：位于 AccountGate 登录通过后的顶层业务根节点，串联 Browser、Capture、BookmarkViews 与 Policies 全部核心界面。
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { App, Button, Spin } from 'antd'
 import { WifiOff } from 'lucide-react'
 import type { Workspace, Destination } from '../../lib/contracts'
@@ -14,7 +14,9 @@ import { Capture } from '../capture/Capture'
 import { Policies } from '../policies/Policies'
 import { validURL } from './services/navigation'
 import { Browser, type ViewState } from './components/Browser'
+import { DevToolsPane } from './components/DevToolsPane'
 import { useAgentMode } from './hooks/useAgentMode'
+import { usePanelResize } from './hooks/usePanelResize'
 import { useWorkspace } from './hooks/useWorkspace'
 import { Logo, Navigation } from './components/WorkspaceNav'
 import {
@@ -54,6 +56,10 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   const [workspace, setSpace] = useState<Workspace>('browse')
   const [destination, choose] = useState<Destination>({})
   const [collapsed, setCollapsed] = useState(false)
+  const [devtoolsId, setDevtoolsId] = useState<number>()
+  const devtoolsOpen = devtoolsId !== undefined
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const devtoolsRef = useRef<HTMLDivElement>(null)
   const [activeDialog, setDialog] = useState(false)
   const [locked, setLocked] = useState(false)
   const [switching, setSwitching] = useState(false)
@@ -74,9 +80,30 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   const { envId, data, reload, loading, error, initialize, resumed } = useWorkspace()
   // 未手动切换浏览屏幕前，若启动阶段已恢复上次网页则直接进入 page，否则展示起始页 home
   const browseScreen = screen ?? (resumed ? 'page' : 'home')
+  const browser = workspace === 'browse' && browseScreen === 'page'
+  const panel = usePanelResize(
+    browser && !loading && !error && !collapsed && !activeDialog && !switching,
+    viewportRef,
+    devtoolsRef,
+    report,
+  )
 
   // 合并桌面宿主推送的浏览器导航、标题、加载态和前进后退能力变化
   useWire<ViewState>('view.changed', (value) => setPage((previous) => ({ ...previous, ...value })))
+  useWire<{ open: boolean; viewId?: number }>('devtools.changed', ({ open, viewId }) => {
+    setDevtoolsId(open ? viewId : undefined)
+    if (open) setCollapsed(false)
+  })
+
+  // 起始页、书签库和工作区的加载/错误页没有 DevTools 占位区。
+  useEffect(() => {
+    if (devtoolsOpen && (!browser || loading || error))
+      void invoke('devtools.toggle', { open: false }).catch(report)
+  }, [devtoolsOpen, browser, loading, error])
+
+  function toggleDevtools(open?: boolean) {
+    void invoke('devtools.toggle', { open }).catch(report)
+  }
 
   // 仅当位于浏览网页态且加载完成时，才以当前有效网址（优先规范化后的 bookmarkUrl）匹配收藏状态
   const bookmarkUrl =
@@ -167,6 +194,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
     setSwitching(true)
     try {
       await stopPreview()
+      if (devtoolsOpen) await invoke('devtools.toggle', { open: false })
       await hideView()
       if (workspace !== 'browse') await setWorkspace('browse')
       setSpace('browse')
@@ -233,7 +261,6 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
         )}
       </main>
     )
-  const browser = workspace === 'browse' && browseScreen === 'page'
   return (
     <StudioContext.Provider
       value={{
@@ -266,12 +293,25 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
           />
         )}
         {browser ? (
-          <div className={'workspace' + (collapsed ? ' wide' : '')}>
+          <div
+            className={
+              'workspace' + (collapsed ? ' wide' : '') + (panel.dragging ? ' resizing' : '')
+            }
+            style={{ '--panel-width': panel.width + 'px' } as CSSProperties}
+          >
             <Browser
               page={page}
               collapsed={collapsed}
               toggle={() => setCollapsed(!collapsed)}
               blocked={activeDialog || switching}
+              devtools={{
+                open: devtoolsOpen,
+                disabled: panel.dragging,
+                toggle: () => toggleDevtools(),
+              }}
+              viewportRef={viewportRef}
+              dragging={panel.dragging}
+              frozenImage={panel.images.page}
               start={{
                 label: returnTo === 'library' ? '常用网站' : '起始页',
                 open: () => void showStart(returnTo),
@@ -283,10 +323,28 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
                 toggle: toggleBookmark,
               }}
             />
+            {!collapsed && (
+              <div
+                className="workspace-resizer"
+                data-testid="workspace-resizer"
+                {...panel.resizer}
+              />
+            )}
             <aside className="panel" hidden={collapsed}>
-              <div className="panel-body">
+              <div className="panel-body" hidden={devtoolsOpen}>
                 <Capture page={page} onDestination={choose} />
               </div>
+              {devtoolsId !== undefined && (
+                <DevToolsPane
+                  key={devtoolsId}
+                  viewId={devtoolsId}
+                  blocked={activeDialog || switching || collapsed}
+                  viewportRef={devtoolsRef}
+                  dragging={panel.dragging}
+                  frozenImage={panel.images.devtools}
+                  close={() => toggleDevtools(false)}
+                />
+              )}
             </aside>
           </div>
         ) : workspace === 'browse' ? (

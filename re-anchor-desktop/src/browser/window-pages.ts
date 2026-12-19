@@ -13,13 +13,47 @@
  * - 下游依赖：`browser/browser.ts`（`Page`）、`browser/profile.ts`（`BrowserProfile`）、`browser/recent-pages.ts`（最近浏览记录）、
  *   `app/policies.ts`（`compilePolicies`）、`app/account.ts`（`storageScope`）、`shared/common.ts`（`api`、`address`）。
  */
-import { BrowserWindow, WebContentsView } from 'electron'
+import { BrowserWindow, WebContentsView, type WebContents } from 'electron'
 import { Page } from './browser'
 import { BrowserProfile } from './profile'
 import { compilePolicies } from '../app/policies'
 import { address, api, Emit, Input, Space } from '../shared/common'
 import { storageScope } from '../app/account'
 import { RecentPages, type RecentPage } from './recent-pages'
+
+type ViewBounds = {
+  x: number
+  y: number
+  width: number
+  height: number
+  visible: boolean
+}
+
+const emptyBounds = (): ViewBounds => ({ x: 0, y: 0, width: 0, height: 0, visible: false })
+
+function checkedBounds({ x, y, width, height, visible }: Input): ViewBounds {
+  if (![x, y, width, height].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 50000))
+    throw Error('页面范围无效')
+  return { x, y, width, height, visible: !!visible && width > 0 && height > 0 }
+}
+
+type DevTools = {
+  view: WebContentsView
+  contents: WebContents
+  target: WebContents
+  onClosed: () => void
+}
+
+/** 截取拖动前的原生视图，截图不可用时仍允许正常调整分栏。 */
+async function frozenImage(view?: WebContentsView) {
+  if (!view?.getVisible() || view.webContents.isDestroyed()) return
+  try {
+    const image = await view.webContents.capturePage(undefined, { stayHidden: true })
+    if (!image.isEmpty()) return 'data:image/jpeg;base64,' + image.toJPEG(80).toString('base64')
+  } catch {
+    // 页面可能在截图期间导航、关闭或尚未绘制。
+  }
+}
 
 /**
  * 工作台主窗口下的原生浏览视图管理器。
@@ -35,9 +69,14 @@ export class WindowPages {
   /** 打开/切换页面请求递增序号，用于在异步等待期间取消过期请求。 */
   private pageRequest = 0
   /** 最近一次由 React 工作台同步过来的浏览容器矩形与可见标记。 */
-  private bounds = { x: 0, y: 0, width: 0, height: 0, visible: false }
+  private bounds = emptyBounds()
   /** 当前实际挂载在 `win.contentView` 中的原生子视图引用。 */
   private visible?: WebContentsView
+  private devtools?: DevTools
+  private devtoolsBounds = emptyBounds()
+  /** 拖动期间保留原生视图与网页状态，只暂时隐藏原生绘制层。 */
+  private frozen = false
+  private freezeToken?: string
   private closed = false
   private recent?: RecentPages
 
@@ -61,6 +100,8 @@ export class WindowPages {
   select(next: Space) {
     if (next !== this.space) {
       this.bounds.visible = false
+      this.endFreeze()
+      this.closeDevTools()
       this.pageRequest++
       if (this.space === 'browse' && this.page)
         for (const method of ['capture.cancel', 'matcher.clear'])
@@ -114,6 +155,8 @@ export class WindowPages {
    */
   useEnvironment(env: string) {
     this.bounds.visible = false
+    this.endFreeze()
+    this.closeDevTools()
     if (this.page?.profile.env !== env) {
       this.pageRequest++
       this.remove()
@@ -137,11 +180,130 @@ export class WindowPages {
    * @param payload 包含非负安全整数 `x`、`y`、`width`、`height`（均 `< 50000`）与 `visible` 布尔值。
    * @throws 坐标或尺寸超出安全整数范围时抛出错误。
    */
-  resize({ x, y, width, height, visible }: Input) {
-    if (![x, y, width, height].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 50000))
-      throw Error('页面范围无效')
-    this.bounds = { x, y, width, height, visible: !!visible && width > 0 && height > 0 }
+  resize(payload: Input) {
+    this.bounds = checkedBounds(payload)
     this.render()
+  }
+
+  /** DevTools 与网页共用同一客户区坐标校验。 */
+  resizeDevTools(payload: Input) {
+    if (!this.devtools) return
+    // 快速关开时，旧占位组件的卸载消息不能隐藏新创建的 DevTools。
+    if (payload.viewId !== undefined && payload.viewId !== this.devtools.contents.id) return
+    this.devtoolsBounds = checkedBounds(payload)
+    this.render()
+  }
+
+  /** 主窗口、客体网页与 DevTools 内的 F12 都由宿主控制，避免触发默认开发者工具。 */
+  devToolsShortcut(event: Electron.Event, input: Electron.Input) {
+    if (input.type !== 'keyDown' || input.key !== 'F12') return
+    event.preventDefault()
+    if (!input.isAutoRepeat) {
+      try {
+        this.toggleDevTools()
+      } catch {
+        this.emit('service.error', { message: '无法打开开发者工具，请重试。' })
+      }
+    }
+  }
+
+  /** 为当前客体网页创建独立的原生 DevTools 视图，关闭时释放其 WebContents。 */
+  toggleDevTools(force?: boolean) {
+    const open = force ?? !this.devtools
+    if (!open) {
+      this.closeDevTools()
+      return { open: false }
+    }
+    if (this.devtools) return { open: true }
+    if (this.closed || this.space !== 'browse' || !this.bounds.visible || this.frozen)
+      return { open: false }
+    const target = this.page?.wc
+    if (!target || target.isDestroyed()) return { open: false }
+
+    const view = new WebContentsView({
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    })
+    const onClosed = () => {
+      if (this.devtools?.view === view) this.closeDevTools(false)
+    }
+    const contents = view.webContents
+    this.devtools = { view, contents, target, onClosed }
+    this.devtoolsBounds = emptyBounds()
+    try {
+      view.setVisible(false)
+      this.win.contentView.addChildView(view)
+      target.once('devtools-closed', onClosed)
+      target.once('destroyed', onClosed)
+      contents.once('destroyed', onClosed)
+      contents.on('before-input-event', (event, input) => this.devToolsShortcut(event, input))
+      target.setDevToolsWebContents(contents)
+      target.openDevTools({ mode: 'detach', activate: false })
+      this.render()
+      this.emit('devtools.changed', { open: true, viewId: contents.id })
+      return { open: true }
+    } catch (error) {
+      this.closeDevTools()
+      throw error
+    }
+  }
+
+  private closeDevTools(closeTarget = true) {
+    const tools = this.devtools
+    if (!tools) return
+    this.devtools = undefined
+    this.devtoolsBounds = emptyBounds()
+    const { view, contents, target, onClosed } = tools
+    if (!target.isDestroyed()) {
+      target.removeListener('devtools-closed', onClosed)
+      target.removeListener('destroyed', onClosed)
+      if (closeTarget) {
+        try {
+          target.closeDevTools()
+        } catch {
+          // 自定义 DevTools WebContents 仍由宿主负责关闭。
+        }
+      }
+    }
+    if (!this.win.isDestroyed() && this.win.contentView.children.includes(view))
+      this.win.contentView.removeChildView(view)
+    if (!contents.isDestroyed()) {
+      contents.removeListener('destroyed', onClosed)
+      contents.close()
+    }
+    this.emit('devtools.changed', { open: false })
+  }
+
+  private endFreeze() {
+    this.frozen = false
+    this.freezeToken = undefined
+  }
+
+  /**
+   * 启动拖动时立即隐藏原生层，截图异步返回且不会再次改变显隐。
+   * 结束时同一请求提交最终布局并恢复视图，废弃旧拖动的结束请求。
+   */
+  async freeze(payload: Input) {
+    const token = typeof payload.token === 'string' ? payload.token : undefined
+    if (payload.active === true) {
+      if (this.closed || this.space !== 'browse' || !this.bounds.visible || !this.page) return {}
+      const page = frozenImage(this.visible)
+      const devtools = frozenImage(this.devtools?.view)
+      this.frozen = true
+      this.freezeToken = token
+      this.render()
+      return { page: await page, devtools: await devtools }
+    }
+    if (payload.active !== false || !this.frozen || token !== this.freezeToken) return {}
+    try {
+      // 若拖动期间弹出了对话框或离开浏览页，保留主进程已经记录的隐藏状态。
+      if (payload.page && this.bounds.visible) this.bounds = checkedBounds(payload.page)
+      if (payload.devtools && this.devtoolsBounds.visible)
+        this.devtoolsBounds = checkedBounds(payload.devtools)
+    } finally {
+      this.endFreeze()
+      this.render()
+    }
+    return {}
   }
 
   /**
@@ -154,21 +316,34 @@ export class WindowPages {
       this.win.contentView.removeChildView(this.visible)
       this.visible = undefined
     }
-    if (!view || view.webContents.isDestroyed()) return
-    if (!this.visible) {
-      this.win.contentView.addChildView(view)
-      this.visible = view
+    if (view && !view.webContents.isDestroyed()) {
+      if (!this.visible) {
+        this.win.contentView.addChildView(view)
+        this.visible = view
+      }
+      this.renderView(view, this.bounds)
     }
-    const { x, y, width, height, visible } = this.bounds
+    if (this.devtools && !this.devtools.contents.isDestroyed()) {
+      this.renderView(this.devtools.view, {
+        ...this.devtoolsBounds,
+        visible: this.space === 'browse' && this.bounds.visible && this.devtoolsBounds.visible,
+      })
+    }
+  }
+
+  private renderView(view: WebContentsView, { x, y, width, height, visible }: ViewBounds) {
     const [w, h] = this.win.getContentSize()
     // 只有当工作台声明可见且左上角坐标位于窗口客户区内时才显示，并将宽高钳制在客户区边界内。
-    view.setVisible(visible && x < w && y < h)
-    if (visible && x < w && y < h)
+    const show = visible && x < w && y < h
+    if (show && !this.frozen)
       view.setBounds({ x, y, width: Math.min(width, w - x), height: Math.min(height, h - y) })
+    view.setVisible(show && !this.frozen)
   }
 
   /** 卸载并关闭当前页面实例。 */
   private remove() {
+    this.endFreeze()
+    this.closeDevTools()
     const old = this.page
     this.page = undefined
     this.render()
@@ -223,6 +398,9 @@ export class WindowPages {
       if (this.win.isDestroyed() || this.space !== 'browse' || request !== this.pageRequest)
         throw Error('工作区已切换')
       this.page = page
+      page.wc.on('before-input-event', (event, input) => {
+        if (this.page === page) this.devToolsShortcut(event, input)
+      })
       await this.syncPolicies()
       this.render()
       return page

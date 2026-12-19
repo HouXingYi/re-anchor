@@ -87,13 +87,49 @@
 /* === 浏览与采集双栏工作区容器 === */
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(350px, 28.4vw, 444px);
-  gap: 12px;
+  grid-template-columns: minmax(480px, 1fr) 6px var(--panel-width, 400px);
+  gap: 0;
   padding: 12px;
   min-height: 0;
 }
 .workspace.wide {
   grid-template-columns: minmax(0, 1fr);
+}
+.workspace:not(.wide) .browser {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.workspace:not(.wide) .panel {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.workspace-resizer {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.workspace-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  right: 2px;
+  background: var(--line);
+}
+.workspace-resizer:hover::after,
+.workspace-resizer:focus-visible::after,
+.workspace.resizing .workspace-resizer::after {
+  background: var(--blue);
+}
+.workspace-resizer[aria-disabled='true'] {
+  cursor: default;
+}
+.workspace.resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .browser,
 .panel {
@@ -122,6 +158,19 @@
   flex-shrink: 0;
   width: 30px;
   height: 32px;
+}
+.toolbar .devtools-toggle {
+  width: auto;
+  padding-inline: 6px;
+  gap: 4px;
+  font-size: 12px;
+}
+.toolbar .devtools-toggle[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--accent);
+}
+.toolbar .devtools-toggle[aria-pressed='true'] svg {
+  color: var(--blue);
 }
 .toolbar .address {
   flex: 1;
@@ -161,4 +210,37 @@
   color: #8190a7;
   gap: 10px;
   background: #fcfdff;
+}
+.viewport-freeze {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+/* DevTools 原生视图位于标题栏下方，与采集面板共享分栏尺寸。 */
+.devtools-pane {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.devtools-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.devtools-title .ant-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.devtools-viewport {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  min-height: 0;
 }

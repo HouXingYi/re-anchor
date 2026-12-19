@@ -17,7 +17,7 @@
  * - 下游依赖：`app/studio.ts`（`Studio`）、`browser/browser.ts`（`Page`）、`browser/handshake.ts`、`testing/smoke.ts`（`click`）、`testing/test-fixtures.ts`、`shared/common.ts`。
  */
 import assert = require('node:assert/strict')
-import { WebContentsView } from 'electron'
+import { BrowserWindow, WebContentsView } from 'electron'
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
 import { api, root, sleep, until, type Input } from '../shared/common'
@@ -160,6 +160,115 @@ export async function workbenchTest() {
     })()`),
       true,
     )
+    // DevTools 必须内嵌于原窗口，并在切换、拖动中保留原采集 DOM 与客体页面。
+    const windowCount = BrowserWindow.getAllWindows().length
+    const panelWidth = () => run("document.querySelector('.panel').getBoundingClientRect().width")
+    const initialWidth = await panelWidth()
+    const resizeBy = Math.min(
+      120,
+      Number(
+        await run(
+          "document.querySelector('[data-testid=workspace-resizer]').getAttribute('aria-valuemax')",
+        ),
+      ) - initialWidth,
+    )
+    assert.ok(resizeBy > 0)
+    await run("window.capturePanel = document.querySelector('.panel-body'); true")
+    async function openedDevTools() {
+      return until(
+        () =>
+          win.contentView.children.find(
+            (child): child is WebContentsView =>
+              child instanceof WebContentsView &&
+              child.webContents === guest.devToolsWebContents &&
+              child.getVisible(),
+          ),
+        8000,
+        'DevTools 未挂载到右侧原生视图',
+      )
+    }
+    async function closedDevTools() {
+      await until(
+        async () =>
+          !win.contentView.children.some(
+            (child) =>
+              child instanceof WebContentsView &&
+              child.webContents.getURL().startsWith('devtools:'),
+          ) &&
+          (await run(
+            "document.querySelector('[data-testid=devtools-toggle]')?.getAttribute('aria-pressed')==='false'",
+          )),
+        8000,
+        'DevTools 未释放原生视图',
+      )
+    }
+    const f12 = (contents: Electron.WebContents) => {
+      contents.sendInputEvent({ type: 'keyDown', keyCode: 'F12' })
+      if (!contents.isDestroyed()) contents.sendInputEvent({ type: 'keyUp', keyCode: 'F12' })
+    }
+    await press('devtools-toggle')
+    const tools = await openedDevTools()
+    assert.equal(BrowserWindow.getAllWindows().length, windowCount)
+    assert.equal(
+      await run(
+        "document.querySelector('.panel-body') === window.capturePanel && window.capturePanel.hidden",
+      ),
+      true,
+    )
+    const divider = await run(`(() => {
+      const r=document.querySelector('[data-testid=workspace-resizer]').getBoundingClientRect()
+      return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+120)}
+    })()`)
+    wc.debugger.attach('1.3')
+    try {
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        ...divider,
+        button: 'none',
+        buttons: 0,
+      })
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        ...divider,
+        button: 'left',
+        buttons: 1,
+        clickCount: 1,
+      })
+      await until(() => !view.getVisible() && !tools.getVisible())
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: divider.x - resizeBy,
+        y: divider.y,
+        button: 'left',
+        buttons: 1,
+      })
+      await until(async () => Math.abs((await panelWidth()) - initialWidth - resizeBy) < 2)
+      await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x: divider.x - resizeBy,
+        y: divider.y,
+        button: 'left',
+        buttons: 0,
+        clickCount: 1,
+      })
+      await until(() => view.getVisible() && tools.getVisible())
+      assert.equal(Math.round(await panelWidth()), Math.round(initialWidth + resizeBy))
+    } finally {
+      wc.debugger.detach()
+    }
+    f12(tools.webContents)
+    await closedDevTools()
+    assert.equal(await run("document.querySelector('.panel-body') === window.capturePanel"), true)
+    assert.equal(Math.round(await panelWidth()), Math.round(initialWidth + resizeBy))
+    f12(guest)
+    await openedDevTools()
+    f12(wc)
+    await closedDevTools()
+    await run(
+      "document.querySelector('[data-testid=workspace-resizer]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))",
+    )
+    await until(async () => Math.round(await panelWidth()) === 400)
+    console.log('DevTools 内嵌、快捷键与拖动分栏回归通过')
     const bookmarked = (saved: boolean) =>
       until(() =>
         run(
@@ -420,6 +529,14 @@ export async function workbenchTest() {
     // ── 阶段 3：无点选自然语言采集、畸形正则防脏回写、遮罩切换与撤销/重做 ──
     await ask('屏蔽待发货')
     assert.match(await proof(), /1 项/)
+    const conversation = await run("document.querySelector('.cap-messages').textContent")
+    const beforeDevTools = await proof()
+    await press('devtools-toggle')
+    await openedDevTools()
+    await press('devtools-close')
+    await closedDevTools()
+    assert.equal(await run("document.querySelector('.cap-messages').textContent"), conversation)
+    assert.equal(await proof(), beforeDevTools)
     const selectedMask = () =>
       run("document.querySelector('.cap-masks input:checked')?.closest('label')?.textContent")
     assert.equal(await selectedMask(), '遮罩')

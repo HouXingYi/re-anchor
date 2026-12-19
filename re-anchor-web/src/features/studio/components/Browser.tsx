@@ -3,7 +3,7 @@
  * 在界面/业务链路中的位置：位于 Studio 浏览态左侧主区，与右侧 Capture 采集面板并列协作。
  */
 
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { Button, Input } from 'antd'
 import {
   ArrowLeft,
@@ -15,6 +15,7 @@ import {
   RotateCw,
   House,
   Star,
+  Code2,
 } from 'lucide-react'
 
 import { useAction, useStudio } from '../../../shared/hooks/useStudio'
@@ -50,6 +51,10 @@ export function Browser({
   blocked,
   start,
   bookmark,
+  devtools,
+  viewportRef,
+  dragging,
+  frozenImage,
 }: {
   page: ViewState
   collapsed: boolean
@@ -57,6 +62,10 @@ export function Browser({
   blocked: boolean
   start?: { label: string; open: () => void }
   bookmark?: { saved: boolean; unavailable: boolean; pending: boolean; toggle: () => void }
+  devtools: { open: boolean; disabled: boolean; toggle: () => void }
+  viewportRef: RefObject<HTMLDivElement>
+  dragging: boolean
+  frozenImage?: string
 }) {
   const { envId, busy } = useStudio()
   // 仅在用户实际键入时才保存草稿地址；单纯聚焦不会冻结地址栏，避免页面内跳转或重定向后地址显示过期
@@ -149,6 +158,21 @@ export function Browser({
             {bookmark.saved ? '已收藏' : '收藏'}
           </Button>
         )}
+        {!standalone && (
+          <Button
+            type="text"
+            className="devtools-toggle"
+            title="开发者工具 (F12)"
+            aria-label="开发者工具 (F12)"
+            aria-pressed={devtools.open}
+            data-testid="devtools-toggle"
+            disabled={blocked || devtools.disabled}
+            icon={<Code2 size={16} />}
+            onClick={devtools.toggle}
+          >
+            F12
+          </Button>
+        )}
         <Button
           type="text"
           aria-label={collapsed ? '展开工具面板' : '收起工具面板'}
@@ -157,7 +181,12 @@ export function Browser({
           onClick={toggle}
         />
       </div>
-      <Viewport blocked={blocked} />
+      <Viewport
+        blocked={blocked}
+        viewportRef={viewportRef}
+        dragging={dragging}
+        frozenImage={frozenImage}
+      />
     </section>
   )
 }
