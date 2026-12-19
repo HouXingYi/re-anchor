@@ -137,7 +137,8 @@ export function Configuration({
         update={(patch) => {
           const key = Object.keys(patch)
           const text =
-            key.length === 1 && ['css', 'intent', 'position', 'condition'].includes(key[0])
+            key.length === 1 &&
+            ['css', 'textFilter', 'intent', 'position', 'condition'].includes(key[0])
           apply(
             changeEntry(board, { fields: { ...fields, ...patch } }),
             text ? key[0] + active : undefined,

@@ -27,13 +27,28 @@
     "/analyze": {
       "post": {
         "summary": "Configure",
-        "description": "执行单轮无状态屏蔽配置分析并返回经防幻觉校验的草稿建议。\n\n主流程与异常处理分层：\n1. 初始化请求级 `CallTrace` 并加载本地 `ModelConfig`；若处于 `off` 模式直接返回 503（回执记为 `AI_DISABLED`）；\n2. 根据模式路由到离线规则引擎（`fixture`）或在 82 秒总预算下调用外部多模态模型（`external`）；\n3. 统一通过 `validate_advice()` 做防幻觉证据校验（核对本轮节点 ID、去重、澄清剥离改动等）；\n4. 按失败类型收敛为确定性 HTTP 错误码并写入 `X-RA-Trace`：\n   - `TimeoutError` -> `504 AI_TIMEOUT`（超出 82 秒总预算）；\n   - `ValueError` -> `422 INVALID_EVIDENCE`（模型引用了本轮不存在/重复的节点 ID 或非法草稿下标）；\n   - 其他 `Exception` -> `503 AI_UNAVAILABLE`（吞掉上游原文防隐私泄漏，由 `CallTrace` 细分 `PROVIDER_*`）。",
+        "description": "执行单轮无状态分析（支持新版 CSS-First `operation=\"selector\"` 与历史 `operation=\"configure\"`）。",
         "operationId": "configure_analyze_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfigureInput"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfigureInput"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SelectorInput"
+                  }
+                ],
+                "title": "Turn",
+                "discriminator": {
+                  "propertyName": "operation",
+                  "mapping": {
+                    "configure": "#/components/schemas/ConfigureInput",
+                    "selector": "#/components/schemas/SelectorInput"
+                  }
+                }
               }
             }
           },
@@ -45,7 +60,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConfigureResult"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ConfigureResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SelectorResult"
+                    }
+                  ],
+                  "title": "Response Configure Analyze Post"
                 }
               }
             },
@@ -672,6 +695,235 @@
         "title": "SelectionHint",
         "description": "用户在页面上点选的参照或当前选中对象线索。"
       },
+      "SelectorInput": {
+        "properties": {
+          "operation": {
+            "type": "string",
+            "const": "selector",
+            "title": "Operation"
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Intent"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 8192,
+            "pattern": "^https?://",
+            "title": "Url"
+          },
+          "domTree": {
+            "type": "string",
+            "maxLength": 80000,
+            "title": "Domtree",
+            "default": ""
+          },
+          "pickedContextHtml": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 24000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickedcontexthtml"
+          },
+          "currentSelector": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentselector"
+          },
+          "currentTextFilter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currentName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentname"
+          },
+          "currentMask": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "overlay",
+                  "blur",
+                  "transparent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentmask"
+          },
+          "currentPattern": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentpattern"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "History"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/Snapshot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation",
+          "intent",
+          "url"
+        ],
+        "title": "SelectorInput",
+        "description": "`POST /analyze`（`operation=\"selector\"`）入参模型。"
+      },
+      "SelectorResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "clarify",
+              "update"
+            ],
+            "title": "Status"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector"
+          },
+          "textFilter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "mask": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "overlay",
+                  "blur",
+                  "transparent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "external"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason",
+          "source"
+        ],
+        "title": "SelectorResult",
+        "description": "经服务端确定性校验后的最终选择器响应。"
+      },
       "Snapshot": {
         "properties": {
           "viewport": {
@@ -758,6 +1010,32 @@
         ],
         "title": "Strategy",
         "description": "围绕当前点选锚点或同类重复元素生成定位规则的结构化策略。\n\n仅在用户明确要求按位置、前 N 项、同类全部、按文字/角标/作者条件筛选，\n或扩大到所属整张卡片时填写；普通单一控件或无需上述变形时保持为 None。"
+      },
+      "TextFilter": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "equals",
+              "notContains"
+            ],
+            "title": "Op"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "op",
+          "value"
+        ],
+        "title": "TextFilter",
+        "description": "可选的文本内容过滤条件（弥补原生 CSS 无法按纯文本筛选的短板）。"
       },
       "ValidationError": {
         "properties": {

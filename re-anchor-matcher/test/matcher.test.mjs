@@ -1228,3 +1228,61 @@ test('重复卡片自身作为 units 单元时，按位置与按条件筛选在�
     posLiveMiss: 'exclude',
   })
 })
+
+/** 验证 v2 CSS-First 规则（主选择器、多选、文本过滤 contains/equals/notContains、备用路径兜底与密码安全红线） */
+test('v2 css-v1 规则支持复杂 CSS 多选、文本过滤、备用路径兜底与实时点击拦截', async (t) => {
+  const html = `
+    <div id="feed">
+      <div class="card"><a href="/v/1">科技新闻</a><span>推荐</span></div>
+      <div class="card"><a href="/v/2">限时推广</a><span>广告</span></div>
+      <div class="card"><a href="/v/3">编程教程</a><span>广告</span></div>
+      <div class="card"><input type="password" value="secret"><span>密码区</span></div>
+    </div>`
+  const page = await fixture(t, html)
+  const result = await page.evaluate(() => {
+    const scope = { origin: location.origin, pathPrefix: location.pathname, roots: [] }
+    const adRule = sdk.compile({
+      schemaVersion: 2,
+      enginePolicy: 'css-v1',
+      intent: '带广告的卡片',
+      scope,
+      selector: '#feed .card',
+      textFilter: { op: 'contains', value: '广告' },
+    })
+    const notAdRule = sdk.compile({
+      schemaVersion: 2,
+      enginePolicy: 'css-v1',
+      intent: '非广告卡片',
+      scope,
+      selector: '#feed .card',
+      textFilter: { op: 'notContains', value: '广告' },
+    })
+    const fallbackRule = sdk.compile({
+      schemaVersion: 2,
+      enginePolicy: 'css-v1',
+      intent: '备用路径兜底',
+      scope,
+      selector: '#non-existent',
+      fallbackSelectors: ['#feed .card:nth-of-type(1)'],
+    })
+    const cards = [...document.querySelectorAll('#feed .card')]
+    const adMatch = a.query(adRule, 'verify')
+    const notAdMatch = a.query(notAdRule, 'verify')
+    const fbMatch = a.query(fallbackRule, 'verify')
+    return {
+      adCount: adMatch.targets.length,
+      adLiveHit: a.checkTarget(adRule, [cards[1].querySelector('a'), cards[1]]),
+      adLiveMiss: a.checkTarget(adRule, [cards[0].querySelector('a'), cards[0]]),
+      // 包含 input[type=password] 的第 4 张卡片自动被安全红线排除，仅剩第 1 张非广告卡
+      notAdCount: notAdMatch.targets.length,
+      fbCount: fbMatch.targets.length,
+    }
+  })
+  assert.deepEqual(result, {
+    adCount: 2,
+    adLiveHit: 'match',
+    adLiveMiss: 'exclude',
+    notAdCount: 1,
+    fbCount: 1,
+  })
+})

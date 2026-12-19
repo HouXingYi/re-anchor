@@ -138,7 +138,7 @@ export function CaptureCollection({
                         <small className={needsReview ? 'warn' : 'good'}>
                           {needsReview
                             ? '待复核'
-                            : (fingerprint.target.popup ? '展开时已核验' : '已核验') +
+                            : (fingerprint.target?.popup ? '展开时已核验' : '已核验') +
                               ' · ' +
                               count +
                               ' 处'}

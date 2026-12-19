@@ -3,7 +3,14 @@
  * 在界面/业务链路中的位置：位于 src/features/capture/model/，衔接采集配置面板（Options）、草稿画板（board.ts）与实时验证服务（verification.ts）。
  */
 
-import type { Candidate, Condition, FP, Mode, PickedTarget } from '../../../lib/contracts'
+import type {
+  Candidate,
+  Condition,
+  FP,
+  Mode,
+  PickedTarget,
+  TextFilter,
+} from '../../../lib/contracts'
 import { modeOf } from '../../../shared/utils/rules'
 
 /** 单个采集目标的可编辑匹配参数草稿。 */
@@ -15,6 +22,8 @@ export type Draft = {
   mode: Mode
   position: number
   condition: Condition
+  /** CSS-First 规则的可选文本内容过滤（B 方案）。 */
+  textFilter?: TextFilter | null
 }
 
 /**
@@ -37,7 +46,18 @@ export function candidatesOf(pick: PickedTarget): Candidate[] {
  */
 export function makeDraft(pick: PickedTarget): Draft {
   const fp = candidatesOf(pick)[0].fingerprint
-  const css = fp.target.css[0] || ''
+  if (fp.schemaVersion === 2 && fp.enginePolicy === 'css-v1') {
+    return {
+      index: 0,
+      css: fp.selector || '',
+      intent: pick.intent || fp.intent || '',
+      mode: 'specific',
+      position: 1,
+      condition: { css: ':scope', op: 'contains', value: '' },
+      textFilter: fp.textFilter ?? null,
+    }
+  }
+  const css = fp.target?.css?.[0] || ''
   const kind = pick.clarification?.kind
   const unresolved = kind === 'ambiguous' || (kind === 'region' && !pick.candidates.length)
   return {
@@ -73,6 +93,7 @@ export function draftProblem(d: Draft) {
   if (!d.intent.trim()) return '请描述你想屏蔽的目标。'
   if (!d.css.trim()) return '请选择候选方案或补充 CSS。'
   if (d.css.trim().length > 2048) return '目标 CSS 最多 2048 个字符，请简化选择器。'
+  if (d.textFilter && d.textFilter.value.length > 256) return '文本过滤内容最多 256 个字符。'
   if (d.mode === 'position' && (!Number.isInteger(d.position) || d.position < 1))
     return '位置从 1 开始。'
   if (d.mode === 'position' && d.position > 1_000_000) return '位置不能超过 100 万。'
@@ -104,6 +125,23 @@ export function draftProblem(d: Draft) {
  */
 export function toFingerprint(choices: Candidate[], draft: Draft): FP {
   const original = choices[draft.index].fingerprint
+  if (original.schemaVersion === 2 && original.enginePolicy === 'css-v1') {
+    const selector = draft.css.trim()
+    const filterValue = draft.textFilter?.value?.trim()
+    return {
+      schemaVersion: 2,
+      enginePolicy: 'css-v1',
+      intent: draft.intent.trim() || original.intent || '自定义目标',
+      scope: original.scope,
+      selector,
+      ...(selector === original.selector && original.fallbackSelectors?.length
+        ? { fallbackSelectors: original.fallbackSelectors }
+        : {}),
+      ...(filterValue && draft.textFilter
+        ? { textFilter: { op: draft.textFilter.op, value: filterValue } }
+        : {}),
+    }
+  }
   const fp: FP = { ...original, mode: draft.mode, intent: draft.intent.trim() }
   delete fp.position
   delete fp.condition

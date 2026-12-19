@@ -13,8 +13,10 @@ import {
   type FingerprintV1,
   type LocalRootAdapter,
 } from '@re-anchor/matcher'
-import type { AdviceStrategy } from '../../../contracts/policy'
+import type { AdviceStrategy, TextFilter } from '../../../contracts/policy'
 import { generate } from '../locator/locator'
+import { extractDomTree } from '../selector/dom-tree'
+import { pickCssRule, testCssSelector } from '../selector/selector-rule'
 import {
   clickable,
   customControl,
@@ -87,6 +89,44 @@ function layerName(el: Element) {
  * @param leaf 鼠标事件命中的最内层叶子元素
  * @returns 默认选中的目标元素；落在大面积整页背景上时返回 `undefined`
  */
+/**
+ * CSS-First 悬停/点选目标规范化（借鉴原插件 `optimizeElementInspector`）：
+ * 1. 若指针落在透明动画/占位覆盖层（如 GitHub 首页 `opacity: 0` 的拆分词 `<span class="word">` 或卡片透明蒙层），
+ *    先向上找到最近的可见非整页祖先，绝不误报 `OBSCURED_TARGET`；
+ * 2. 若指针落在原生交互控件内部（如按钮里的图标 `svg`/`span`）或标题内部拆词 `span`，归并到该控件/标题；
+ * 3. 若父元素宽高与当前节点几乎重合（误差 <= 1px）且不是 `html`/`body`，向上合并到外层包装；
+ * 4. 永不拒绝 CSS Modules 哈希类名容器、嵌套 `<div>`、重复卡片或 `<h1>` 介绍区。
+ */
+function cssPickTarget(leaf: Element): Element | undefined {
+  if (leaf.matches('html,body')) return
+  let cur: Element | null = leaf
+  while (cur && !cur.matches('html,body') && !visible(cur)) {
+    cur = cur.parentElement
+  }
+  if (!cur || cur.matches('html,body')) return
+  let el: Element =
+    cur.closest('a[href],button,input,select,textarea,summary,[role=button],[role=link]') ??
+    (cur.matches('span,b,i,em,strong,small,mark,font')
+      ? (cur.closest('h1,h2,h3,h4,h5,h6,[role=heading]') ?? cur)
+      : cur)
+  while (el.parentElement && !el.parentElement.matches('html,body')) {
+    const parent = el.parentElement
+    const inner = el.getBoundingClientRect()
+    const outer = parent.getBoundingClientRect()
+    if (
+      Math.abs(inner.width - outer.width) <= 1 &&
+      Math.abs(inner.height - outer.height) <= 1 &&
+      Math.abs(inner.x - outer.x) <= 1 &&
+      Math.abs(inner.y - outer.y) <= 1
+    ) {
+      el = parent
+      continue
+    }
+    break
+  }
+  return el
+}
+
 function pickTarget(leaf: Element) {
   const control = clickable(leaf)
   if (isPageSurface(control)) return
@@ -195,6 +235,8 @@ export function picker(
   /** `capture.discover` 阶段发现的已展开悬浮面板编号 -> 面板弱引用缓存（LRU 上限 128 条）。 */
   const discoveredPopups = new Map<string, WeakRef<Element>>()
   let selected: Element | undefined
+  /** 最近一次点选/F8/切层瞬间冻结的局部 DOM 片段（供 AI 对话使用，支持已收起的 hover 菜单）。 */
+  let lastPickedContextHtml: string | undefined
   let picking = false
   /** 记录最近一次点选确认点击的坐标与时间戳，用于拦截浏览器随后派发的同位置双击第二击。 */
   let pickedClick: { x: number; y: number; time: number } | undefined
@@ -308,40 +350,17 @@ export function picker(
    * @param exact 是否禁止自动提升目标（切换层级时传 `true`）
    * @returns 选定目标、采集结果及可选的卡片组对象
    */
+  /**
+   * CSS-First 采集入口：对任意可见非敏感目标 100% 直接生成 `SelectorRuleV2`（标准 CSS 选择器 + 备用路径），
+   * 并在点选那一瞬间同步完成命中计数与局部 DOM 快照冻结，绝不因哈希类名或重复结构而拒选。
+   */
   function capture(leaf: Element, exact = false) {
     const current = binding()
-    const slot = findCardSlot(leaf, blocked, exact)
-    if (slot) {
-      try {
-        return { target: slot.card, result: pickCards(slot.group), layout: slot.group }
-      } catch (error) {
-        if (!(error instanceof Error) || !['STALE_ELEMENT', 'UNVERIFIED'].includes(error.message))
-          throw error
-      }
-    }
-    const target = exact ? leaf : pickTarget(leaf)
+    const target = exact ? leaf : cssPickTarget(leaf)
     if (!target || !visible(target) || target.closest('[inert]')) throw Error('OBSCURED_TARGET')
-    const areaResult = pickArea(target, adapter, true, target === leaf)
-    // 当普通区域容器因存在多个同结构兄弟无法唯一定位时，尝试进入 L2 重复卡片结构消歧，给出已核验候选集
-    const result =
-      (areaResult && !areaResult.candidates.length
-        ? (repeatingCardPick(target, adapter) ?? areaResult)
-        : areaResult) ?? pickControl(target, adapter)
-    if (isAreaContainer(target) && Array.from(target.querySelectorAll('*')).some(blocked)) {
-      // 此层只能用于回到尚可选择的子层，不能把已屏蔽的后代并入新规则。
-      applyFrameScope(current, [result.fingerprint])
-      return {
-        target,
-        result: {
-          ...result,
-          candidates: [],
-          clarification: { kind: 'ambiguous' as const },
-          summary: '此区域包含已屏蔽的内容，请选择更小范围。',
-        },
-      }
-    }
-    applyFrameScope(current, [result.fingerprint, ...result.candidates.map((c) => c.fingerprint)])
-    return { target, result }
+    const result = pickCssRule(target, adapter, current)
+    lastPickedContextHtml = result.pickedContextHtml
+    return { target, result, layout: undefined as CardGroup | undefined }
   }
 
   /** 结合最近 3 秒内鼠标经过的触发器线索与当前悬停浮层，查找 `leaf` 所属的悬浮面板。 */
@@ -416,9 +435,7 @@ export function picker(
     }
     const el = indexed.lookup(id)
     if (!el) throw Error('STALE_ELEMENT')
-    const popup = popupAt(el, true)
-    if (popup) return capturePopup(popup, el)
-    if (isPageSurface(el)) throw Error('STALE_ELEMENT')
+    if (el.matches('html,body')) throw Error('STALE_ELEMENT')
     const { result } = capture(el, true)
     selected = el
     return { ...result, layers, layerId: id }
@@ -631,17 +648,10 @@ export function picker(
         pointerControl = triggerForPointer(el)
         if (picking) hoveredPopup = popupAt(el)
       }
-      // 同一元素内移动通常无需重算高亮；但若父容器子元素 >= 5（可能是卡片网格容器），需持续随坐标判断卡片间隙
-      if (!picking || (hovered === el && (hoveredPopup || el.childElementCount < 5))) return
+      if (!picking || hovered === el) return
       hovered = el
       if (blocked(el) || isSensitive(el) || el.closest('[inert]')) return hover()
-      if (hoveredPopup) {
-        const target = popupTarget(el, hoveredPopup)
-        return hover(popupBlocked(target, blocked) ? undefined : target, true)
-      }
-      const gap = cardGap(el, event, blocked)
-      if (gap === null) return hover()
-      hover(gap?.nodes ?? findCardSlot(el, blocked)?.card ?? pickTarget(el))
+      hover(cssPickTarget(el))
     },
     true,
   )
@@ -716,27 +726,22 @@ export function picker(
       if (isSensitive(leaf)) throw Error('SENSITIVE_CONTROL')
       const leafBlocked = blocked(leaf)
       if (leafBlocked && !captureHover) throw Error('OBSCURED_TARGET')
-      const trigger = captureHover && triggerForPointer(leaf)
-      // F8 专门用于锁定关联的悬浮面板；即使触发器已被屏蔽，仍可借其找到未屏蔽的独立面板，而不把触发器本身当目标。
-      const popup =
-        (!leafBlocked && popupAt(leaf, true)) || (trigger && popupForTrigger(trigger, blocked))
-      if (popup) {
-        const target = captureHover ? popup.panel : popupTarget(leaf, popup)
-        const pick = capturePopup(popup, target)
+      if (captureHover) {
+        // F8 采集悬停浮层：优先锁定关联浮层容器，否则锁定当前指针悬停元素，同样走 CSS-First 生成选择器并冻结局部 HTML
+        const trigger = triggerForPointer(leaf)
+        const popup = popupAt(leaf, true) || (trigger && popupForTrigger(trigger, blocked))
+        const target = popup?.panel ?? cssPickTarget(leaf) ?? leaf
+        const result = pickCssRule(target, adapter, binding())
+        lastPickedContextHtml = result.pickedContextHtml
         endPicking()
         selected = target
-        send('capture.picked', pick)
+        send('capture.picked', { ...result, ...levels(target, leaf) })
         return
       }
-      if (captureHover) throw Error(leafBlocked ? 'OBSCURED_TARGET' : 'POPUP_UNVERIFIED')
-      const gap = event instanceof MouseEvent ? cardGap(leaf, event, blocked) : undefined
-      if (gap === null) throw Error('OBSCURED_TARGET')
-      const { target, result, layout } = gap
-        ? { target: gap.nodes[0], result: pickCards(gap.group), layout: gap.group }
-        : capture(leaf)
+      const { target, result } = capture(leaf)
       endPicking()
       selected = target
-      send('capture.picked', { ...result, ...levels(target, leaf, undefined, layout) })
+      send('capture.picked', { ...result, ...levels(target, leaf) })
     } catch (error) {
       rejectPick(error)
     }
@@ -769,6 +774,23 @@ export function picker(
             : undefined
       hover(node, !!popup)
       if (id && !node) throw Error('STALE_ELEMENT')
+    },
+    /** 为 CSS 选择器 Agent 提取当前页面精简 DOM 树与点选瞬间冻结的局部 HTML 片段。 */
+    selectorContext(layerId?: string) {
+      const candidate = layerId ? indexed.lookup(layerId) : undefined
+      const activeEl = candidate?.isConnected
+        ? candidate
+        : selected?.isConnected
+          ? selected
+          : undefined
+      return {
+        domTree: extractDomTree(document, activeEl),
+        pickedContextHtml: lastPickedContextHtml,
+      }
+    },
+    /** 单次校验 CSS 选择器语法并在当前页面跑一次实时命中统计（不做自动重试）。 */
+    selectorTest(selector: string, textFilter?: TextFilter | null, intent?: string) {
+      return testCssSelector(selector, textFilter, binding(), adapter, intent)
     },
     resolve,
     layer,

@@ -15,7 +15,8 @@
  */
 import { logAnalysis } from '../ai/analysis-diagnostics'
 import { assist } from '../ai/configure'
-import type { ConfigInput } from '../../../contracts/policy'
+import { assistSelector } from '../ai/selector'
+import type { ConfigInput, SelectorAssistInput } from '../../../contracts/policy'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -36,6 +37,8 @@ const captureCommands = new Set([
   'capture.cancel',
   'capture.snapshot',
   'matcher.block',
+  'selector.context',
+  'selector.test',
 ])
 
 /** 工作台支持的顶层空间白名单。 */
@@ -280,6 +283,12 @@ export class Studio {
       return assist(
         page,
         payload as ConfigInput,
+        () => this.space === 'browse' && this.pages.current() === page,
+      )
+    if (method === 'selector.assist' && this.space === 'browse')
+      return assistSelector(
+        page,
+        payload as SelectorAssistInput,
         () => this.space === 'browse' && this.pages.current() === page,
       )
     if (captureCommands.has(method)) {

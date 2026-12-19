@@ -155,6 +155,25 @@
 .cap-fields .line .actions {
   flex: none;
 }
+.cap-readonly-code {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #f6f9fd;
+  border: 1px solid #e2eaf6;
+  color: #395070;
+  font:
+    12px/1.5 ui-monospace,
+    'Cascadia Mono',
+    'SFMono-Regular',
+    Consolas,
+    monospace;
+  word-break: break-all;
+  max-height: 96px;
+  overflow: auto;
+  user-select: text;
+  cursor: default;
+}
 .cap-remove {
   display: inline-flex;
   gap: 3px;
@@ -279,11 +298,24 @@
   grid-template-columns: minmax(0, 1fr);
   background: linear-gradient(#f9fbff, white 85%);
 }
+.cap-conversation > header {
+  gap: 8px;
+}
+.cap-conversation > header h3 {
+  flex: none;
+  white-space: nowrap;
+}
+.cap-conversation > header .link {
+  flex: none;
+  white-space: nowrap;
+}
 .cap-conversation h3 svg,
 .cap-thinking {
   color: var(--blue);
+  flex: none;
 }
 .cap-conversation-target {
+  flex: 0 1 auto;
   min-width: 0;
   color: #395d96;
   overflow: hidden;

@@ -118,6 +118,8 @@ export function observePlan(
   // 仅为满足单行独立条件的 `onePerUnit` 规则创建专属行缓存
   const cache = RowCache.forPlan(plan)
   const subscriptions = new Map<DomRoot, () => void>()
+  const hasPopup = plan.bundle.schemaVersion === 1 && !!plan.bundle.target.popup
+  const isCssV1 = plan.bundle.schemaVersion === 2
   const popupSources = new Set<Element>()
   const doc = context.base.ownerDocument ?? (context.base as Document)
   const view = doc.defaultView
@@ -198,7 +200,7 @@ export function observePlan(
     const current = evaluate({ ...context, plan, mode: 'live', cache })
     const { result, roots } = current
     subscribe(roots)
-    if (plan.bundle.target.popup) watchPopup(current.popupSources)
+    if (hasPopup) watchPopup(current.popupSources)
     const change = difference(previous, result)
     previous = result
     if (change) callback({ sequence: ++sequence, ...change })
@@ -217,7 +219,12 @@ export function observePlan(
   }, 500)
   for (const name of refreshEvents) view?.addEventListener(name, reset, true)
   // 悬浮面板的可见裁剪区受祖先滚动影响，滚动时需刷新重算 `popupBounds`
-  if (plan.bundle.target.popup) view?.addEventListener('scroll', refresh, true)
+  if (hasPopup) view?.addEventListener('scroll', refresh, true)
+  // CSS-First 规则兼容纯 CSS `:hover` / `:focus-within` 展开的菜单：在文档指针/焦点变化时轻度触发微任务重检
+  if (isCssV1) {
+    doc.addEventListener('pointerover', refresh, true)
+    doc.addEventListener('focusin', refresh, true)
+  }
 
   return () => {
     stopped = true
@@ -226,6 +233,10 @@ export function observePlan(
     subscriptions.clear()
     watchPopup([])
     for (const name of refreshEvents) view?.removeEventListener(name, reset, true)
-    if (plan.bundle.target.popup) view?.removeEventListener('scroll', refresh, true)
+    if (hasPopup) view?.removeEventListener('scroll', refresh, true)
+    if (isCssV1) {
+      doc.removeEventListener('pointerover', refresh, true)
+      doc.removeEventListener('focusin', refresh, true)
+    }
   }
 }

@@ -543,7 +543,6 @@ function Round({
     }
     const next = { ...board, targets: [pickedEntry(picked, entry)], active: 0 }
     apply(next)
-    chat.triagePick(next)
   })
   useWire('capture.cancelled', stopPicking)
   useWire<{ reason: string }>('capture.error', (event) => {
@@ -561,7 +560,7 @@ function Round({
     if (!shown || readOnly || !check) return
     const fingerprint = check.fingerprints[board.active]
     const count = verification.count ?? 0
-    if (!fingerprint.target.popup) {
+    if (!fingerprint.target?.popup) {
       onConfirm(board, count)
       return
     }
@@ -652,7 +651,6 @@ function Round({
                 if (!alive.current || version !== roundVersion.current) return
                 const next = changeEntry(board, pickedEntry(pick, entry))
                 apply(next)
-                chat.triagePick(next)
               })
             }
           />

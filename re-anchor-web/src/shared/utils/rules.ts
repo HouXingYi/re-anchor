@@ -38,6 +38,18 @@ export const modeOf = (fp: FP): Mode =>
  * @param fp 元素指纹对象
  */
 export function matchLabel(fp: FP) {
+  if (fp.schemaVersion === 2 && fp.enginePolicy === 'css-v1') {
+    if (fp.textFilter?.value) {
+      const opLabel =
+        fp.textFilter.op === 'equals'
+          ? '等于'
+          : fp.textFilter.op === 'notContains'
+            ? '排除'
+            : '包含'
+      return 'CSS · ' + opLabel + '「' + fp.textFilter.value + '」'
+    }
+    return 'CSS 选择器'
+  }
   if (fp.target?.popup) return fp.region?.css === fp.target.css[0] ? '整个悬浮面板' : '面板内元素'
   const grid = fp.target?.layoutGroup
   if (fp.target?.take && modeOf(fp) === 'many') return '按区域顺序 · 前 ' + fp.target.take + ' 项'

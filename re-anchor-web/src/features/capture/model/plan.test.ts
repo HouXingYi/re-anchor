@@ -121,4 +121,44 @@ describe('采集意图和匹配范围', () => {
     expect(replacement.target.css).toEqual(['.next'])
     expect(fp.target.css).toEqual(['#old'])
   })
+  it('CSS-First v2 规则支持直接改写 CSS 选择器与文本内容过滤（B 方案）', () => {
+    const cssFp: FP = {
+      schemaVersion: 2,
+      enginePolicy: 'css-v1',
+      intent: '包含推广标签的卡片',
+      scope: { roots: [] },
+      selector: '.bili-video-card',
+      fallbackSelectors: ['.feed-grid > div:nth-of-type(1)'],
+    }
+    const cssPick = {
+      intent: '包含推广标签的卡片',
+      fingerprint: cssFp,
+      candidates: [{ name: '视频卡片', fingerprint: cssFp }],
+    }
+    const draft = makeDraft(cssPick)
+    expect(draft.css).toBe('.bili-video-card')
+    expect(draft.textFilter).toBeNull()
+    expect(draftProblem(draft)).toBe('')
+
+    // 未改动 selector 时保留 fallbackSelectors，并支持写入 textFilter
+    const withFilter = toFingerprint(cssPick.candidates, {
+      ...draft,
+      textFilter: { op: 'contains', value: '广告' },
+    })
+    expect(withFilter.schemaVersion).toBe(2)
+    expect(withFilter.enginePolicy).toBe('css-v1')
+    expect(withFilter.selector).toBe('.bili-video-card')
+    expect(withFilter.fallbackSelectors).toEqual(['.feed-grid > div:nth-of-type(1)'])
+    expect(withFilter.textFilter).toEqual({ op: 'contains', value: '广告' })
+
+    // 改写 selector 后丢弃旧 fallbackSelectors，空文本过滤自动忽略
+    const rewritten = toFingerprint(cssPick.candidates, {
+      ...draft,
+      css: '.bili-video-card:nth-of-type(-n+5)',
+      textFilter: { op: 'contains', value: '   ' },
+    })
+    expect(rewritten.selector).toBe('.bili-video-card:nth-of-type(-n+5)')
+    expect(rewritten.fallbackSelectors).toBeUndefined()
+    expect(rewritten.textFilter).toBeUndefined()
+  })
 })

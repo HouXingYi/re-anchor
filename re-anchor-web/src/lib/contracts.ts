@@ -43,6 +43,7 @@ export interface PickedTarget {
   layers?: { id: string; name: string }[]
   layerId?: string
   evidenceId?: string
+  pickedContextHtml?: string
   summary?: string
   intent: string
   fingerprint: FP

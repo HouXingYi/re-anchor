@@ -42,8 +42,9 @@ public class AnalysisApi {
      */
     @PostMapping("/api/v1/analyze")
     public ObjectNode analyze(@RequestBody ObjectNode data, HttpServletResponse response) {
-        // 严格白名单校验操作类型，仅转发配置建议推理，不承载写库或自动修复命令
-        require("configure".equals(text(data, "operation", 16)), "分析类型无效");
+        // 严格白名单校验操作类型，支持新版 selector（CSS-First）与旧版 configure
+        var op = text(data, "operation", 16);
+        require("configure".equals(op) || "selector".equals(op), "分析类型无效");
         var json = bytes(data.toString());
         require(json.length <= HttpBoundary.MAX_REQUEST_BYTES, "分析内容超过 16 MiB");
         return client.analyze(json, trace -> response.setHeader(AgentClient.TRACE_HEADER, trace));

@@ -13,16 +13,19 @@
 """
 
 import asyncio
+from typing import Annotated
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.config import Mode, ModelConfig
 from app.core.trace import CallTrace
 from app.schemas.configure import ConfigureInput, ConfigureResult, validate_advice
+from app.schemas.selector import SelectorInput, SelectorResult, validate_selector_advice
 from app.services.fixture import configure_fixture
 from app.services.provider import external
+from app.services.selector_agent import external_selector, fixture_selector
 
 # 单次 `/analyze` 外部模型推理的外层协程硬超时总预算（单位：秒）。
 # 预算账本：单次 TCP 建连最多 6 秒（若失败最多安全重连 1 次）+ 单次推理读取最多 75 秒 = 81 秒，
@@ -65,37 +68,41 @@ def health():
     return {"status": "ok", "mode": config.mode, "provider": config.provider, "model": config.model}
 
 
+AnalyzeInput = Annotated[ConfigureInput | SelectorInput, Field(discriminator="operation")]
+AnalyzeResult = ConfigureResult | SelectorResult
+
+
 @router.post(
     "/analyze",
-    response_model=ConfigureResult,
+    response_model=AnalyzeResult,
     response_model_exclude_none=True,
 )
-async def configure(turn: ConfigureInput, response: Response):
-    """执行单轮无状态屏蔽配置分析并返回经防幻觉校验的草稿建议。
-
-    主流程与异常处理分层：
-    1. 初始化请求级 `CallTrace` 并加载本地 `ModelConfig`；若处于 `off` 模式直接返回 503（回执记为 `AI_DISABLED`）；
-    2. 根据模式路由到离线规则引擎（`fixture`）或在 82 秒总预算下调用外部多模态模型（`external`）；
-    3. 统一通过 `validate_advice()` 做防幻觉证据校验（核对本轮节点 ID、去重、澄清剥离改动等）；
-    4. 按失败类型收敛为确定性 HTTP 错误码并写入 `X-RA-Trace`：
-       - `TimeoutError` -> `504 AI_TIMEOUT`（超出 82 秒总预算）；
-       - `ValueError` -> `422 INVALID_EVIDENCE`（模型引用了本轮不存在/重复的节点 ID 或非法草稿下标）；
-       - 其他 `Exception` -> `503 AI_UNAVAILABLE`（吞掉上游原文防隐私泄漏，由 `CallTrace` 细分 `PROVIDER_*`）。
-    """
+async def configure(turn: AnalyzeInput, response: Response):
+    """执行单轮无状态分析（支持新版 CSS-First `operation="selector"` 与历史 `operation="configure"`）。"""
     trace = CallTrace()
     try:
         config = ModelConfig.load()
         trace.configure(config)
         if config.mode == "off":
             return error_response(503, "AI_UNAVAILABLE", trace)
-        advice = (
-            configure_fixture(turn)
-            if config.mode == "fixture"
-            else await asyncio.wait_for(
-                external(turn, config, trace), TOTAL_INFERENCE_BUDGET_SECONDS
+        if isinstance(turn, SelectorInput):
+            advice = (
+                fixture_selector(turn)
+                if config.mode == "fixture"
+                else await asyncio.wait_for(
+                    external_selector(turn, config, trace), TOTAL_INFERENCE_BUDGET_SECONDS
+                )
             )
-        )
-        result = validate_advice(turn, advice, config.mode)
+            result = validate_selector_advice(turn, advice, config.mode)
+        else:
+            advice = (
+                configure_fixture(turn)
+                if config.mode == "fixture"
+                else await asyncio.wait_for(
+                    external(turn, config, trace), TOTAL_INFERENCE_BUDGET_SECONDS
+                )
+            )
+            result = validate_advice(turn, advice, config.mode)
     except TimeoutError:
         return error_response(504, "AI_TIMEOUT", trace)
     except ValueError:

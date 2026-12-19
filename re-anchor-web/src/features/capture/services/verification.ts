@@ -76,7 +76,7 @@ export async function openedEvidence(fingerprint: FP, evidenceId: string | undef
 
 /** 筛选出非悬浮面板（静态 DOM）目标的索引集合。 */
 function staticIndices(fingerprints: FP[]) {
-  return fingerprints.flatMap((fingerprint, i) => (fingerprint.target.popup ? [] : [i]))
+  return fingerprints.flatMap((fingerprint, i) => (fingerprint.target?.popup ? [] : [i]))
 }
 
 /**
@@ -132,7 +132,7 @@ export async function verifyDraftPreview(
     const popups: NonNullable<Result['popups']> = {}
     const proofs: Record<number, OpenedEvidence> = {}
     for (const [index, fingerprint] of fingerprints.entries()) {
-      if (!fingerprint.target.popup) continue
+      if (!fingerprint.target?.popup) continue
       try {
         proofs[index] = await openedEvidence(fingerprint, evidenceIds[index], url)
       } catch (error) {
@@ -169,15 +169,26 @@ export async function verifyDraftPreview(
       reports[index] = proof.report
     }
     const failed = reports.findIndex((report) => !canPublish(report))
+    const failedReport = failed >= 0 ? reports[failed] : undefined
+    const failedIsCssZero =
+      failed >= 0 &&
+      fingerprints[failed].schemaVersion === 2 &&
+      failedReport?.reasonCode === 'ZERO_MATCH'
     return {
       check: { fingerprints, reports, evidenceIds },
       popups,
       failedIndex:
         failed >= 0 &&
-        !['AUTH_EXPIRED', 'INVALID_SELECTOR'].includes(reports[failed].reasonCode ?? '')
+        !['AUTH_EXPIRED', 'INVALID_SELECTOR'].includes(failedReport?.reasonCode ?? '')
           ? failed
           : undefined,
-      problem: failed < 0 ? '' : label(targets, failed) + reason(reports[failed]),
+      problem:
+        failed < 0
+          ? ''
+          : label(targets, failed) +
+            (failedIsCssZero
+              ? '当前页暂未命中（若是悬停浮层请移回展开确认，或让 AI 调整选择器）。'
+              : reason(failedReport!)),
     }
   } catch (error) {
     return { problem: fault(error), bridgeError: true }
@@ -230,7 +241,7 @@ export function useVerification(targets: Entry[], url: string, paused: boolean) 
     let requested = false
     const session: VerificationSession = {
       token,
-      popupOnly: targets.every((entry) => !!toTarget(entry).fingerprint.target.popup),
+      popupOnly: targets.every((entry) => !!toTarget(entry).fingerprint.target?.popup),
       refresh() {
         if (cancelled || hasInvalidPopup(session.result)) return
         requested = true
@@ -334,7 +345,7 @@ async function assertSameMatches(check: Check, fail: FailedTarget) {
 async function checkedSnapshots(check: Check, url: string, fail: FailedTarget) {
   const snapshots: Snapshot[] = []
   for (const [i, fingerprint] of check.fingerprints.entries()) {
-    if (fingerprint.target.popup) continue
+    if (fingerprint.target?.popup) continue
     let snapshot: Snapshot
     try {
       snapshot = await captureSnapshot(fingerprint)
@@ -347,7 +358,7 @@ async function checkedSnapshots(check: Check, url: string, fail: FailedTarget) {
   }
   // 悬浮面板快照取自展开瞬间由扩展签发的认证现场，收起状态无需重新触发实时高亮
   for (const [i, fingerprint] of check.fingerprints.entries()) {
-    if (!fingerprint.target.popup) continue
+    if (!fingerprint.target?.popup) continue
     try {
       snapshots[i] = (await openedEvidence(fingerprint, check.evidenceIds?.[i], url)).snapshot
     } catch (error) {

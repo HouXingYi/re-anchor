@@ -1,6 +1,36 @@
 // v2. http paths below relative to /api/v1. string IDs. JSON, unwrapped (no {data}).
 export type Mask = 'transparent' | 'overlay' | 'blur'
 export type Mode = 'specific' | 'position' | 'many' | 'condition'
+export type TextFilterOp = 'contains' | 'equals' | 'notContains'
+export type TextFilter = { op: TextFilterOp; value: string }
+export type SelectorAssistInput = {
+  intent: string
+  url: string
+  currentSelector?: string
+  currentTextFilter?: TextFilter | null
+  currentName?: string
+  currentMask?: Mask
+  currentPattern?: string
+  selectedLayerId?: string
+  pickedContextHtml?: string
+  history?: { role: 'user' | 'assistant'; content: string }[]
+}
+export type SelectorAssistResult = {
+  status: 'ready' | 'clarify' | 'update'
+  selector?: string
+  textFilter?: TextFilter | null
+  name?: string
+  reason: string
+  question?: string
+  mask?: Mask
+  pattern?: string
+  source: string
+  traceId?: string
+  /** 浏览器实时验证结果（由桌面端在单次验证后附带，不做自动重试） */
+  liveCount?: number
+  syntaxError?: string
+  rule?: FP
+}
 export type Comparison = {
   css: string
   op: 'contains' | 'equals' | 'lt' | 'gt' | 'lte' | 'gte'

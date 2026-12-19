@@ -169,14 +169,49 @@ export type FingerprintV1 = {
   }
 }
 
+/** CSS-First 规则（`css-v1`）支持的可选文本内容过滤操作符 */
+export type TextFilterOp = 'contains' | 'equals' | 'notContains'
+
+/** CSS-First 规则的可选文本内容过滤条件（弥补纯 CSS 选择器无法按文本筛选的短板） */
+export type TextFilter = {
+  /** 过滤操作符：`contains`（包含）、`equals`（精确等于）、`notContains`（不包含） */
+  op: TextFilterOp
+  /** 期望比较的文本值（归一化匹配，最长 256 字符） */
+  value: string
+}
+
+/**
+ * v2 版 CSS-First 元素屏蔽规则（`css-v1`）。
+ * 以标准 CSS 选择器为第一公民，支持可选备用路径与可选文本内容过滤，极简透明、人眼和 AI 均可直接读写。
+ */
+export type SelectorRuleV2 = {
+  /** 规则协议版本号，固定为 `2` */
+  schemaVersion: 2
+  /** 匹配引擎策略标识，固定为 `'css-v1'` */
+  enginePolicy: 'css-v1'
+  /** 人类可读的业务意图或展示名称（最大 4096 字符） */
+  intent: string
+  /** 页面与文档根作用域约束（源站、路径前缀及从外到内的根穿透链） */
+  scope: { origin: string; pathPrefix: string; roots: RootHop[] }
+  /** 核心标准 CSS 选择器（支持 `:has` / `:not` / `:nth-of-type` / 逗号并集 `,` 等） */
+  selector: string
+  /** 可选：点选时采集的备用 CSS 选择器列表（仅主选择器命中 0 时依次兜底） */
+  fallbackSelectors?: string[]
+  /** 可选：在 CSS 命中集合上叠加的文本内容过滤条件 */
+  textFilter?: TextFilter
+}
+
+/** 匹配引擎支持的规则联合类型：新架构 `SelectorRuleV2`（css-v1）与历史兼容 `FingerprintV1`（dom-v1）。 */
+export type RuleBundle = FingerprintV1 | SelectorRuleV2
+
 /**
  * 经 `compile` 校验、规整并深度冻结后的不可变执行计划。
  * 可在多次 `query`、`observe` 和 `checkTarget` 调用间安全复用。
  */
 export type Plan = {
-  /** 规整并冻结后的指纹快照 */
-  readonly bundle: FingerprintV1
-  /** 从指纹各字段提取出的全部去重 CSS 选择器（用于首次查询前在浏览器中预验语法） */
+  /** 规整并冻结后的规则快照 */
+  readonly bundle: RuleBundle
+  /** 从规则各字段提取出的全部去重 CSS 选择器（用于首次查询前在浏览器中预验语法） */
   readonly selectors: readonly string[]
   /** 影响匹配结果的全部小写属性名集合（用于 MutationObserver 过滤无关属性变动） */
   readonly attributes: readonly string[]

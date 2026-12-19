@@ -42,6 +42,7 @@ const externalLabels = '[aria-labelledby],[aria-owns],label[for],input,select,te
  * 或转义字符（`\`），或使用了 `localFeatures` 之外的特征规则，均判定为可能跨行，不启用行缓存。
  */
 function dependsOnOtherRows(plan: Plan) {
+  if (plan.bundle.schemaVersion !== 1) return true
   if (plan.selectors.some((css) => /[:+~,|\\]/.test(css))) return true
   const { units, target } = plan.bundle
   const features = [...target.must, ...target.exclude, ...target.signals, ...(units?.must ?? [])]
@@ -66,6 +67,7 @@ export class RowCache {
    * 启用前提：必须声明 `units`、目标基数为 `onePerUnit` 且不存在任何跨行规则依赖。
    */
   static forPlan(plan: Plan) {
+    if (plan.bundle.schemaVersion !== 1) return
     const { units, target } = plan.bundle
     if (!units || target.cardinality !== 'onePerUnit' || dependsOnOtherRows(plan)) return
     return new RowCache(units.css)

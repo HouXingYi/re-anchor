@@ -11,9 +11,9 @@ import {
   layoutSize,
   locatePopup,
   type DomRoot,
-  type FingerprintV1,
   type LocalRootAdapter,
   type Plan,
+  type RuleBundle,
 } from '@re-anchor/matcher'
 import { localRoot } from '../locator/anchors'
 import { requiresLogin } from './auth'
@@ -63,6 +63,7 @@ export function previewSession(
    * @returns 用于纳入预览签名的身份数组（非浮层规则返回 `undefined`）
    */
   function popupIdentity(plan: Plan, nodes: Element[]) {
+    if (plan.bundle.schemaVersion !== 1) return
     const { scope, target, region } = plan.bundle
     if (!target.popup || !region) return
     try {
@@ -117,7 +118,11 @@ export function previewSession(
     display.preview(
       active.flatMap(({ nodes }) => nodes),
       active.flatMap(({ group, nodes }) => (group ? [nodes] : [])),
-      new Set(active.flatMap(({ plan, nodes }) => (plan.bundle.target.popup ? nodes : []))),
+      new Set(
+        active.flatMap(({ plan, nodes }) =>
+          plan.bundle.schemaVersion === 1 && plan.bundle.target.popup ? nodes : [],
+        ),
+      ),
     )
   }
 
@@ -151,7 +156,7 @@ export function previewSession(
       }
       const next = evaluate(plan)
       if (next.signature === signature) continue
-      if (!plan.bundle.target.popup) {
+      if (plan.bundle.schemaVersion !== 1 || !plan.bundle.target.popup) {
         stale()
         return
       }
@@ -184,7 +189,13 @@ export function previewSession(
   watch(document)
   addEventListener('popstate', schedule)
   addEventListener('resize', () => {
-    if (active.some(({ plan }) => plan.bundle.target.layoutGroup || plan.bundle.target.popup))
+    if (
+      active.some(
+        ({ plan }) =>
+          plan.bundle.schemaVersion === 1 &&
+          (plan.bundle.target.layoutGroup || plan.bundle.target.popup),
+      )
+    )
       schedule()
   })
   // 若浏览器支持 Navigation API，同步监听 SPA 路由项切换
@@ -213,7 +224,7 @@ export function previewSession(
    * @param fingerprints 本文档负责预览的指纹数组
    * @returns 与入参顺序对应的详细验证报告列表（均附带统一 `contextRevision`）
    */
-  function previewGroup(fingerprints: FingerprintV1[]) {
+  function previewGroup(fingerprints: RuleBundle[]) {
     const evaluations = fingerprints.map((fp) => {
       const plan = compile(fp)
       return { plan, ...evaluate(plan) }
@@ -228,14 +239,14 @@ export function previewSession(
       revision++
     clear()
     for (const { plan, signature, nodes, report } of evaluations) {
-      const layout = plan.bundle.target.layoutGroup
+      const layout = plan.bundle.schemaVersion === 1 ? plan.bundle.target.layoutGroup : undefined
       active.push({
         plan,
         signature,
         nodes,
         group: !!layout && report.decision === 'matched' && nodes.length === layoutSize(layout),
       })
-      if (plan.bundle.target.popup) {
+      if (plan.bundle.schemaVersion === 1 && plan.bundle.target.popup) {
         let initialized = false
         popupSubscriptions.push(
           adapter.observe(plan, () => {

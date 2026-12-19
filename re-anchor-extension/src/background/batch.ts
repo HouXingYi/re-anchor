@@ -12,7 +12,7 @@ import type {
   ResolutionIssue,
   SelectionHint,
 } from '../../../contracts/policy'
-import type { FingerprintV1 } from '@re-anchor/matcher'
+import type { RuleBundle } from '@re-anchor/matcher'
 import { address, findFrame, peers, scopeOf, type Peer } from './routes'
 import {
   documentPrefix,
@@ -245,7 +245,7 @@ async function resolve(
  * @param request 单文档请求回调
  * @returns 与入参顺序一一对应的预览结果数组
  */
-async function preview(from: Peer, fingerprints: FingerprintV1[], request: Request) {
+async function preview(from: Peer, fingerprints: RuleBundle[], request: Request) {
   // 每个文档收到一条完整预览命令。回传证据恢复为原始草稿顺序。
   const batches = new Map<Peer, number[]>()
   fingerprints.forEach((fp, i) => {

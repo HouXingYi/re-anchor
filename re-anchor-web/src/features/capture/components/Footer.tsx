@@ -51,7 +51,7 @@ export function Footer({
   const { route, targets, active } = board
   const entry = targets[active]
   const popup = verification.popups?.[active]
-  const grid = verification.valid?.fingerprints[active]?.target.layoutGroup
+  const grid = verification.valid?.fingerprints[active]?.target?.layoutGroup
   const enabled = data.policies.find((p) => p.id === route.policyId)?.enabled
   const effect = !enabled
     ? '启用策略后生效'

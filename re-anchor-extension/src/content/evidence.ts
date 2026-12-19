@@ -18,6 +18,7 @@ import {
   type FingerprintV1,
   type LocalRootAdapter,
   type MatchResult,
+  type RuleBundle,
 } from '@re-anchor/matcher'
 import type { Snapshot } from '../../../contracts/policy'
 import { localRoot } from '../locator/anchors'
@@ -218,11 +219,7 @@ function freeze(
  * @param clicked 可选的最近一次点选节点，用作首选矩形锚点或回退锚点
  * @returns 包含脱敏静态 HTML、期望节点 ID、页面 URL、目标矩形与 SDK 版本的快照对象
  */
-export function snapshot(
-  adapter: LocalRootAdapter,
-  fp?: FingerprintV1,
-  clicked?: Element,
-): Snapshot {
+export function snapshot(adapter: LocalRootAdapter, fp?: RuleBundle, clicked?: Element): Snapshot {
   const plan = fp && compile(fp)
   const root = localRoot(plan?.bundle.scope)
   const result = plan && adapter.query(plan, 'verify')
@@ -231,9 +228,12 @@ export function snapshot(
       ? result.targets.map((ref) => adapter.resolve(ref)).filter((el): el is Element => !!el)
       : []
   const selected = targets.find((el) => el === clicked) ?? targets[0] ?? clicked
-  const layout = fp?.target.layoutGroup
-  const popup = fp?.target.popup
-  const popupPanel = popup && fp.region ? locatePopup(root, popup, fp.region.css).panel : undefined
+  const layout = fp?.schemaVersion === 1 ? fp.target.layoutGroup : undefined
+  const popup = fp?.schemaVersion === 1 ? fp.target.popup : undefined
+  const popupPanel =
+    popup && fp?.schemaVersion === 1 && fp.region
+      ? locatePopup(root, popup, fp.region.css).panel
+      : undefined
   const box = layout ? layoutBounds(targets) : selected?.getBoundingClientRect()
   const rect = box && { x: box.left, y: box.top, width: box.width, height: box.height }
   return {
@@ -266,21 +266,19 @@ function readableLabel(el: Element) {
  * @param fingerprint 本次匹配使用的指纹对象
  * @returns 含结构化 `report` 与已解析真实 DOM 元素数组 `nodes` 的结果对
  */
-export function describe(
-  result: MatchResult,
-  adapter: LocalRootAdapter,
-  fingerprint: FingerprintV1,
-) {
+export function describe(result: MatchResult, adapter: LocalRootAdapter, fingerprint: RuleBundle) {
   const labels: string[] = [],
     items: string[] = [],
     nodes: Element[] = [],
     actual: string[] = []
-  const units = fingerprint.units
+  const isV1 = fingerprint.schemaVersion === 1
+  const units = isV1 ? fingerprint.units : undefined
+  const areaRule = isV1 && isAreaRule(fingerprint)
   for (const ref of result.targets) {
     const el = adapter.resolve(ref)
     if (!el) continue
     // 整块区域规则不拼出内部子条目文案，避免动态列表更新造成报告噪声或泄露业务内容
-    const label = isAreaRule(fingerprint)
+    const label = areaRule
       ? (result.targets.length === 1 && fingerprint.region?.heading?.equals) || '整块区域'
       : readableLabel(el)
     const key = units?.unitKey && el.closest(units.css)?.getAttribute(units.unitKey)
@@ -294,7 +292,7 @@ export function describe(
     return {
       ...scores,
       key: node?.getAttribute('data-ra-id') ?? ref.token,
-      label: node ? (isAreaRule(fingerprint) ? '整块区域' : readableLabel(node)) : '',
+      label: node ? (areaRule ? '整块区域' : readableLabel(node)) : '',
     }
   })
   const report = {

@@ -18,7 +18,7 @@
  */
 
 import { candidateSearch, querySelectors } from '../dom/candidates.js'
-import { visible, walkRoots } from '../dom/dom.js'
+import { normalized, visible, walkRoots } from '../dom/dom.js'
 import { resolveArea, resolveUnits } from '../dom/scope.js'
 import { decide, type Rank } from './scoring.js'
 import { conditionMatches } from '../dom/selection.js'
@@ -37,6 +37,7 @@ import type {
   Mode,
   NodeRef,
   Plan,
+  SelectorRuleV2,
   VerificationEvidence,
 } from '../types.js'
 
@@ -86,6 +87,7 @@ function decideRow(
   { plan, mode, reference }: Evaluation,
   result: MatchResult,
 ) {
+  if (plan.bundle.schemaVersion !== 1) return { winners: [], ambiguous: false }
   const { target } = plan.bundle
   // `many` 模式逐一独立核对每个候选（彼此不构成竞争并列）；
   // 若列表为空仍需包装为 `[[]]` 执行一次 `decide`，以记录 `TARGET_MISSING` 诊断。
@@ -126,6 +128,63 @@ function decideRow(
  * @param input 评估上下文参数
  * @returns 包含 `result`（匹配报告）、`roots`（已遍历的根链）与 `popupSources`（悬浮相关节点）的对象
  */
+/** 极简安全红线：禁止将整页根（html/body）或密码输入框纳入 CSS 屏蔽目标。 */
+function isSafeCssTarget(el: Element) {
+  if (el.matches('html,body,input[type=password]')) return false
+  if (el.querySelector('input[type=password]')) return false
+  return true
+}
+
+/** 评估 v2 版 CSS-First 规则：主选择器直查 -> 可选备用选择器兜底 -> 安全与可见性过滤 -> 可选文本过滤。 */
+function evaluateCssRule(
+  bundle: SelectorRuleV2,
+  root: DomRoot,
+  reference: (node: Element) => NodeRef,
+  result: MatchResult,
+  mode: Mode,
+) {
+  let raw = Array.from(root.querySelectorAll(bundle.selector))
+  if (!raw.length && bundle.fallbackSelectors?.length) {
+    for (const fallback of bundle.fallbackSelectors) {
+      const found = Array.from(root.querySelectorAll(fallback))
+      if (found.length) {
+        raw = found
+        break
+      }
+    }
+  }
+  const safeVisible = raw.filter((el) => isSafeCssTarget(el) && visible(el))
+  const filter = bundle.textFilter
+  const matched = filter
+    ? safeVisible.filter((el) => {
+        // 优先取浏览器真实可见文本（innerText），避免把容器内未展开的隐藏下拉菜单文本误算进 textFilter
+        const rawText =
+          typeof (el as HTMLElement).innerText === 'string'
+            ? (el as HTMLElement).innerText
+            : el.textContent || ''
+        const actual = normalized(rawText)
+        const expected = normalized(filter.value)
+        if (filter.op === 'contains') return actual.includes(expected)
+        if (filter.op === 'equals') return actual === expected
+        return !actual.includes(expected)
+      })
+    : safeVisible
+  if (mode !== 'live') {
+    result.verification = {
+      rawCount: raw.length,
+      unitCount: null,
+      coveredUnits: [],
+      excluded: [],
+    }
+  }
+  if (matched.length) {
+    result.targets = matched.map(reference)
+    result.source = 'direct'
+    return { decision: 'matched' as const }
+  }
+  return { decision: 'waiting' as const, reasonCode: 'ZERO_MATCH' }
+}
+
 export function evaluate(input: Evaluation) {
   const start = performance.now()
   const { plan, base, mode, epoch, revision, reference, eventTarget, cache } = input
@@ -157,11 +216,18 @@ export function evaluate(input: Evaluation) {
     return finish(error === 'AMBIGUOUS_ROOT' ? 'uncertain' : 'unavailable', error)
   }
 
+  // 步骤 1b：v2 CSS-First 极简匹配路径（querySelectorAll + 可选备用选择器 + 可选文本过滤）
+  if (plan.bundle.schemaVersion === 2) {
+    const outcome = evaluateCssRule(plan.bundle, root, reference, result, mode)
+    return finish(outcome.decision, outcome.reasonCode)
+  }
+  const fp = plan.bundle
+
   // 步骤 2：悬浮面板前置定位与安全面校验（即使面板尚未打开也要收集 trigger/container 供观察器监听）
-  const popup = plan.bundle.target.popup
+  const popup = fp.target.popup
   let popupPanel: Element | undefined
   if (popup) {
-    const { trigger, panel, container, reason } = locatePopup(root, popup, plan.bundle.region!.css)
+    const { trigger, panel, container, reason } = locatePopup(root, popup, fp.region!.css)
     if (trigger) popupSources.push(trigger)
     if (panel) popupSources.push(panel)
     if (container) popupSources.push(container)
@@ -176,7 +242,7 @@ export function evaluate(input: Evaluation) {
   }
 
   // 步骤 3：按需收集原始 CSS 直接命中（事件复核与带缓存观察器跳过全局扫描，改为按行懒查询以降低开销）
-  const selectors = plan.bundle.target.css
+  const selectors = fp.target.css
   const raw = eventTarget || cache ? undefined : querySelectors(popupPanel ?? root, selectors)
   // `querySelectorAll` 不会包含查询根节点本身；当悬浮面板自身同时是目标时须手动补录
   if (raw && popupPanel && selectors.some((selector) => popupPanel!.matches(selector)))
@@ -196,33 +262,31 @@ export function evaluate(input: Evaluation) {
   }
 
   // 步骤 4：解析业务区域与页面就绪状态
-  const areaResult = resolveArea(root, plan.bundle, mode === 'live', popupPanel)
+  const areaResult = resolveArea(root, fp, mode === 'live', popupPanel)
   if ('decision' in areaResult) return finish(areaResult.decision, areaResult.reasonCode)
   const { area } = areaResult
   if (mode !== 'live') result.verification = evidence
 
   // 步骤 5：若声明了相邻矩形网格布局组，验证网格几何结构并锁定目标卡位元素集合
-  const layout = plan.bundle.target.layoutGroup
-  const take = plan.bundle.target.take
+  const layout = fp.target.layoutGroup
+  const take = fp.target.take
   const members = layout && resolveLayoutGroup(area as Element, layout)
   if (layout && !members) return finish('mismatch', 'LAYOUT_CHANGED')
 
   // 步骤 6：检查区域是否允许启用行缓存，并枚举应覆盖的行单元集合
   const reusable = cache?.enter(area) ? cache : undefined
   // 带 `take` 时不按点击行提前截断：点击第三行必须与全量查询一样对比前 `take` 行，防止绕过顺序约束
-  const units = resolveUnits(area, plan.bundle, evidence, reference, take ? undefined : eventTarget)
+  const units = resolveUnits(area, fp, evidence, reference, take ? undefined : eventTarget)
   if ('decision' in units) return finish(units.decision, units.reasonCode)
 
   // 步骤 7：构建行内候选搜索器（布局组场景先收敛到网格目标卡位，再逐张核对 CSS 与硬条件，避免只拦住残余卡片）
   const budget = eventTarget ? EVENT_SEARCH_LIMIT : QUERY_SEARCH_LIMIT
   const candidates = members
     ? new Set(
-        members.filter((el) =>
-          raw ? raw.has(el) : plan.bundle.target.css.some((css) => el.matches(css)),
-        ),
+        members.filter((el) => (raw ? raw.has(el) : fp.target.css.some((css) => el.matches(css)))),
       )
     : raw
-  const rankRow = candidateSearch(plan.bundle, area, units.rows, candidates, evidence, budget)
+  const rankRow = candidateSearch(fp, area, units.rows, candidates, evidence, budget)
 
   // 步骤 8：逐行（或对整体区域）执行候选打分、无行模式裁剪与裁决
   let ambiguous = false

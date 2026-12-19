@@ -60,6 +60,12 @@ public final class Fingerprint {
      * </ul>
      */
     public static void validate(JsonNode fingerprint) {
+        if (fingerprint.path("schemaVersion").isIntegralNumber()
+                && fingerprint.path("schemaVersion").asInt() == 2
+                && "css-v1".equals(fingerprint.path("enginePolicy").asText())) {
+            validateCssV1(fingerprint);
+            return;
+        }
         // 1. 顶层白名单检查：拒绝任何未在契约中声明的未知字段
         shape(
                 fingerprint,
@@ -75,11 +81,11 @@ public final class Fingerprint {
                 "mode",
                 "position",
                 "condition");
-        // 2. 协议版本门禁：当前仅支持 schemaVersion=1 且 enginePolicy=dom-v1
+        // 2. 协议版本门禁：支持 schemaVersion=1/dom-v1 与 schemaVersion=2/css-v1
         if (!fingerprint.path("schemaVersion").isIntegralNumber()
                 || fingerprint.path("schemaVersion").asInt() != 1
                 || !"dom-v1".equals(fingerprint.path("enginePolicy").asText()))
-            throw new Problem(422, "UNSUPPORTED_VERSION", "只支持指纹 v1 和 dom-v1");
+            throw new Problem(422, "UNSUPPORTED_VERSION", "只支持指纹 v1(dom-v1) 或 v2(css-v1)");
         text(fingerprint, "intent", 4096);
 
         // 3. 逐块校验作用域、匹配模式与目标选择器基数
@@ -114,6 +120,54 @@ public final class Fingerprint {
                 count += feature(cond, 0, name.equals("signals"));
         }
         require(count <= MAX_CONDITIONS, "条件总数超过 100");
+    }
+
+    /** 校验 v2 版 CSS-First 屏蔽规则（{@code schemaVersion = 2, enginePolicy = "css-v1"}）。 */
+    private static void validateCssV1(JsonNode rule) {
+        shape(
+                rule,
+                "schemaVersion",
+                "enginePolicy",
+                "intent",
+                "scope",
+                "selector",
+                "fallbackSelectors",
+                "textFilter");
+        text(rule, "intent", 4096);
+        validateScope(rule);
+        String selector = text(rule, "selector", MAX_STRING_LENGTH).trim();
+        validateCssSelectorSafety(selector);
+        if (rule.has("fallbackSelectors")) {
+            for (var item : list(rule.path("fallbackSelectors"), MAX_SELECTORS)) {
+                require(
+                        item.isTextual()
+                                && !item.asText().isBlank()
+                                && item.asText().length() <= MAX_STRING_LENGTH,
+                        "无效备用 CSS 选择器");
+                validateCssSelectorSafety(item.asText().trim());
+            }
+        }
+        if (rule.has("textFilter")) {
+            var filter = rule.path("textFilter");
+            shape(filter, "op", "value");
+            require(
+                    Set.of("contains", "equals", "notContains").contains(text(filter, "op", 16)),
+                    "不支持的文本过滤条件");
+            text(filter, "value", 256);
+        }
+    }
+
+    /** 校验 CSS-First 选择器的基础安全底线：禁止整页范围（html/body/*）或非标准伪类（:contains/:has-text）。 */
+    private static void validateCssSelectorSafety(String selector) {
+        String lower = selector.toLowerCase();
+        require(!lower.contains(":contains(") && !lower.contains(":has-text("), "仅支持标准浏览器 CSS 选择器");
+        for (String part : lower.split(",")) {
+            String trimmed = part.trim();
+            require(
+                    !trimmed.isEmpty()
+                            && !Set.of("html", "body", "*", ":root", "html,body").contains(trimmed),
+                    "CSS 选择器范围过宽，不能直接选中整页");
+        }
     }
 
     /** 校验 {@code scope}（origin、以 {@code /} 开头的 pathPrefix、iframe/openShadow 穿透链）与可选 {@code region} 唯一容器。 */

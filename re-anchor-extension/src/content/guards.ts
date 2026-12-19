@@ -10,9 +10,9 @@
 import {
   compile,
   layoutSize,
-  type FingerprintV1,
   type LocalRootAdapter,
   type Plan,
+  type RuleBundle,
 } from '@re-anchor/matcher'
 import type { Mask } from '../../../contracts/policy'
 import type { Guard } from '../protocol/wire'
@@ -139,7 +139,8 @@ export function policyGuards(
     const popups = new Set<Element>()
     for (const state of states) {
       // 合并的只有画面。父级覆盖或更强的屏蔽方式抢占任一成员时，仍逐个绘制。
-      const group = state.plan.bundle.target.layoutGroup
+      const group =
+        state.plan.bundle.schemaVersion === 1 ? state.plan.bundle.target.layoutGroup : undefined
       if (
         group &&
         state.matched &&
@@ -147,7 +148,8 @@ export function policyGuards(
         state.nodes.every((node) => masks.get(node) === state.guard.mask)
       )
         groups.push(state.nodes)
-      if (state.plan.bundle.target.popup) for (const node of state.nodes) popups.add(node)
+      if (state.plan.bundle.schemaVersion === 1 && state.plan.bundle.target.popup)
+        for (const node of state.nodes) popups.add(node)
       if (state.guard.id === previewId) continue
       if (state.nodes.some((n) => masks.has(n))) ids.push(state.guard.id)
     }
@@ -237,7 +239,7 @@ export function policyGuards(
    * @param mode 试用遮蔽模式，默认 `overlay`
    * @returns 当前试用屏蔽是否处于开启状态
    */
-  function preview(fingerprint?: FingerprintV1, mode: Mask = 'overlay') {
+  function preview(fingerprint?: RuleBundle, mode: Mask = 'overlay') {
     remove(previewId)
     schedule()
     if (fingerprint)

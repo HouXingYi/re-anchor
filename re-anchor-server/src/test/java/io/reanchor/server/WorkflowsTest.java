@@ -754,4 +754,55 @@ class WorkflowsTest {
             "/targets/{id}/sample"
         }) assertThat(openapi.has("/api/v1" + path)).isFalse();
     }
+
+    /** 验证 CSS-First v2（css-v1）批量保存（/captures）在多命中快照与可选 textFilter 下完整落库、读取详情与重捕。 */
+    @Test
+    void cssV1CaptureSavesAndListsCleanly() throws Exception {
+        var batch = parse(
+                """
+                {
+                  "envId": "%s",
+                  "policyId": "%s",
+                  "ruleName": "www.bilibili.com",
+                  "pattern": "^https://www\\\\.bilibili\\\\.com/$",
+                  "scope": "current",
+                  "targets": [
+                    {
+                      "name": "轮播图右侧六个视频卡片",
+                      "mask": "overlay",
+                      "url": "https://www.bilibili.com/",
+                      "fingerprint": {
+                        "schemaVersion": 2,
+                        "enginePolicy": "css-v1",
+                        "intent": "轮播图右侧六个视频卡片",
+                        "scope": { "origin": "https://www.bilibili.com", "pathPrefix": "/", "roots": [] },
+                        "selector": ".container.is-version8 > .feed-card:nth-of-type(n+2):nth-of-type(-n+7)"
+                      },
+                      "snapshot": {
+                        "html": "<div data-ra-id='1'><div data-ra-id='2'>A</div><div data-ra-id='3'>B</div><div data-ra-id='4'>C</div><div data-ra-id='5'>D</div><div data-ra-id='6'>E</div><div data-ra-id='7'>F</div></div>",
+                        "expected": ["2","3","4","5","6","7"],
+                        "count": 7,
+                        "truncated": false,
+                        "localRoot": false,
+                        "url": "https://www.bilibili.com/",
+                        "rect": { "x": 100, "y": 200, "width": 240, "height": 180 },
+                        "sdkVersion": "0.3.0",
+                        "viewport": "data:image/jpeg;base64,YWJj",
+                        "crop": "data:image/jpeg;base64,Zm9v"
+                      }
+                    }
+                  ]
+                }
+                """
+                        .formatted(env, policy));
+        var saved = post("/captures", batch);
+        assertThat(saved.path("targets")).hasSize(1);
+        var savedId = key(saved.path("targets").get(0), "id");
+        var detail = get("/targets/" + savedId);
+        assertThat(detail.at("/fingerprint/schemaVersion").asInt()).isEqualTo(2);
+        assertThat(detail.at("/fingerprint/enginePolicy").asText()).isEqualTo("css-v1");
+        assertThat(detail.at("/fingerprint/selector").asText())
+                .isEqualTo(".container.is-version8 > .feed-card:nth-of-type(n+2):nth-of-type(-n+7)");
+        assertThat(detail.at("/snapshot/expected")).hasSize(6);
+    }
 }

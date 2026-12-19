@@ -125,7 +125,10 @@ function run(command: Command) {
     case 'capture.layer':
       return selection.layer(payload.id ?? '')
     case 'capture.attested':
-      return selection.attested(payload.id ?? '', payload.fingerprint)
+      return selection.attested(
+        payload.id ?? '',
+        payload.fingerprint?.schemaVersion === 1 ? payload.fingerprint : undefined,
+      )
     case 'matcher.previewGroup': {
       const fingerprints = payload.fingerprints ?? []
       if (fingerprints.some((fp) => requiresLogin(fp.scope)))
@@ -152,6 +155,10 @@ function run(command: Command) {
     case 'policy.apply':
       guards.apply(payload.targets ?? [])
       break
+    case 'selector.context':
+      return selection.selectorContext(payload.id)
+    case 'selector.test':
+      return selection.selectorTest(payload.selector ?? '', payload.textFilter, payload.intent)
     default:
       throw Error('UNKNOWN_METHOD')
   }

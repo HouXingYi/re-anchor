@@ -45,6 +45,14 @@ export function TargetInfo({
         <dd>{target.url}</dd>
         <dt>匹配范围</dt>
         <dd>{matchLabel(fp)}</dd>
+        {fp.schemaVersion === 2 && fp.enginePolicy === 'css-v1' && (
+          <>
+            <dt>CSS 选择器</dt>
+            <dd>
+              <code>{fp.selector}</code>
+            </dd>
+          </>
+        )}
       </dl>
       <details>
         <summary>查看元素指纹</summary>

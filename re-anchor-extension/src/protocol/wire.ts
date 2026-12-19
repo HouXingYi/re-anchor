@@ -13,9 +13,10 @@ import type {
   Mask,
   IndexedElement,
   TargetGroup,
+  TextFilter,
 } from '../../../contracts/policy'
 export type { Outbound, Route } from '../../../contracts/relay'
-import type { FingerprintV1, RootHop } from '@re-anchor/matcher'
+import type { FingerprintV1, RootHop, RuleBundle } from '@re-anchor/matcher'
 
 /** 规则作用域类型别名，描述顶层 origin、路径前缀及 frame / openShadow 根链。 */
 export type Scope = FingerprintV1['scope']
@@ -105,7 +106,7 @@ export const documentPrefix = (epoch: string) =>
 
 /** 下发到内容脚本执行长期/临时屏蔽的单条守卫规则载荷。 */
 export type Guard = Pick<Target, 'id' | 'revision' | 'mask' | 'enabled'> & {
-  fingerprint: FingerprintV1
+  fingerprint: RuleBundle
 }
 
 /** 宿主通过中继页向内容脚本发送控制命令时的统一参数载荷。 */
@@ -125,9 +126,13 @@ export interface Payload {
   /** 用户的自然语言意图文本。 */
   intent?: string
   /** 批量预览（`matcher.previewGroup`）提交的指纹数组。 */
-  fingerprints?: FingerprintV1[]
+  fingerprints?: RuleBundle[]
   /** 单目标预览、快照或临时屏蔽使用的指纹对象。 */
-  fingerprint?: FingerprintV1
+  fingerprint?: RuleBundle
+  /** CSS-First 模式：待测试或验证的 CSS 选择器。 */
+  selector?: string
+  /** CSS-First 模式：可选的文本内容过滤条件。 */
+  textFilter?: TextFilter | null
   /** 开关标志，用于控制高亮提示（`capture.hint`）或临时屏蔽（`matcher.block`）启停。 */
   enabled?: boolean
   /** 临时屏蔽或长期策略的视觉遮蔽模式（`overlay` / `blur` / `transparent`）。 */
@@ -184,4 +189,6 @@ export const controlMethods = new Set([
   'matcher.clear',
   'matcher.block',
   'policy.apply',
+  'selector.context',
+  'selector.test',
 ])

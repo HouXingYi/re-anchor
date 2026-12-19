@@ -20,7 +20,14 @@ import {
   isTokenWhiteSpaceOrComment,
   tokenize,
 } from '@csstools/css-tokenizer'
-import type { Feature, FingerprintV1, Plan, RowField } from '../types.js'
+import type {
+  Feature,
+  FingerprintV1,
+  Plan,
+  RowField,
+  RuleBundle,
+  SelectorRuleV2,
+} from '../types.js'
 
 /** 当前 `@re-anchor/matcher` SDK 版本号，会写入每个编译产物与匹配结果中 */
 export const sdkVersion = '0.3.0'
@@ -241,13 +248,7 @@ function createValidator() {
 }
 type Validator = ReturnType<typeof createValidator>
 
-/**
- * 校验指纹的页面作用域（`scope`）、业务区域（`region`）与行单元（`units`）定义。
- */
-function validateScope(
-  { scope, region, units }: FingerprintV1,
-  { css, attribute, feature }: Validator,
-) {
+function validateScopeRoots(scope: RuleBundle['scope'], { css }: Validator) {
   shape(scope, ['origin', 'pathPrefix', 'roots'])
   text(scope.origin)
   text(scope.pathPrefix)
@@ -265,6 +266,14 @@ function validateScope(
       if (hop.pathHint !== undefined) text(hop.pathHint)
     }
   }
+}
+
+/**
+ * 校验指纹的页面作用域（`scope`）、业务区域（`region`）与行单元（`units`）定义。
+ */
+function validateScope({ scope, region, units }: FingerprintV1, validator: Validator) {
+  const { css, attribute, feature } = validator
+  validateScopeRoots(scope, validator)
   if (region !== undefined) {
     shape(region, ['css', 'cardinality', 'heading'])
     css(region.css)
@@ -522,9 +531,42 @@ function applySelection(fp: FingerprintV1) {
  * @returns 不可变的编译执行计划
  * @throws {MatcherError} 当版本不支持、存在未知字段或规则约束不合法时抛出
  */
-export function compile(input: FingerprintV1): Plan {
+/** 编译并校验 v2 版 CSS-First 规则（`css-v1`）。 */
+function compileCssV1(input: SelectorRuleV2): Plan {
+  const bundle = structuredClone(input)
+  shape(bundle, [
+    'schemaVersion',
+    'enginePolicy',
+    'intent',
+    'scope',
+    'selector',
+    'fallbackSelectors',
+    'textFilter',
+  ])
+  text(bundle.intent, 4096)
+  const validator = createValidator()
+  validateScopeRoots(bundle.scope, validator)
+  validator.css(bundle.selector)
+  if (bundle.fallbackSelectors !== undefined) {
+    list(bundle.fallbackSelectors, 12)
+    for (const sel of bundle.fallbackSelectors) validator.css(sel)
+  }
+  if (bundle.textFilter !== undefined) {
+    shape(bundle.textFilter, ['op', 'value'])
+    assert(['contains', 'equals', 'notContains'].includes(bundle.textFilter.op), 'textFilter.op')
+    text(bundle.textFilter.value, 256)
+  }
+  const { selectors, attributes } = validator
+  for (const selector of selectors) collectSelectorAttributes(selector, attributes)
+  return frozen({ bundle, selectors: [...selectors], attributes: [...attributes], sdkVersion })
+}
+
+export function compile(input: RuleBundle): Plan {
+  if (input?.schemaVersion === 2 && input.enginePolicy === 'css-v1') {
+    return compileCssV1(input)
+  }
   if (input?.schemaVersion !== 1 || input.enginePolicy !== 'dom-v1') {
-    throw new MatcherError('UNSUPPORTED_VERSION', 'expected schema 1 and dom-v1')
+    throw new MatcherError('UNSUPPORTED_VERSION', 'expected schema 1/dom-v1 or schema 2/css-v1')
   }
   // 深拷贝隔离外部引用，避免后续调用方修改原对象污染运行中计划
   const bundle = structuredClone(input)

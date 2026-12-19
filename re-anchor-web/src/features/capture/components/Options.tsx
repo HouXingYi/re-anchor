@@ -5,7 +5,7 @@
 
 import { Input, InputNumber, Select } from 'antd'
 import { Plus, Trash2 } from 'lucide-react'
-import type { Condition, Mode, PickedTarget } from '../../../lib/contracts'
+import type { Condition, Mode, PickedTarget, TextFilterOp } from '../../../lib/contracts'
 import { modes, modeOf, matchLabel } from '../../../shared/utils/rules'
 import { SettingDetails } from './SettingDetails'
 import { candidatesOf, requiresCandidateChoice, type Draft } from '../model/plan'
@@ -107,11 +107,68 @@ function Conditions({ value, set }: { value: Condition; set: (value: Condition) 
 export function Options({ draft, update, pick }: Props) {
   const choices = candidatesOf(pick)
   const fp = choices[draft.index].fingerprint
+
+  // CSS-First v2 规则：CSS 选择器仅作只读展示（由点选或上方 AI 自动生成/改写），不开放手工编辑
+  if (fp.schemaVersion === 2 && fp.enginePolicy === 'css-v1') {
+    const filterOp = draft.textFilter?.op ?? 'none'
+    const filterValue = draft.textFilter?.value ?? ''
+    return (
+      <>
+        <div className="field">
+          <span>CSS 选择器</span>
+          <code
+            aria-label="CSS 选择器（只读）"
+            data-testid="css-selector"
+            className="cap-readonly-code"
+          >
+            {draft.css || '—'}
+          </code>
+          <small>由点选或上方 AI 自动生成，如需调整范围请在上方直接告诉 AI。</small>
+        </div>
+        <div className="cap-row">
+          内容过滤
+          <div className="actions flex">
+            <Select
+              aria-label="内容过滤方式"
+              style={{ width: 108 }}
+              value={filterOp}
+              options={[
+                { value: 'none', label: '不限制' },
+                { value: 'contains', label: '包含文字' },
+                { value: 'equals', label: '等于文字' },
+                { value: 'notContains', label: '排除文字' },
+              ]}
+              onChange={(op) =>
+                update({
+                  textFilter: op === 'none' ? null : { op: op as TextFilterOp, value: filterValue },
+                })
+              }
+            />
+            {filterOp !== 'none' && (
+              <Input
+                className="flex"
+                aria-label="过滤文本内容"
+                placeholder="输入页面中实际出现的文字，如 广告"
+                maxLength={256}
+                value={filterValue}
+                onChange={(e) =>
+                  update({
+                    textFilter: { op: filterOp as TextFilterOp, value: e.target.value },
+                  })
+                }
+              />
+            )}
+          </div>
+        </div>
+      </>
+    )
+  }
+
   const waitingForChoice = requiresCandidateChoice(draft)
-  const sameSelector = draft.css.trim() === fp.target.css[0]
-  const grid = sameSelector ? fp.target.layoutGroup : undefined
-  const popup = sameSelector && fp.target.popup
-  const take = sameSelector && draft.mode === 'many' && fp.target.take
+  const sameSelector = draft.css.trim() === fp.target?.css?.[0]
+  const grid = sameSelector ? fp.target?.layoutGroup : undefined
+  const popup = sameSelector && fp.target?.popup
+  const take = sameSelector && draft.mode === 'many' && fp.target?.take
 
   /** 切换候选方案，同时清除待确认标志（unconfirmedCss）并同步新候选的默认 CSS、模式、条件与位置。 */
   function selectCandidate(index: number, mode?: Mode) {
