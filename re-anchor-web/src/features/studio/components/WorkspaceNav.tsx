@@ -31,6 +31,7 @@ interface Props {
   signingOut: boolean
   logout: () => void
   onHome: () => void
+  homeBusy?: boolean
 }
 
 /**
@@ -42,7 +43,7 @@ interface Props {
  * @param props.logout 确认退出登录回调
  * @param props.onHome 点击左上角品牌标识返回起始页回调
  */
-export function Navigation({ name, signingOut, logout, onHome }: Props) {
+export function Navigation({ name, signingOut, logout, onHome, homeBusy }: Props) {
   const { workspace, busy, switchTo, activeDialog } = useStudio()
   const [confirm, showConfirm] = useState(false)
   const { message } = App.useApp()
@@ -56,7 +57,7 @@ export function Navigation({ name, signingOut, logout, onHome }: Props) {
         type="button"
         className="brand-home"
         aria-label="Re:Anchor 起始页"
-        disabled={busy || activeDialog}
+        disabled={(homeBusy ?? busy) || activeDialog}
         onClick={onHome}
       >
         <Logo />

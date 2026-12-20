@@ -50,7 +50,7 @@ export async function workbenchTest() {
     until(
       async () =>
         await run(`(()=>{
-    const el=document.querySelector('[data-testid="${id}"]')
+    const el=Array.from(document.querySelectorAll('[data-testid="${id}"]')).find(el=>el.offsetWidth)
     if(!el || el.disabled || el.getAttribute('aria-disabled')==='true' || !el.offsetWidth)return
     el.click()
     return true
@@ -190,14 +190,15 @@ export async function workbenchTest() {
     async function closedDevTools() {
       await until(
         async () =>
-          !win.contentView.children.some(
+          (!win.contentView.children.some(
             (child) =>
               child instanceof WebContentsView &&
               child.webContents.getURL().startsWith('devtools:'),
           ) &&
-          (await run(
-            "document.querySelector('[data-testid=devtools-toggle]')?.getAttribute('aria-pressed')==='false'",
-          )),
+            (await run(
+              "document.querySelector('[data-testid=devtools-toggle]')?.getAttribute('aria-pressed')==='false'",
+            ))) ||
+          undefined,
         8000,
         'DevTools 未释放原生视图',
       )
@@ -323,6 +324,159 @@ export async function workbenchTest() {
         9500,
         '没有看到本地验证结果',
       )
+    // 多 Tab 使用同一浏览环境但各自维护 DOM、采集草稿、AI 对话与原生 DevTools。
+    const tabsState = () =>
+      studio.dispatch('tabs.list', {}) as Promise<{
+        tabs: { id: string; url: string }[]
+        activeId?: string
+      }>
+    const activeTabId = (await tabsState()).activeId!
+    assert.ok(activeTabId)
+    const activeField = (testId: string) =>
+      run(
+        `Array.from(document.querySelectorAll('[data-testid="${testId}"]')).find(el=>el.offsetWidth)?.value`,
+      )
+    const activeProof = () =>
+      run(
+        "Array.from(document.querySelectorAll('[data-testid=proof]')).find(el=>el.offsetWidth)?.textContent",
+      )
+    const activeConversation = () =>
+      run(
+        "Array.from(document.querySelectorAll('.cap-messages')).find(el=>el.offsetWidth)?.textContent",
+      )
+    const selectTab = async (tabId: string) => {
+      await press('browser-tab-' + tabId)
+      await until(async () => (await tabsState()).activeId === tabId || undefined)
+      await until(() =>
+        run(
+          `document.querySelector('[data-testid="browser-tab-${tabId}"]')?.getAttribute('aria-selected')==='true'||undefined`,
+        ),
+      )
+    }
+    await press('pick')
+    await sleep(250)
+    await click({ wc: guest }, '[data-act="pending"]')
+    await until(async () => (await activeProof())?.includes('1 项') || undefined)
+    await ask('保留刚选中的待发货按钮')
+    await until(async () =>
+      run(
+        "Array.from(document.querySelectorAll('.cap-assistant')).some(el=>el.offsetWidth)||undefined",
+      ),
+    )
+    const nameA = await activeField('draft-name')
+    const conversationA = await activeConversation()
+    assert.ok(nameA && conversationA?.includes('待发货'))
+    await guest.executeJavaScript("localStorage.setItem('tab-regression','shared-session')")
+    await press('tab-new')
+    const tabB = await until(async () => {
+      const state = await tabsState()
+      return state.tabs.length === 2 && state.activeId !== activeTabId
+        ? state.tabs.find((tab) => tab.id === state.activeId)
+        : undefined
+    })
+    assert.equal(tabB.url, '')
+    await until(() =>
+      run("document.querySelector('[data-testid=start-page]')?.offsetWidth||undefined"),
+    )
+    await run(`(() => {
+      const input = document.querySelector('#start-address')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(site.origin + '/')})
+      input.dispatchEvent(new Event('input', {bubbles: true}))
+      return true
+    })()`)
+    await until(() =>
+      run(`(() => {
+        const button=document.querySelector('.start-address button[type=submit]')
+        if(button&&!button.disabled){button.click();return true}
+      })()`),
+    )
+    const viewB = await until(() =>
+      win.contentView.children.find(
+        (child): child is WebContentsView =>
+          child instanceof WebContentsView &&
+          child.webContents !== guest &&
+          child.getVisible() &&
+          child.webContents.getURL() === site.origin + '/',
+      ),
+    )
+    const guestB = viewB.webContents
+    await until(() => !guestB.isLoading() || undefined)
+    assert.equal(guest.isDestroyed(), false)
+    assert.equal(
+      await guestB.executeJavaScript("localStorage.getItem('tab-regression')"),
+      'shared-session',
+    )
+    assert.equal(await activeField('draft-name'), undefined)
+    await press('pick')
+    await sleep(250)
+    await click({ wc: guestB }, '[data-act="store"]')
+    await until(async () => (await activeProof())?.includes('1 项') || undefined)
+    const nameB = await activeField('draft-name')
+    const conversationB = await activeConversation()
+    assert.ok(nameB && nameA !== nameB)
+    await selectTab(activeTabId)
+    await until(
+      async () => (view.getVisible() && (await activeProof())?.includes('1 项')) || undefined,
+    )
+    assert.equal(await activeField('draft-name'), nameA)
+    assert.equal(await activeConversation(), conversationA)
+    await assert.rejects(studio.dispatch('capture.pick', { tabId: tabB.id }))
+    // 明确指定旧标签的清理命令允许完成，但不得清除当前活动页的草稿。
+    await studio.dispatch('capture.cancel', { tabId: tabB.id })
+    assert.equal(await activeField('draft-name'), nameA)
+    // 即使用户在一次 AI 请求等待期间切走再切回来，迟到响应也不能覆盖原草稿。
+    const fetchBeforeTabs = globalThis.fetch
+    let analysisStarted = false
+    let finishAnalysis!: (value: Response) => void
+    const pendingAnalysis = new Promise<Response>((resolve) => {
+      finishAnalysis = resolve
+    })
+    try {
+      globalThis.fetch = async (resource, init) => {
+        if (!String(resource).endsWith('/api/v1/analyze')) return fetchBeforeTabs(resource, init)
+        analysisStarted = true
+        return pendingAnalysis
+      }
+      await ask('迟到的 AI 响应测试')
+      await until(() => analysisStarted || undefined)
+      await selectTab(tabB.id)
+      assert.equal(await activeField('draft-name'), nameB)
+      await selectTab(activeTabId)
+      finishAnalysis(
+        Response.json({
+          status: 'ready',
+          selector: '[data-act="store"]',
+          name: '迟到结果',
+          reason: '迟到结果不应写入',
+          source: 'fixture',
+        }),
+      )
+      await sleep(500)
+      assert.equal(await activeField('draft-name'), nameA)
+      assert.ok(!(await activeConversation())?.includes('迟到结果不应写入'))
+    } finally {
+      finishAnalysis(Response.json({ status: 'clarify', reason: '测试结束', source: 'fixture' }))
+      globalThis.fetch = fetchBeforeTabs
+    }
+    await press('devtools-toggle')
+    await openedDevTools()
+    await selectTab(tabB.id)
+    await closedDevTools()
+    assert.equal(await activeField('draft-name'), nameB)
+    assert.equal(await activeConversation(), conversationB)
+    await selectTab(activeTabId)
+    await press('tab-close-' + tabB.id)
+    await press('tab-close-confirm')
+    await until(
+      async () => ((await tabsState()).tabs.length === 1 && guestB.isDestroyed()) || undefined,
+    )
+    assert.equal(await activeField('draft-name'), nameA)
+    await run(
+      "Array.from(document.querySelectorAll('button')).find(b=>b.offsetWidth&&b.textContent==='放弃草稿').click();true",
+    )
+    await until(async () => !(await activeField('draft-name')) || undefined)
+    await guest.executeJavaScript("localStorage.removeItem('tab-regression')")
+    console.log('多 Tab 同网址独立采集、AI 对话、清理路由与 DevTools 联动通过')
     // ── 阶段 2：网格卡片固定卡位点选、已屏蔽卡片共存扩大范围与参考卡位二次核验 ──
     const cardFixture = `<div id="workbench-card-fixture">
       <style>

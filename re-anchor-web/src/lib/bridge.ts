@@ -54,8 +54,19 @@ export const subscribe = (listener: (event: WireEvent) => void) => bridge!.subsc
  * @param method HTTP 方法，默认 GET
  * @param body 可选请求体，undefined 时不透传该字段
  */
-export const api = <T = void>(path: string, method = 'GET', body?: unknown) =>
-  invoke<T>('api', { path, method, ...(body === undefined ? {} : { body }) })
+export const api = <T = void>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  tabId?: string,
+  activation?: number,
+) =>
+  invoke<T>('api', {
+    path,
+    method,
+    ...(body === undefined ? {} : { body }),
+    ...(tabId !== undefined && { tabId, ...(activation !== undefined && { activation }) }),
+  })
 
 /**
  * 将原生内置浏览器视图（WebContentsView）尺寸归零并隐藏。
@@ -87,6 +98,11 @@ export function fault(error: unknown) {
  * 关闭并清理当前网页上的预览屏蔽效果与高亮标记。
  * 使用 allSettled 确保即使其中一项失败也会尽量完成另一项清理。
  */
-export async function stopPreview() {
-  await Promise.allSettled([invoke('matcher.block', { enabled: false }), invoke('matcher.clear')])
+export async function stopPreview(tabId?: string, activation?: number) {
+  const scope =
+    tabId === undefined ? {} : { tabId, ...(activation !== undefined && { activation }) }
+  await Promise.allSettled([
+    invoke('matcher.block', { enabled: false, ...scope }),
+    tabId === undefined ? invoke('matcher.clear') : invoke('matcher.clear', scope),
+  ])
 }

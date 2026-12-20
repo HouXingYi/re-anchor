@@ -4,7 +4,7 @@
  */
 
 import type { Evidence, FP, Mask, Snapshot } from '../../../lib/contracts'
-import { invoke } from '../../../lib/bridge'
+import { tabInvoke } from './scope'
 import { canPublish, recheckEvidence } from '../model/evidence'
 
 /**
@@ -51,9 +51,9 @@ export function reason(report: Evidence) {
  *
  * @param fingerprint 待预览元素指纹
  */
-export async function preview(fingerprint: FP) {
-  await invoke('matcher.clear')
-  const evidence = await invoke<Evidence>('matcher.preview', { fingerprint })
+export async function preview(fingerprint: FP, tabId?: string, activation?: number) {
+  await tabInvoke(tabId, 'matcher.clear', undefined, activation)
+  const evidence = await tabInvoke<Evidence>(tabId, 'matcher.preview', { fingerprint }, activation)
   if (!canPublish(evidence)) throw Error(reason(evidence))
   return evidence
 }
@@ -65,14 +65,20 @@ export async function preview(fingerprint: FP) {
  * @param mode 屏蔽方式（overlay / blur / transparent）
  * @param enabled true 开启屏蔽预览，false 退出屏蔽预览
  */
-export async function tryMask(fingerprint: FP, mode: Mask, enabled: boolean) {
-  if (!enabled) return preview(fingerprint)
-  await invoke('matcher.block', { fingerprint, enabled, mode })
+export async function tryMask(
+  fingerprint: FP,
+  mode: Mask,
+  enabled: boolean,
+  tabId?: string,
+  activation?: number,
+) {
+  if (!enabled) return preview(fingerprint, tabId, activation)
+  await tabInvoke(tabId, 'matcher.block', { fingerprint, enabled, mode }, activation)
 }
 
 /** 触发桌面扩展采集当前目标的冻结 DOM 与视口/裁剪图快照。 */
-export const captureSnapshot = (fingerprint: FP) =>
-  invoke<Snapshot>('capture.snapshot', { fingerprint })
+export const captureSnapshot = (fingerprint: FP, tabId?: string, activation?: number) =>
+  tabInvoke<Snapshot>(tabId, 'capture.snapshot', { fingerprint }, activation)
 
 /**
  * 执行单目标的「先关闭遮罩 -> 复核证据一致性 -> 采集快照 -> 校验数量与网址」安全快照流程。
@@ -81,10 +87,17 @@ export const captureSnapshot = (fingerprint: FP) =>
  * @param proof 先前确认过的预览证据
  * @param url 期望所在的当前网址
  */
-export async function confirmedSnapshot(fingerprint: FP, proof: Evidence, url: string) {
-  await invoke('matcher.block', { enabled: false })
-  if (!(await recheckEvidence(fingerprint, proof))) throw Error('目标已变化，请重新高亮预览。')
-  const snapshot = await captureSnapshot(fingerprint)
+export async function confirmedSnapshot(
+  fingerprint: FP,
+  proof: Evidence,
+  url: string,
+  tabId?: string,
+  activation?: number,
+) {
+  await tabInvoke(tabId, 'matcher.block', { enabled: false }, activation)
+  if (!(await recheckEvidence(fingerprint, proof, tabId, activation)))
+    throw Error('目标已变化，请重新高亮预览。')
+  const snapshot = await captureSnapshot(fingerprint, tabId, activation)
   if (!snapshot.expected?.length || snapshot.expected.length !== proof.count)
     throw Error('快照与高亮数量不一致，请重新预览。')
   if (snapshot.url !== url) throw Error('当前网址与点选时不同。请回到目标网页重新预览。')

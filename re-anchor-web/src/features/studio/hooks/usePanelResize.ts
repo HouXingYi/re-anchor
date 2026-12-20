@@ -45,6 +45,8 @@ function saveWidth(width: number) {
 type FrozenImages = { page?: string; devtools?: string }
 type Drag = {
   token: string
+  tabId?: string
+  activation?: number
   pointer: number
   element: HTMLDivElement
   startX: number
@@ -62,11 +64,14 @@ export function usePanelResize(
   pageRef: RefObject<HTMLDivElement>,
   devtoolsRef: RefObject<HTMLDivElement>,
   report: (error: unknown) => void,
+  tabId?: string,
+  activation?: number,
 ) {
   const [preferred, setPreferred] = useState(readWidth)
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
   const width = clampWidth(preferred, windowWidth)
   const [dragging, setDragging] = useState(false)
+  const [draggingTab, setDraggingTab] = useState<string>()
   const [images, setImages] = useState<FrozenImages>({})
   const current = useRef<Drag>()
   const alive = useRef(true)
@@ -97,6 +102,8 @@ export function usePanelResize(
       const payload = {
         active: false,
         token: drag.token,
+        ...(drag.tabId !== undefined && { tabId: drag.tabId }),
+        ...(drag.activation !== undefined && { activation: drag.activation }),
         ...(commit && {
           page: nativeBounds(pageRef.current),
           ...(devtoolsRef.current && { devtools: nativeBounds(devtoolsRef.current) }),
@@ -109,6 +116,7 @@ export function usePanelResize(
         .finally(() => {
           if (alive.current && !current.current) {
             setDragging(false)
+            setDraggingTab(undefined)
             setImages({})
           }
         })
@@ -117,8 +125,13 @@ export function usePanelResize(
   )
 
   useLayoutEffect(() => {
-    if (!enabled) finish(false)
-  }, [enabled, finish])
+    if (
+      !enabled ||
+      (current.current &&
+        (current.current.tabId !== tabId || current.current.activation !== activation))
+    )
+      finish(false)
+  }, [enabled, finish, tabId, activation])
 
   useEffect(() => {
     alive.current = true
@@ -143,6 +156,8 @@ export function usePanelResize(
     event.preventDefault()
     const drag: Drag = {
       token: crypto.randomUUID(),
+      tabId,
+      activation,
       pointer: event.pointerId,
       element: event.currentTarget,
       startX: event.clientX,
@@ -152,8 +167,14 @@ export function usePanelResize(
     drag.element.setPointerCapture(drag.pointer)
     current.current = drag
     setDragging(true)
+    setDraggingTab(tabId)
     setImages({})
-    void invoke<FrozenImages>('view.freeze', { active: true, token: drag.token })
+    void invoke<FrozenImages>('view.freeze', {
+      active: true,
+      token: drag.token,
+      ...(tabId !== undefined && { tabId }),
+      ...(activation !== undefined && { activation }),
+    })
       .then((result) => {
         if (current.current === drag) setImages(result ?? {})
       })
@@ -204,8 +225,8 @@ export function usePanelResize(
 
   return {
     width,
-    dragging,
-    images,
+    dragging: dragging && draggingTab === tabId,
+    images: draggingTab === tabId ? images : {},
     resizer: {
       role: 'separator',
       'aria-orientation': 'vertical' as const,

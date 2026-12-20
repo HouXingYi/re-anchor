@@ -61,4 +61,24 @@ describe('桌面桥协议', () => {
       body: fields,
     })
   })
+  it('后台标签的预览清理只发送到原标签', async () => {
+    const { client, request } = await host([])
+    await client.stopPreview('tab-a', 3)
+    expect(request.mock.calls).toEqual([
+      ['matcher.block', { enabled: false, tabId: 'tab-a', activation: 3 }],
+      ['matcher.clear', { tabId: 'tab-a', activation: 3 }],
+    ])
+  })
+  it('采集发布携带标签和激活代次，但不改变后端业务数据', async () => {
+    const { client, request } = await host([{}])
+    const batch = { targets: ['draft'] }
+    await client.api('/captures', 'POST', batch, 'tab-a', 3)
+    expect(request).toHaveBeenCalledExactlyOnceWith('api', {
+      path: '/captures',
+      method: 'POST',
+      body: batch,
+      tabId: 'tab-a',
+      activation: 3,
+    })
+  })
 })

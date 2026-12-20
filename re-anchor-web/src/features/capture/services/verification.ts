@@ -3,15 +3,16 @@
  * 在界面/业务链路中的位置：位于 src/features/capture/services/，是连接 AI/手动草稿、内置网页高亮预览及原子提交（publish.ts）的核心验证中枢。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { dequal } from 'dequal/lite'
-import { invoke, fault, stopPreview } from '../../../lib/bridge'
+import { fault, stopPreview } from '../../../lib/bridge'
 import type { FP, Evidence, Snapshot } from '../../../lib/contracts'
 import { useWire } from '../../../shared/hooks/useStudio'
 import { toTarget, type Entry } from '../model/board'
 import { canPublish, sameEvidence } from '../model/evidence'
 import { draftProblem } from '../model/plan'
 import { captureSnapshot, reason } from './preview'
+import { tabInvoke } from './scope'
 
 /** 扩展侧在实时匹配证据中附带的文档作用域节点引用数组，用于判断同数匹配是否指向同一批 DOM 节点。 */
 type LiveEvidence = Evidence & { targets?: unknown[] }
@@ -20,13 +21,23 @@ type LiveEvidence = Evidence & { targets?: unknown[] }
  * 批量或单条调用扩展匹配接口，对当前网页执行实时定位高亮。
  * 单目标走 matcher.preview，多目标走 matcher.previewGroup 并校验返回数量一致。
  */
-async function highlight(fingerprints: FP[]) {
+async function highlight(fingerprints: FP[], tabId?: string, activation?: number) {
   if (!fingerprints.length) return []
   if (fingerprints.length === 1)
-    return [await invoke<LiveEvidence>('matcher.preview', { fingerprint: fingerprints[0] })]
-  const { results } = await invoke<{ results: LiveEvidence[] }>('matcher.previewGroup', {
-    fingerprints,
-  })
+    return [
+      await tabInvoke<LiveEvidence>(
+        tabId,
+        'matcher.preview',
+        { fingerprint: fingerprints[0] },
+        activation,
+      ),
+    ]
+  const { results } = await tabInvoke<{ results: LiveEvidence[] }>(
+    tabId,
+    'matcher.previewGroup',
+    { fingerprints },
+    activation,
+  )
   if (results.length !== fingerprints.length) throw Error('部分目标没有返回结果，请重新检查。')
   return results
 }
@@ -60,9 +71,20 @@ const reopenPopup = '请重新悬停展开面板，并点选要屏蔽的范围�
  * @param evidenceId 点选浮层时宿主签发的证据句柄 ID
  * @param url 当前页面完整网址
  */
-export async function openedEvidence(fingerprint: FP, evidenceId: string | undefined, url: string) {
+export async function openedEvidence(
+  fingerprint: FP,
+  evidenceId: string | undefined,
+  url: string,
+  tabId?: string,
+  activation?: number,
+) {
   if (!evidenceId) throw Error(reopenPopup)
-  const opened = await invoke<OpenedEvidence>('capture.attested', { fingerprint, evidenceId })
+  const opened = await tabInvoke<OpenedEvidence>(
+    tabId,
+    'capture.attested',
+    { fingerprint, evidenceId },
+    activation,
+  )
   if (
     !canPublish(opened?.report) ||
     opened.report.count !== 1 ||
@@ -121,8 +143,11 @@ export async function verifyDraftPreview(
   targets: Entry[],
   url: string,
   isActive: () => boolean = () => true,
+  tabId?: string,
+  activation?: number,
 ): Promise<Result | undefined> {
   try {
+    if (!isActive()) return
     const invalid = targets.findIndex((entry) => draftProblem(entry.fields))
     if (invalid >= 0)
       return { problem: label(targets, invalid) + draftProblem(targets[invalid].fields) }
@@ -133,15 +158,23 @@ export async function verifyDraftPreview(
     const proofs: Record<number, OpenedEvidence> = {}
     for (const [index, fingerprint] of fingerprints.entries()) {
       if (!fingerprint.target?.popup) continue
+      if (!isActive()) return
       try {
-        proofs[index] = await openedEvidence(fingerprint, evidenceIds[index], url)
+        proofs[index] = await openedEvidence(
+          fingerprint,
+          evidenceIds[index],
+          url,
+          tabId,
+          activation,
+        )
       } catch (error) {
         return popupInvalid(index, targets, error)
       }
     }
     if (!isActive()) return
     // 即便悬浮面板此刻已收起，也需要向扩展下发预览以挂接观察器，从而在用户重新展开时即时响应
-    const reports = await highlight(fingerprints)
+    const reports = await highlight(fingerprints, tabId, activation)
+    if (!isActive()) return
     for (const [index, fingerprint] of fingerprints.entries()) {
       let proof = proofs[index]
       if (!proof) continue
@@ -157,7 +190,7 @@ export async function verifyDraftPreview(
         if (!proof.visible || !sameTarget(proof)) {
           if (!isActive()) return
           try {
-            proof = await openedEvidence(fingerprint, evidenceIds[index], url)
+            proof = await openedEvidence(fingerprint, evidenceIds[index], url, tabId, activation)
           } catch (error) {
             return popupInvalid(index, targets, error)
           }
@@ -174,6 +207,7 @@ export async function verifyDraftPreview(
       failed >= 0 &&
       fingerprints[failed].schemaVersion === 2 &&
       failedReport?.reasonCode === 'ZERO_MATCH'
+    if (!isActive()) return
     return {
       check: { fingerprints, reports, evidenceIds },
       popups,
@@ -191,6 +225,7 @@ export async function verifyDraftPreview(
               : reason(failedReport!)),
     }
   } catch (error) {
+    if (!isActive()) return
     return { problem: fault(error), bridgeError: true }
   }
 }
@@ -201,7 +236,10 @@ type VerificationSession = {
   popupOnly: boolean
   refresh: () => void
   result?: Result
+  masked?: boolean
 }
+
+type MaskIntent = { targets: Entry[]; url: string; version: number; index: number }
 
 /**
  * 驱动采集草稿在当前网页上自动防抖验证、监听 DOM 变更重验与切换「预览屏蔽」效果的自定义 Hook。
@@ -216,20 +254,47 @@ type VerificationSession = {
  * @param url 当前网页网址
  * @param paused 是否暂停预览（如页面加载中、点选中或隐藏面板时）
  */
-export function useVerification(targets: Entry[], url: string, paused: boolean) {
+export function useVerification(
+  targets: Entry[],
+  url: string,
+  paused: boolean,
+  tabId?: string,
+  suspended = false,
+  activation?: number,
+) {
   const [version, refresh] = useState(0)
   const [maskToken, showMask] = useState<object>()
   const [state, set] = useState<{ token: object; result: Result }>()
-  const token = useMemo(() => ({ targets, url, paused, version }), [targets, url, paused, version])
+  const token = useMemo(
+    () => ({ targets, url, paused, version, activation }),
+    [targets, url, paused, version, activation],
+  )
   const active = useRef<VerificationSession>()
+  const latestToken = useRef(token)
+  const maskIntent = useRef<MaskIntent>()
   const result = token === state?.token ? state.result : undefined
   const masked = maskToken === token && !hasInvalidPopup(result)
   const retry = () => refresh((n) => n + 1)
 
+  // 后台标签清除实际遮罩但保留用户的预览意图，回切并重新核验后再恢复。
+  // 草稿、文档或普通面板切换发生变化时，仍按原来规则作废遮罩。
+  useLayoutEffect(() => {
+    latestToken.current = token
+    const intent = maskIntent.current
+    if (
+      intent &&
+      (intent.targets !== targets ||
+        intent.url !== url ||
+        intent.version !== version ||
+        (paused && !suspended))
+    )
+      maskIntent.current = undefined
+  }, [token, targets, url, version, paused, suspended])
+
   // 监听扩展推送的页面变化事件：纯浮层会话在原 token 内原地刷新以保持已开启的屏蔽预览，普通目标则递增版本号重跑
   useWire('matcher.stale', () => {
     const session = active.current
-    if (session?.token !== token) return
+    if (session?.token !== token || paused) return
     if (session.popupOnly) session.refresh()
     else retry()
   })
@@ -248,21 +313,48 @@ export function useVerification(targets: Entry[], url: string, paused: boolean) 
         if (!running) void check()
       },
     }
+    const isActive = () => !cancelled && latestToken.current === token
     // 串行重验循环：避免高频 DOM 变更并发发出多个 preview RPC 导致返回乱序
     async function check() {
       running = true
-      while (requested && !cancelled) {
+      while (requested && isActive()) {
         requested = false
-        const next = await verifyDraftPreview(targets, url, () => !cancelled)
-        if (cancelled || !next) break
+        const next = await verifyDraftPreview(targets, url, isActive, tabId, activation)
+        if (!isActive() || !next) break
         const invalid = hasInvalidPopup(next)
         // 若本轮耗时期间又有新的刷新请求到来（且当前未发生浮层硬失效），直接丢弃中间态继续跑最新一轮
         if (requested && !invalid) continue
         session.result = next
+        const intent = maskIntent.current
+        if (next.check && !next.problem && intent && !session.masked) {
+          try {
+            await tabInvoke(
+              tabId,
+              'matcher.block',
+              {
+                enabled: true,
+                fingerprint: next.check.fingerprints[intent.index],
+                mode: targets[intent.index].mask,
+              },
+              activation,
+            )
+            if (!isActive()) break
+            if (maskIntent.current === intent) {
+              session.masked = true
+              showMask(token)
+            }
+          } catch {
+            if (!isActive()) break
+            maskIntent.current = undefined
+            showMask(undefined)
+          }
+        }
         set({ token, result: next })
         if (invalid || (session.popupOnly && next.bridgeError)) {
+          maskIntent.current = undefined
+          session.masked = false
           showMask(undefined)
-          await stopPreview()
+          await stopPreview(tabId, activation)
           if (invalid) break
         }
       }
@@ -274,9 +366,9 @@ export function useVerification(targets: Entry[], url: string, paused: boolean) 
       cancelled = true
       if (active.current === session) active.current = undefined
       clearTimeout(timer)
-      void stopPreview()
+      void stopPreview(tabId, activation)
     }
-  }, [token, paused, targets, url])
+  }, [token, paused, targets, url, tabId, activation])
 
   const valid = result?.check && !result.problem ? result.check : undefined
   const count = valid?.reports.reduce((sum, t) => sum + t.count, 0)
@@ -284,21 +376,43 @@ export function useVerification(targets: Entry[], url: string, paused: boolean) 
   /** 在「高亮预览」与「实际屏蔽效果预览（遮罩/模糊/透明）」之间切换。 */
   async function toggle(index: number) {
     const session = active.current
-    if (!valid || session?.token !== token || valid !== session.result?.check) return
+    if (
+      paused ||
+      !valid ||
+      session?.token !== token ||
+      latestToken.current !== token ||
+      valid !== session.result?.check
+    )
+      return
     if (masked) {
+      maskIntent.current = undefined
+      session.masked = false
       if (session.popupOnly) {
-        await invoke('matcher.block', { enabled: false })
-        if (active.current === session) showMask(undefined)
+        await tabInvoke(tabId, 'matcher.block', { enabled: false }, activation)
+        if (active.current === session && latestToken.current === token) showMask(undefined)
       } else retry()
       return
     }
-    await invoke('matcher.block', {
-      enabled: true,
-      fingerprint: valid.fingerprints[index],
-      mode: targets[index].mask,
-    })
-    if (active.current === session && session.result?.check && !session.result.problem)
+    await tabInvoke(
+      tabId,
+      'matcher.block',
+      {
+        enabled: true,
+        fingerprint: valid.fingerprints[index],
+        mode: targets[index].mask,
+      },
+      activation,
+    )
+    if (
+      active.current === session &&
+      latestToken.current === token &&
+      session.result?.check &&
+      !session.result.problem
+    ) {
+      maskIntent.current = { targets, url, version, index }
+      session.masked = true
       showMask(token)
+    }
   }
   return {
     valid,
@@ -323,9 +437,25 @@ const changed = '页面内容已变化。请检查更新后的高亮，再确认
 /**
  * 对所有静态 DOM 目标重新发起整组高亮查询，并逐项断言文档版本、证据内容及命中节点列表未发生变化。
  */
-async function assertSameMatches(check: Check, fail: FailedTarget) {
+function ensureCurrent(isCurrent: () => boolean) {
+  if (!isCurrent()) throw Error('页面已切换，本次草稿未提交。')
+}
+
+async function assertSameMatches(
+  check: Check,
+  fail: FailedTarget,
+  tabId: string | undefined,
+  isCurrent: () => boolean,
+  activation?: number,
+) {
+  ensureCurrent(isCurrent)
   const indices = staticIndices(check.fingerprints)
-  const current = await highlight(indices.map((i) => check.fingerprints[i]))
+  const current = await highlight(
+    indices.map((i) => check.fingerprints[i]),
+    tabId,
+    activation,
+  )
+  ensureCurrent(isCurrent)
   current.forEach((report, order) => {
     const i = indices[order]
     const before = check.reports[i]
@@ -342,16 +472,25 @@ async function assertSameMatches(check: Check, fail: FailedTarget) {
  * 依次采集静态目标实时快照与悬浮目标展开态认证快照，并在全部采集完成后再次执行整组命中复核，
  * 确保采集耗时期间页面未发生 DOM 漂移或同数节点替换。
  */
-async function checkedSnapshots(check: Check, url: string, fail: FailedTarget) {
+async function checkedSnapshots(
+  check: Check,
+  url: string,
+  fail: FailedTarget,
+  tabId: string | undefined,
+  isCurrent: () => boolean,
+  activation?: number,
+) {
   const snapshots: Snapshot[] = []
   for (const [i, fingerprint] of check.fingerprints.entries()) {
     if (fingerprint.target?.popup) continue
+    ensureCurrent(isCurrent)
     let snapshot: Snapshot
     try {
-      snapshot = await captureSnapshot(fingerprint)
+      snapshot = await captureSnapshot(fingerprint, tabId, activation)
     } catch (error) {
       fail(i, fault(error))
     }
+    ensureCurrent(isCurrent)
     if (snapshot.url !== url || snapshot.expected?.length !== check.reports[i].count)
       fail(i, '快照与高亮结果不一致。请检查页面是否已变化。')
     snapshots[i] = snapshot
@@ -359,13 +498,16 @@ async function checkedSnapshots(check: Check, url: string, fail: FailedTarget) {
   // 悬浮面板快照取自展开瞬间由扩展签发的认证现场，收起状态无需重新触发实时高亮
   for (const [i, fingerprint] of check.fingerprints.entries()) {
     if (!fingerprint.target?.popup) continue
+    ensureCurrent(isCurrent)
     try {
-      snapshots[i] = (await openedEvidence(fingerprint, check.evidenceIds?.[i], url)).snapshot
+      snapshots[i] = (
+        await openedEvidence(fingerprint, check.evidenceIds?.[i], url, tabId, activation)
+      ).snapshot
     } catch (error) {
       fail(i, fault(error))
     }
   }
-  await assertSameMatches(check, fail)
+  await assertSameMatches(check, fail, tabId, isCurrent, activation)
   return snapshots
 }
 
@@ -379,7 +521,14 @@ async function checkedSnapshots(check: Check, url: string, fail: FailedTarget) {
  * @param shown 直接保存时传入的当前高亮核验快照
  * @returns 与 targets 一一对应的已核验 Snapshot 数组
  */
-export async function verifiedSelectionSnapshots(targets: Entry[], url: string, shown?: Check) {
+export async function verifiedSelectionSnapshots(
+  targets: Entry[],
+  url: string,
+  shown?: Check,
+  tabId?: string,
+  isCurrent: () => boolean = () => true,
+  activation?: number,
+) {
   if (!targets.length || targets.length > 32) throw Error('请选择 1 到 32 个目标再保存。')
   const fail: FailedTarget = (i, detail) => {
     throw new TargetVerificationError(i, detail, targets[i].name.trim() || '目标 ' + (i + 1))
@@ -390,14 +539,21 @@ export async function verifiedSelectionSnapshots(targets: Entry[], url: string, 
     return toTarget(entry).fingerprint
   })
   // 采集快照前必须先关闭预览遮罩，防止把工作台自身注入的遮罩层拍进快照
-  await invoke('matcher.block', { enabled: false })
+  ensureCurrent(isCurrent)
+  await tabInvoke(tabId, 'matcher.block', { enabled: false }, activation)
+  ensureCurrent(isCurrent)
   if (shown) {
     if (!dequal(shown.fingerprints, fingerprints)) fail(0, changed)
-    await assertSameMatches(shown, fail)
-    return checkedSnapshots(shown, url, fail)
+    await assertSameMatches(shown, fail, tabId, isCurrent, activation)
+    return checkedSnapshots(shown, url, fail, tabId, isCurrent, activation)
   }
   const indices = staticIndices(fingerprints)
-  const current = await highlight(indices.map((i) => fingerprints[i]))
+  const current = await highlight(
+    indices.map((i) => fingerprints[i]),
+    tabId,
+    activation,
+  )
+  ensureCurrent(isCurrent)
   const reports: LiveEvidence[] = []
   current.forEach((report, order) => {
     const index = indices[order]
@@ -408,5 +564,8 @@ export async function verifiedSelectionSnapshots(targets: Entry[], url: string, 
     { fingerprints, reports, evidenceIds: targets.map((entry) => entry.pick.evidenceId) },
     url,
     fail,
+    tabId,
+    isCurrent,
+    activation,
   )
 }

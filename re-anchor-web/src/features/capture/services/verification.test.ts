@@ -99,6 +99,21 @@ describe('悬浮目标的高亮和已采集证据分别核验', () => {
     ])
   })
 
+  it('同一网址的浮层核验只访问发起采集的标签，切换后不追加高亮', async () => {
+    let active = true
+    call.mockImplementationOnce(async () => {
+      active = false
+      return attested(true)
+    })
+    expect(await verifyDraftPreview([popup], url, () => active, 'tab-a')).toBeUndefined()
+    expect(call.mock.calls).toEqual([
+      [
+        'capture.attested',
+        { fingerprint: toTarget(popup).fingerprint, evidenceId: 'popup', tabId: 'tab-a' },
+      ],
+    ])
+  })
+
   it('同数量但不同浮层对象使证据失效，并要求重新点选', async () => {
     call
       .mockResolvedValueOnce(attested(true))
@@ -127,6 +142,19 @@ describe('提交前后校验整组命中', () => {
       'matcher.previewGroup',
     ])
     expect(call.mock.calls[3][1]).toEqual({ fingerprint: toTarget(entries[1]).fingerprint })
+  })
+  it('同一网址的批量采集所有命令都携带独立标签 ID', async () => {
+    call.mockImplementation(async (method) =>
+      method === 'capture.snapshot' ? snapshot : { results: reports },
+    )
+    expect(await verifiedSelectionSnapshots(entries, url, undefined, 'tab-a')).toEqual([
+      snapshot,
+      snapshot,
+    ])
+    expect(call.mock.calls).toHaveLength(5)
+    expect(
+      call.mock.calls.every(([, payload]) => (payload as { tabId: string }).tabId === 'tab-a'),
+    ).toBe(true)
   })
   it('最后一项同数错配导致整体失败', async () => {
     call

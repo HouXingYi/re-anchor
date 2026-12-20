@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { Route } from '../../../contracts/relay'
 import type { CaptureAttestation, FP } from '../../../contracts/policy'
 import { address, Emit, Input, until, sleep } from '../shared/common'
-import { installNavigation } from './navigation'
+import { installNavigation, type Link } from './navigation'
 import { cropArea, type ActiveTarget } from '../app/policies'
 import { BrowserProfile, log, sandbox } from './profile'
 
@@ -48,6 +48,7 @@ export class Page {
   /** 最近一次已下发给扩展的策略签名（`"<documentEpoch> <url>"`），用于去重避免重复应用。 */
   private applied = ''
   private generation = 0
+  private closed = false
 
   /** 快捷获取底层 `WebContents` 对象。 */
   get wc() {
@@ -67,14 +68,19 @@ export class Page {
   constructor(
     readonly profile: BrowserProfile,
     private emit: Emit,
+    openTab?: (link: Link) => Promise<void>,
   ) {
-    profile.attach(this)
     this.view = new WebContentsView({
       webPreferences: {
         ...sandbox,
         session: profile.session,
         backgroundThrottling: false,
       },
+    })
+    profile.attach(this)
+    this.wc.once('destroyed', () => {
+      this.closed = true
+      profile.detach(this)
     })
     // 安装导航与弹窗守卫：点选采集期间、视图隐藏或未挂载到任何窗口时禁止自动跟随新标签。
     installNavigation(this.wc, {
@@ -84,6 +90,7 @@ export class Page {
         BrowserWindow.getAllWindows().some((window) =>
           window.contentView.children.includes(this.view),
         ),
+      openTab,
     })
     // 阻止客体网页通过 beforeunload 阻塞关闭或跳转。
     this.wc.on('will-prevent-unload', (e) => e.preventDefault())
@@ -147,18 +154,20 @@ export class Page {
    * @param url 目标 HTTP/HTTPS 网页地址。
    * @throws URL 非法、导航失败（排除被后续跳转打断的 `ERR_ABORTED`）或 9 秒内扩展未连接时抛出错误。
    */
-  async navigate(url: string) {
+  async navigate(url: string, referrer?: Link['referrer']) {
     const previousEpoch = this.main?.documentEpoch
     const oldUrl = this.wc.getURL().split('#')[0]
     const target = address(url)
-    await this.wc.loadURL(target).catch((error) => {
-      if (error.code !== 'ERR_ABORTED') throw error
-    })
+    await this.wc
+      .loadURL(target, referrer ? { httpReferrer: referrer } : undefined)
+      .catch((error) => {
+        if (error.code !== 'ERR_ABORTED') throw error
+      })
     // 等待扩展内容脚本对目标文档完成新代次（documentEpoch）握手；若仅为同文档 hash 变更则允许沿用当前代次。
     await until(
       () => {
         const route = this.main
-        const sameDocument = oldUrl === url.split('#')[0]
+        const sameDocument = oldUrl === target.split('#')[0]
         if (route && (sameDocument || route.documentEpoch !== previousEpoch)) return route
       },
       9000,
@@ -357,6 +366,8 @@ export class Page {
 
   /** 从所属浏览器环境解绑并关闭底层 `WebContents`。 */
   close() {
+    if (this.closed) return
+    this.closed = true
     this.profile.detach(this)
     if (!this.wc.isDestroyed()) this.wc.close()
   }

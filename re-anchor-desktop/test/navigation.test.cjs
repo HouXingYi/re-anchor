@@ -22,10 +22,10 @@ const { installNavigation } = require('../dist/browser/navigation')
  * 构造安装了导航守卫的模拟 `WebContents` 测试夹具，便于同步触发鼠标/键盘与 `setWindowOpenHandler`。
  * @returns 包含模拟 `contents`、记录跳转轨迹的 `visits` 以及 `click`/`open` 快捷触发器的对象。
  */
-function browser() {
+function browser(openTab) {
   const contents = new EventEmitter()
   const visits = []
-  const policy = { active: true, followed() {}, blocked() {}, canFollow: () => policy.active }
+  const policy = { active: true, openTab, canFollow: () => policy.active }
   const target = 'https://example.test/videos/1'
   const referrer = { url: 'https://example.test/', policy: 'strict-origin-when-cross-origin' }
   contents.getURL = () => referrer.url
@@ -61,6 +61,20 @@ test('新窗口请求只消耗一次本机输入，保留原站点的引用策�
   open({ url: 'https://example.test/unwanted' })
   await nextTurn()
   assert.deepEqual(visits, [{ url: target, options: { httpReferrer: referrer } }])
+})
+
+test('工作台有标签页宿主时，真实点击打开新标签并保留原网页', async () => {
+  const tabs = []
+  const { visits, referrer, target, click, open } = browser(async (link) => tabs.push(link))
+  open()
+  click()
+  open({ frameName: '_blank' })
+  open({ url: 'https://example.test/unwanted' })
+  click()
+  open({ disposition: 'new-window' })
+  await nextTurn()
+  assert.deepEqual(tabs, [{ url: target, referrer }])
+  assert.deepEqual(visits, [])
 })
 
 test('阻止非网页地址、凭据、弹窗、表单和后台页，拒绝后不能重用同次点击', async () => {

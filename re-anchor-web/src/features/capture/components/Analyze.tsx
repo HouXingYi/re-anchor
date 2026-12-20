@@ -19,12 +19,13 @@ import type {
   SelectorAssistResult,
   TextFilter,
 } from '../../../lib/contracts'
-import { invoke, fault } from '../../../lib/bridge'
+import { fault } from '../../../lib/bridge'
 import { Mode } from '../../../shared/components/Primitives'
 import { useStudio } from '../../../shared/hooks/useStudio'
 import { testPattern } from '../../../shared/utils/rules'
 import { changeEntry, pickedEntry, toTarget, type Board } from '../model/board'
 import { useVerification } from '../services/verification'
+import { tabInvoke } from '../services/scope'
 
 /** 发送给后端的标准化对话历史条目。 */
 type Message = { role: 'user' | 'assistant'; content: string }
@@ -37,7 +38,7 @@ type Reply = Message & {
 }
 
 /** 单轮在途 AI 请求凭证，用于防止切页或取消后脏回写。 */
-type Turn = { before: Board; url: string; traceId?: string }
+type Turn = { before: Board; url: string; intent: string; activation?: number; traceId?: string }
 
 /** 格式化文本内容过滤的可读标签。 */
 function formatFilter(filter: TextFilter) {
@@ -114,18 +115,29 @@ export function useAssistant(
   apply: (next: Board) => void,
   paused: boolean,
   picking: boolean,
+  suspended = false,
 ) {
+  const { tabId, tabActivation } = useStudio()
   const [input, write] = useState('')
   const [messages, setMessages] = useState<Reply[]>([])
   const [thinking, setThinking] = useState(false)
   const current = useRef<Turn>()
 
-  const verification = useVerification(board.targets, url, paused || picking)
+  const verification = useVerification(
+    board.targets,
+    url,
+    paused || picking,
+    tabId,
+    suspended && !picking,
+    tabActivation,
+  )
 
   function cancel() {
-    if (!current.current) return
+    const turn = current.current
+    if (!turn) return
     current.current = undefined
     setThinking(false)
+    write((value) => value || turn.intent)
     setMessages((old) => [...old, { role: 'assistant', content: '已停止分析，保留原配置。' }])
   }
 
@@ -140,7 +152,8 @@ export function useAssistant(
   useLayoutEffect(() => {
     const turn = current.current
     if (!turn) return
-    if (paused || turn.url !== url || turn.before !== board) cancel()
+    if (paused || turn.url !== url || turn.before !== board || turn.activation !== tabActivation)
+      cancel()
   })
 
   /** 发起单轮 AI CSS 选择器生成或改写请求（无暗箱重试）。 */
@@ -171,14 +184,19 @@ export function useAssistant(
       })),
     }
 
-    const turn: Turn = { before: board, url }
+    const turn: Turn = { before: board, url, intent, activation: tabActivation }
     current.current = turn
     write('')
     setThinking(true)
     setMessages((old) => [...old, { role: 'user', content: intent }])
 
     try {
-      const result = await invoke<SelectorAssistResult>('selector.assist', request)
+      const result = await tabInvoke<SelectorAssistResult>(
+        tabId,
+        'selector.assist',
+        request,
+        tabActivation,
+      )
       if (current.current !== turn) return
       current.current = undefined
       setThinking(false)

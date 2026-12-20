@@ -22,6 +22,9 @@
   height: 100%;
   background: var(--paper);
 }
+.studio.has-tabs {
+  grid-template-rows: 60px 42px minmax(0, 1fr);
+}
 .nav {
   display: flex;
   align-items: center;
@@ -82,6 +85,96 @@
 }
 .toolbar svg {
   color: #607189;
+}
+
+/* === 多标签浏览栏 === */
+.browser-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #eef2f8;
+}
+.browser-tab-list {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  padding: 2px;
+}
+.browser-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 0 188px;
+  min-width: 0;
+  height: 31px;
+  padding-right: 4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: #53627a;
+}
+.browser-tab:hover {
+  background: #e3e9f3;
+}
+.browser-tab.active {
+  background: white;
+  color: var(--ink);
+  border-color: var(--line);
+  box-shadow: 0 1px 2px #13274b09;
+}
+.browser-tab > [role='tab'] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 9px;
+  text-align: left;
+}
+.browser-tab.active > [role='tab'] svg {
+  color: var(--blue);
+}
+.browser-tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-tab-dirty {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  background: var(--amber);
+  border-radius: 50%;
+}
+.browser-tab-close,
+.browser-tab-new {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #66778e;
+}
+.browser-tab-new {
+  width: 31px;
+  height: 31px;
+}
+.browser-tab-close:hover:not(:disabled),
+.browser-tab-new:hover:not(:disabled) {
+  color: var(--ink);
+  background: #dce4f0;
+}
+.browser-tab-close:disabled,
+.browser-tab-new:disabled {
+  opacity: 0.5;
 }
 
 /* === 浏览与采集双栏工作区容器 === */

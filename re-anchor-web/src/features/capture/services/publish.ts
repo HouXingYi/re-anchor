@@ -29,10 +29,19 @@ export async function publishSelection(
   board: Board,
   isCurrent: () => boolean,
   shown?: Check,
+  tabId?: string,
+  activation?: number,
 ) {
   if (!isCurrent()) throw Error('页面已切换，本次草稿未提交。')
-  const snapshots = await verifiedSelectionSnapshots(board.targets, url, shown)
-  return submit(envId, url, board, snapshots, isCurrent)
+  const snapshots = await verifiedSelectionSnapshots(
+    board.targets,
+    url,
+    shown,
+    tabId,
+    isCurrent,
+    activation,
+  )
+  return submit(envId, url, board, snapshots, isCurrent, tabId, activation)
 }
 
 /** 组装 CaptureBatch 请求载荷并在二次确认页面未切换后调用 POST /captures 原子落库。 */
@@ -42,6 +51,8 @@ function submit(
   board: Board,
   snapshots: Snapshot[],
   isCurrent: () => boolean,
+  tabId?: string,
+  activation?: number,
 ) {
   const payload: CaptureBatch = {
     ...routePayload(envId, board.route),
@@ -54,5 +65,7 @@ function submit(
     })),
   }
   if (!isCurrent()) throw Error('页面已切换，本次草稿未提交。')
-  return api<Saved>('/captures', 'POST', payload)
+  return tabId === undefined
+    ? api<Saved>('/captures', 'POST', payload)
+    : api<Saved>('/captures', 'POST', payload, tabId, activation)
 }

@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { dequal } from 'dequal/lite'
 import { Button, ConfigProvider } from 'antd'
 import { ChevronDown, ChevronUp, Eye, EyeOff, ListChecks, Redo2, Scan, Undo2 } from 'lucide-react'
-import { fault, invoke, stopPreview } from '../../lib/bridge'
+import { fault, stopPreview } from '../../lib/bridge'
 import type { Destination, PickedTarget } from '../../lib/contracts'
 import { useWire, useAction, useStudio } from '../../shared/hooks/useStudio'
 import { captureConflict, masks, matchLabel } from '../../shared/utils/rules'
@@ -38,6 +38,7 @@ import { requiresCandidateChoice } from './model/plan'
 import { publishSelection, TargetVerificationError, type Saved } from './services/publish'
 import { Split } from './components/Split'
 import { openedEvidence, type Check } from './services/verification'
+import { tabInvoke } from './services/scope'
 
 type Props = { page: ViewState; onDestination: (d: Destination) => void }
 
@@ -49,16 +50,19 @@ type Props = { page: ViewState; onDestination: (d: Destination) => void }
  * @param props.onDestination 更新工作台当前保存去向的回调
  */
 export function Capture({ page, onDestination }: Props) {
-  const { envId, data, destination } = useStudio()
+  const { envId, data, destination, tabId, tabActive, tabActivation } = useStudio()
   const { perform, pending } = useAction()
   const conflict = captureConflict(data, page.url, destination)
   return (
     <Session
-      key={page.url}
+      key={(tabId ?? '') + ':' + page.url}
       page={page}
       onDestination={onDestination}
       conflict={conflict}
-      openOriginal={(url) => void perform(() => invoke('view.navigate', { envId, url }))}
+      openOriginal={(url) => {
+        if (tabActive !== false)
+          void perform(() => tabInvoke(tabId, 'view.navigate', { envId, url }, tabActivation))
+      }}
       openingOriginal={pending}
     />
   )
@@ -100,7 +104,8 @@ function Session({
   openOriginal: (url: string) => void
   openingOriginal: boolean
 }) {
-  const { envId, data, destination, lock, reload } = useStudio()
+  const { envId, data, destination, lock, reload, tabId, tabActive, tabActivation } = useStudio()
+  const activeTab = tabActive !== false
   const { perform, pending, message } = useAction()
   const { url } = page
   const [seed, setSeed] = useState<Seed>(() => ({
@@ -119,8 +124,10 @@ function Session({
   const [connected, setConnected] = useState(!conflict)
   // 存活标志与文档重载版本号：用于保护异步发布过程，防止同 URL 刷新或卸载后回写旧状态/提交脏快照
   const alive = useRef(true)
+  const activeTabRef = useRef(activeTab)
   const documentVersion = useRef(0)
-  const busy = dirty || items.length > 0 || screen === 'edit' || pending
+  const saving = pending || openingOriginal
+  const busy = dirty || items.length > 0 || screen === 'edit' || saving
 
   useLayoutEffect(() => {
     alive.current = true
@@ -129,14 +136,15 @@ function Session({
     }
   }, [])
   useLayoutEffect(() => {
-    if (page.loading) documentVersion.current++
-  }, [page.loading])
+    activeTabRef.current = activeTab
+    documentVersion.current++
+  }, [page.loading, activeTab, tabActivation])
 
   // 当存在未保存草稿、清单待保存项或提交请求时，向工作台申请锁定导航与退出账号操作
-  useEffect(() => {
-    lock(busy && (connected || !conflict))
-    return () => lock(false)
-  }, [lock, busy, connected, conflict?.message])
+  useLayoutEffect(() => {
+    lock((busy && (connected || !conflict)) || saving, saving)
+    return () => lock(false, false)
+  }, [lock, busy, saving, connected, conflict?.message])
 
   // 若初始存在归属冲突而用户点击「取消关联」或原页面变得匹配规则，自动解除拦截并重建初始画板
   useEffect(() => {
@@ -163,7 +171,7 @@ function Session({
 
   /** 将当前核验通过的单条目标加入采集清单（或在编辑模式下覆盖原清单条目），同时同步更新清单共享路由。 */
   function confirm(board: Board, count: number) {
-    if (board.targets.length !== 1 || page.loading || pending) return
+    if (!activeTab || board.targets.length !== 1 || page.loading || pending) return
     if (!editing && items.length >= MAX_TARGETS) {
       void message.warning('采集清单已有 32 个目标，请先保存或移出部分目标。')
       return
@@ -202,7 +210,7 @@ function Session({
   /** 从采集清单进入指定条目的回炉编辑界面。 */
   function edit(id: string) {
     const item = items.find((row) => row.id === id)
-    if (!item || pending) return
+    if (!activeTab || !item || pending) return
     setEditing(item)
     setScreen('edit')
     setProblem('')
@@ -225,19 +233,28 @@ function Session({
     report: (detail: string) => void = setProblem,
     shown?: Check,
   ) {
-    if (page.loading || pending || (!chosen && board.targets.length !== 1)) return
+    if (!activeTab || page.loading || pending || (!chosen && board.targets.length !== 1)) return
     const issue = routeProblem(board, data, url)
     if (issue) {
       report(issue)
       return
     }
     const epoch = documentVersion.current
-    const isCurrent = () => alive.current && epoch === documentVersion.current
+    const isCurrent = () =>
+      alive.current && activeTabRef.current && epoch === documentVersion.current
     setFeedback('')
     report('')
     void perform(async () => {
       try {
-        const result = await publishSelection(envId, url, board, isCurrent, shown)
+        const result = await publishSelection(
+          envId,
+          url,
+          board,
+          isCurrent,
+          shown,
+          tabId,
+          tabActivation,
+        )
         if (!alive.current) return
         const submitted = new Set(chosen?.map((item) => item.id))
         const remaining = items.filter((item) => !submitted.has(item.id))
@@ -294,7 +311,7 @@ function Session({
         }
         report(fault(error))
       } finally {
-        if (alive.current) await stopPreview()
+        if (isCurrent()) await stopPreview(tabId, tabActivation)
       }
     })
   }
@@ -317,7 +334,7 @@ function Session({
           <Button
             type="primary"
             loading={openingOriginal}
-            disabled={page.loading}
+            disabled={!activeTab || page.loading}
             onClick={() => openOriginal(conflict.original!)}
           >
             打开原网址
@@ -374,7 +391,7 @@ function Session({
         <CaptureCollection
           items={items}
           selected={selected}
-          disabled={page.loading || pending}
+          disabled={!activeTab || page.loading || pending}
           pending={pending}
           message={feedback}
           error={problem}
@@ -430,6 +447,9 @@ function Round({
   onConfirm: (board: Board, count: number) => void
   onSaveDirect?: (board: Board, shown: Check, report: (detail: string) => void) => void
 }) {
+  const { tabId, tabActive, tabActivation } = useStudio()
+  const visibleTab = tabActive !== false
+  const active = shown && visibleTab
   const { url } = page
   const { perform, pending } = useAction()
   const [history, record] = useState<History>(() => ({
@@ -448,6 +468,7 @@ function Round({
   const pickRequest = useRef<{ kind: PickKind; board: Board }>()
   // 回合内状态版本号：画板变更、页面刷新或面板隐藏时递增，用于废止在途层级查询或浮层证据复核
   const roundVersion = useRef(0)
+  const previousActivation = useRef(tabActivation)
   const previousRoute = useRef(sharedRoute)
   const hasDraft = !!entry || !!history.past.length || !!history.future.length
 
@@ -455,10 +476,18 @@ function Round({
     report('')
     record((h) => commit(h, next, editing))
   }
-  const chat = useAssistant(board, url, apply, !shown || !!page.loading, !!picking)
+  const chat = useAssistant(
+    board,
+    url,
+    apply,
+    !active || !!page.loading,
+    !!picking,
+    shown && !visibleTab && !page.loading,
+  )
   const { verification } = chat
-  const readOnly = chat.thinking || pending || saving || !!picking || !!page.loading
-  const busy = hasDraft || !!picking || pending || saving || chat.thinking
+  const readOnly = !active || chat.thinking || pending || saving || !!picking || !!page.loading
+  const hasConversation = chat.messages.length > 0 || !!chat.input.trim()
+  const busy = hasDraft || hasConversation || !!picking || pending || saving || chat.thinking
 
   useEffect(() => {
     onDirty?.(busy)
@@ -489,8 +518,10 @@ function Round({
   // 编辑期间同一网址可能发生刷新：保留用户配置与撤销历史，但递增版本号并中止上一文档遗留的点选与在途异步操作
   useLayoutEffect(() => {
     roundVersion.current++
-    if (page.loading || !shown) stopPicking()
-  }, [board, page.loading, shown])
+    const switched = previousActivation.current !== tabActivation
+    previousActivation.current = tabActivation
+    if (page.loading || !active || switched) stopPicking()
+  }, [board, page.loading, active, tabActivation])
 
   // 进入网页点选模式时监听 Esc 快捷键退出，并在退出或卸载时通知扩展取消点选叠加层
   useEffect(() => {
@@ -501,9 +532,9 @@ function Round({
     window.addEventListener('keydown', escape)
     return () => {
       window.removeEventListener('keydown', escape)
-      void invoke('capture.cancel').catch(() => {})
+      void tabInvoke(tabId, 'capture.cancel', undefined, tabActivation).catch(() => {})
     }
-  }, [picking])
+  }, [picking, tabId, tabActivation])
 
   /** 清除本地点选请求凭证并退出点选态（其清理 effect 会同步通知扩展关闭点选器）。 */
   function stopPicking() {
@@ -521,8 +552,9 @@ function Round({
     select(kind)
     void perform(async () => {
       try {
-        await stopPreview()
-        if (alive.current && pickRequest.current === request) await invoke('capture.pick')
+        await stopPreview(tabId, tabActivation)
+        if (alive.current && pickRequest.current === request)
+          await tabInvoke(tabId, 'capture.pick', undefined, tabActivation)
       } catch (e) {
         if (pickRequest.current !== request) return
         stopPicking()
@@ -534,7 +566,7 @@ function Round({
   // 订阅桌面扩展回传的点选完成、取消与点选错误事件
   useWire<PickedTarget>('capture.picked', (picked) => {
     const request = pickRequest.current
-    if (!shown || !request || page.loading) return
+    if (!active || !request || page.loading) return
     stopPicking()
     if (request.board !== board) return
     if (request.kind === 'reference') {
@@ -557,7 +589,7 @@ function Round({
    */
   function confirmCurrent() {
     const check = verification.valid
-    if (!shown || readOnly || !check) return
+    if (!active || readOnly || !check) return
     const fingerprint = check.fingerprints[board.active]
     const count = verification.count ?? 0
     if (!fingerprint.target?.popup) {
@@ -568,7 +600,13 @@ function Round({
     const isCurrent = () => alive.current && roundVersion.current === version
     void perform(async () => {
       try {
-        await openedEvidence(fingerprint, check.evidenceIds?.[board.active], url)
+        await openedEvidence(
+          fingerprint,
+          check.evidenceIds?.[board.active],
+          url,
+          tabId,
+          tabActivation,
+        )
       } catch (error) {
         if (isCurrent()) {
           report(fault(error))
@@ -647,7 +685,12 @@ function Round({
             layer={(id) =>
               void perform(async () => {
                 const version = roundVersion.current
-                const pick = await invoke<PickedTarget>('capture.layer', { id })
+                const pick = await tabInvoke<PickedTarget>(
+                  tabId,
+                  'capture.layer',
+                  { id },
+                  tabActivation,
+                )
                 if (!alive.current || version !== roundVersion.current) return
                 const next = changeEntry(board, pickedEntry(pick, entry))
                 apply(next)
@@ -708,7 +751,7 @@ function Round({
               )}
             </>
           )}
-          {(editing || hasDraft || chat.messages.length > 0) && !picking && (
+          {(editing || hasDraft || hasConversation) && !picking && (
             <button className="link" disabled={readOnly} onClick={onDiscard}>
               {editing ? '取消修改' : hasDraft ? '放弃草稿' : '清空对话'}
             </button>
@@ -729,7 +772,7 @@ function Round({
       <Split collapsed={collapsed && !!entry && picking !== 'target'} settings={renderSettings()}>
         <Conversation
           chat={chat}
-          disabled={pending || saving || !!page.loading || !!picking}
+          disabled={!active || pending || saving || !!page.loading || !!picking}
           targetName={entry ? entry.name.trim() || '未命名目标' : undefined}
           pickingReference={picking === 'reference'}
           onReference={() => (picking === 'reference' ? stopPicking() : start('reference'))}
@@ -751,7 +794,7 @@ function Round({
           saveDirect={
             onSaveDirect &&
             (() => {
-              if (shown && !readOnly && verification.valid)
+              if (active && !readOnly && verification.valid)
                 onSaveDirect(board, verification.valid, (detail) => {
                   report(detail)
                   if (detail) verification.retry()

@@ -211,4 +211,38 @@ describe('仅保存清单所选目标', () => {
     await expect(publishSelection('env', url, selected, isCurrent)).rejects.toThrow('页面已切换')
     expect(submit).not.toHaveBeenCalled()
   })
+
+  it('快照采集中的标签切换作废整个提交，不继续查询或保存', async () => {
+    let active = true
+    capture.mockImplementation(async (method) => {
+      if (method !== 'capture.snapshot') return report()
+      active = false
+      return snapshot
+    })
+    await expect(
+      publishSelection('env', url, selected, () => active, undefined, 'tab-a', 3),
+    ).rejects.toThrow('页面已切换')
+    expect(capture.mock.calls.map(([method]) => method)).toEqual([
+      'matcher.block',
+      'matcher.preview',
+      'capture.snapshot',
+    ])
+    for (const [, payload] of capture.mock.calls)
+      expect(payload).toMatchObject({ tabId: 'tab-a', activation: 3 })
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('完整采集成功后将发起标签与激活代次交给宿主校验再提交', async () => {
+    capture.mockImplementation(async (method) =>
+      method === 'capture.snapshot' ? snapshot : report(),
+    )
+    await publishSelection('env', url, selected, () => true, undefined, 'tab-a', 3)
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      '/captures',
+      'POST',
+      expect.objectContaining({ envId: 'env' }),
+      'tab-a',
+      3,
+    )
+  })
 })

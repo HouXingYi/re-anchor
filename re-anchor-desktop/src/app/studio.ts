@@ -55,6 +55,7 @@ function resetPreview(method: string, payload: Input) {
   return (
     method === 'matcher.clear' ||
     method === 'capture.cancel' ||
+    (method === 'capture.hint' && payload.enabled === false) ||
     (method === 'matcher.block' && payload.enabled === false)
   )
 }
@@ -132,7 +133,7 @@ export class Studio {
     }
 
     this.pages = this.newPages()
-    wc.on('before-input-event', (event, input) => this.pages.devToolsShortcut(event, input))
+    wc.on('before-input-event', (event, input) => this.pages.shortcut(event, input))
     ipcMain.handle('studio:request', handler)
     this.win.on('closed', () => {
       this.closing = true
@@ -225,6 +226,10 @@ export class Studio {
    * @returns 对应动作的返回值。
    */
   private async action(method: string, payload: Input) {
+    const tabId = payload.tabId === undefined ? undefined : id(payload.tabId)
+    const activation = payload.activation
+    if (activation !== undefined && (!Number.isSafeInteger(activation) || activation < 0))
+      throw Error('标签页代次无效')
     switch (method) {
       case 'view.resume':
         return consumeLocation()
@@ -232,6 +237,14 @@ export class Studio {
         return this.pages.recentPage(id(payload.envId))
       case 'view.environment':
         return this.pages.useEnvironment(id(payload.envId))
+      case 'tabs.list':
+        return this.pages.list()
+      case 'tabs.new':
+        return this.pages.newTab(id(payload.envId))
+      case 'tabs.select':
+        return this.pages.selectTab(id(payload.id))
+      case 'tabs.close':
+        return this.pages.closeTab(id(payload.id))
       case 'ai.review':
         // 记录用户对 AI 草稿的采纳/拒绝/跳过结论（仅写脱敏诊断日志）。
         if (['accepted', 'rejected', 'skipped'].includes(payload.verdict))
@@ -240,6 +253,20 @@ export class Studio {
       case 'api': {
         const verb = payload.method || 'GET'
         const path = exposedPath(payload.path, verb)
+        // 快照采集与 POST 之间仍可能切换标签页。仅对带采集作用域的发布做最后一次归属检查。
+        if (
+          verb === 'POST' &&
+          path === '/captures' &&
+          (tabId !== undefined || activation !== undefined)
+        ) {
+          const page = this.pages.current(tabId, activation)
+          const url = page.wc.getURL()
+          if (
+            Array.isArray(payload.body?.targets) &&
+            payload.body.targets.some((target: Input) => target.url !== url)
+          )
+            throw Error('页面已变化，本次草稿未提交。')
+        }
         const result = await api(path, verb, payload.body)
         // 策略、规则、目标或采集数据发生写变更后，立即将最新策略重编译并下发到当前浏览页实时生效。
         if (verb !== 'GET' && /^\/(policies|rules|targets|captures)(?:\/|$)/.test(path)) {
@@ -258,6 +285,8 @@ export class Studio {
       case 'devtools.toggle':
         return this.pages.toggleDevTools(
           typeof payload.open === 'boolean' ? payload.open : undefined,
+          tabId,
+          activation,
         )
       case 'devtools.bounds':
         return this.pages.resizeDevTools(payload)
@@ -269,40 +298,42 @@ export class Studio {
     }
     if (this.space !== 'browse') throw Error('请先切换至浏览与采集')
     if (method === 'view.navigate') {
-      const page = await this.pages.open(id(payload.envId))
-      const url = payload.url
-      // 当目标地址与当前已加载完毕页面完全一致且调用方允许复用时，跳过重载直接回推当前页面状态。
-      if (payload.reuse === true && url === page.wc.getURL() && !page.wc.isLoadingMainFrame())
-        return page.changed()
-      return page.navigate(url)
+      return this.pages.navigate(
+        id(payload.envId),
+        payload.url,
+        payload.reuse === true,
+        tabId,
+        activation,
+      )
     }
-    const page = this.pages.current()
+    const page = this.pages.current(tabId, activation)
+    const isActive = this.pages.activeCheck(page)
+    const scoped = async <T>(operation: Promise<T>) => {
+      const result = await operation
+      if (!isActive()) throw Error('标签页已切换')
+      return result
+    }
     if (method === 'view.back') return page.wc.navigationHistory.goBack()
     if (method === 'view.forward') return page.wc.navigationHistory.goForward()
     if (method === 'view.reload') return page.wc.reload()
+    await this.pages.waitActive(isActive)
     if (method === 'capture.attested')
-      return page.attested(id(payload.evidenceId), payload.fingerprint)
+      return scoped(page.attested(id(payload.evidenceId), payload.fingerprint))
     if (method === 'capture.choose' && this.space === 'browse') {
       // 本地行级澄清结果直接解析前再次校验 URL，防页面跳走后误解析。
       if (payload.url !== page.wc.getURL()) throw Error('页面已变化，请重新描述目标。')
       const name = String(payload.label).trim().slice(0, 80)
-      return page.command('capture.resolve', {
-        groups: [{ name, ids: [id(payload.id)] }],
-        intent: name,
-      })
+      return scoped(
+        page.command('capture.resolve', {
+          groups: [{ name, ids: [id(payload.id)] }],
+          intent: name,
+        }),
+      )
     }
     if (method === 'capture.assist' && this.space === 'browse')
-      return assist(
-        page,
-        payload as ConfigInput,
-        () => this.space === 'browse' && this.pages.current() === page,
-      )
+      return assist(page, payload as ConfigInput, isActive)
     if (method === 'selector.assist' && this.space === 'browse')
-      return assistSelector(
-        page,
-        payload as SelectorAssistInput,
-        () => this.space === 'browse' && this.pages.current() === page,
-      )
+      return assistSelector(page, payload as SelectorAssistInput, isActive)
     if (captureCommands.has(method)) {
       // 强制将指纹匹配范围归一为当前页面实际 origin 与根路径，防止渲染层传入跨站范围。
       for (const fp of payload.fingerprints || [payload.fingerprint]) {
@@ -313,7 +344,7 @@ export class Studio {
           pathPrefix: '/',
         }
       }
-      return page.command(method, payload)
+      return scoped(page.command(method, payload))
     }
     throw Error('当前工作区没有开放该操作')
   }

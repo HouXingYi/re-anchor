@@ -12,11 +12,16 @@ import { fault, subscribe } from '../../lib/bridge'
 /** 工作台全局控制器接口，向子模块暴露当前工作区、策略数据、命中状态与页面调度方法。 */
 export interface Controller {
   workspace: Workspace
+  /** 多标签采集子会话所在标签与激活状态。窗口级组件不携带此作用域。 */
+  tabId?: string
+  tabActive?: boolean
+  /** 激活代次防止快速离开又回到同一标签时接受上次激活的消息。 */
+  tabActivation?: number
   envId: string
   data: Listing
   hits: string[]
   destination: Destination
-  lock: (busy: boolean) => void
+  lock: (busy: boolean, pending?: boolean) => void
   activeDialog: boolean
   reload: () => Promise<void>
   switchTo: (view: Workspace, destination?: Destination) => Promise<void>
@@ -39,15 +44,36 @@ export const useStudio = () => useContext(StudioContext)!
  * @param fn 收到匹配事件后的处理回调
  */
 export function useWire<T>(name: string, fn: (value: T) => void) {
-  const listener = useRef(fn)
+  const studio = useContext(StudioContext)
+  const listener = useRef({
+    fn,
+    tabId: studio?.tabId,
+    tabActive: studio?.tabActive,
+    activation: studio?.tabActivation,
+  })
   // 在 DOM 变更提交阶段同步刷新回调引用，确保下一帧内到达的宿主事件总是调用最新闭包
   useLayoutEffect(() => {
-    listener.current = fn
+    listener.current = {
+      fn,
+      tabId: studio?.tabId,
+      tabActive: studio?.tabActive,
+      activation: studio?.tabActivation,
+    }
   })
   useEffect(
     () =>
       subscribe((event) => {
-        if (event.type === name) listener.current(event.payload as T)
+        if (event.type !== name) return
+        const binding = listener.current
+        const scope = event.payload as { tabId?: string; activation?: number } | undefined
+        if (
+          binding.tabId &&
+          (binding.tabActive === false ||
+            scope?.tabId !== binding.tabId ||
+            (binding.activation !== undefined && scope.activation !== binding.activation))
+        )
+          return
+        binding.fn(event.payload as T)
       }),
     [name],
   )

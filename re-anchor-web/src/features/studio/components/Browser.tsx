@@ -67,7 +67,7 @@ export function Browser({
   dragging: boolean
   frozenImage?: string
 }) {
-  const { envId, busy } = useStudio()
+  const { envId, busy, tabId, tabActivation } = useStudio()
   // 仅在用户实际键入时才保存草稿地址；单纯聚焦不会冻结地址栏，避免页面内跳转或重定向后地址显示过期
   const [draft, setDraft] = useState<string>()
   const { perform } = useAction()
@@ -76,7 +76,7 @@ export function Browser({
   const navigate = () =>
     perform(async () => {
       const url = validURL(draft ?? page.url)
-      await invoke('view.navigate', { url, envId })
+      await invoke('view.navigate', { url, envId, tabId, activation: tabActivation })
       setDraft((current) => (current === draft ? undefined : current))
     })
   return (
@@ -108,7 +108,9 @@ export function Browser({
               aria-label={title}
               type="text"
               icon={<Icon size={16} />}
-              onClick={() => perform(() => invoke('view.' + method))}
+              onClick={() =>
+                perform(() => invoke('view.' + method, { tabId, activation: tabActivation }))
+              }
             />
           ))}
         </>

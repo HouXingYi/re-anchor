@@ -23,7 +23,7 @@ export function useNativeViewport(
   blocked: boolean,
   viewId?: number,
 ) {
-  const { workspace, envId, activeDialog } = useStudio()
+  const { workspace, envId, activeDialog, tabId, tabActivation } = useStudio()
   const hidden = blocked || activeDialog
   const [error, setError] = useState('')
 
@@ -33,6 +33,8 @@ export function useNativeViewport(
     const syncBounds = (element: HTMLElement | null) =>
       invoke(method, {
         ...nativeBounds(element),
+        ...(tabId !== undefined && { tabId }),
+        ...(tabActivation !== undefined && { activation: tabActivation }),
         ...(viewId !== undefined && { viewId }),
       })
     const hide = () => syncBounds(null)
@@ -55,6 +57,6 @@ export function useNativeViewport(
       observer.disconnect()
       void hide().catch(() => {})
     }
-  }, [hidden, workspace, envId, method, ref, viewId])
+  }, [hidden, workspace, envId, method, ref, viewId, tabId, tabActivation])
   return error
 }

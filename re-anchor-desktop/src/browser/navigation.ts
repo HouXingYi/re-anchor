@@ -5,7 +5,7 @@
  * 为内置浏览视图的 `WebContents` 安装统一导航与弹窗安全策略：
  * 1. 对 `will-navigate` 和 `will-redirect` 强制执行 HTTP(S) 白名单校验，拦截 `file:`、`javascript:`、`mailto:` 或含账号密码的危险地址。
  * 2. 始终拒绝页面自行新建系统浏览器窗口（`{ action: 'deny' }`）；仅在确认是 500ms 内真实本机用户点击/回车触发的
- *    前台普通链接（非弹窗、非 POST 表单、非后台标签）时，将其安全重定向到当前视图打开并保留原 `httpReferrer`。
+ *    前台普通链接（非弹窗、非 POST 表单、非后台标签）时，交给宿主打开标签页并保留原 `httpReferrer`。
  *
  * 【在 Electron 进程边界与主链路中的上下游位置】
  * - 运行进程：Electron 主进程（拦截来自客体网页渲染进程的导航请求）。
@@ -19,12 +19,14 @@ import { address } from '../shared/common'
 const activationLifetimeMs = 500
 
 /** 经过校验可安全跟随的前台链接描述。 */
-type Link = Pick<HandlerDetails, 'url' | 'referrer'>
+export type Link = Pick<HandlerDetails, 'url' | 'referrer'>
 
 /** 由宿主页面提供的实时策略回调，决定当前是否允许自动跟随链接跳转。 */
 interface NavigationPolicy {
   /** 返回 `true` 表示页面处于正常可见浏览状态（例如未处于元素点选模式）。 */
   canFollow: () => boolean
+  /** 工作台宿主提供标签页打开能力；独立页面仍可沿用当前视图打开。 */
+  openTab?: (link: Link) => Promise<void>
 }
 
 /**
@@ -91,7 +93,7 @@ export function installNavigation(contents: WebContents, policy: NavigationPolic
   })
 
   /**
-   * 校验并消费单次本机激活凭证，在下一事件循环中于当前视图加载目标链接。
+   * 校验并消费单次本机激活凭证，在下一事件循环中由宿主打开目标链接。
    * @param link 经 `foregroundLink` 筛选出的目标链接；若为 `undefined` 也会立即消费掉本次激活防止后续重用。
    */
   function handleRequest(link: Link | undefined) {
@@ -111,6 +113,7 @@ export function installNavigation(contents: WebContents, policy: NavigationPolic
 
   /** 在当前视图内打开链接并透传原页面 Referrer 策略。 */
   function follow(link: Link) {
+    if (policy.openTab) return policy.openTab(link)
     return contents.loadURL(link.url, { httpReferrer: link.referrer })
   }
 

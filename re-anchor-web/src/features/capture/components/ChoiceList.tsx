@@ -5,8 +5,9 @@
 
 import { useEffect, useState } from 'react'
 import { MousePointer2 } from 'lucide-react'
-import { invoke } from '../../../lib/bridge'
 import type { TargetChoice } from '../../../lib/contracts'
+import { useStudio } from '../../../shared/hooks/useStudio'
+import { tabInvoke } from '../services/scope'
 
 /**
  * AI 澄清候选项交互列表组件。
@@ -26,20 +27,25 @@ export function ChoiceList({
 }) {
   const [active, show] = useState<string>()
   const [failed, fail] = useState(false)
+  const { tabId, tabActive, tabActivation } = useStudio()
 
   // 悬停或聚焦某个候选项时向扩展发送 capture.hint 高亮提示；移出或卸载时成对关闭提示，防止残留高亮框
   useEffect(() => {
-    if (!active) return
+    if (!active || tabActive === false) return
     let current = true
     fail(false)
-    void invoke('capture.hint', { id: active, enabled: true }).catch(() => {
-      if (current) fail(true)
-    })
+    void tabInvoke(tabId, 'capture.hint', { id: active, enabled: true }, tabActivation).catch(
+      () => {
+        if (current) fail(true)
+      },
+    )
     return () => {
       current = false
-      void invoke('capture.hint', { id: active, enabled: false }).catch(() => {})
+      void tabInvoke(tabId, 'capture.hint', { id: active, enabled: false }, tabActivation).catch(
+        () => {},
+      )
     }
-  }, [active])
+  }, [active, tabId, tabActive, tabActivation])
   return (
     <div className="cap-choices" role="group" aria-label="选择屏蔽目标">
       {items.map((item, i) => (

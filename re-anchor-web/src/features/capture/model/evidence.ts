@@ -5,7 +5,7 @@
 
 import { dequal } from 'dequal/lite'
 import type { Evidence, FP } from '../../../lib/contracts'
-import { invoke } from '../../../lib/bridge'
+import { tabInvoke } from '../services/scope'
 
 /**
  * 判断一条扩展侧返回的实时匹配证据是否达到可保存标准。
@@ -46,7 +46,12 @@ export function sameEvidence(a: Evidence, b: Evidence) {
  * @param previous 先前预览阶段得到的基准证据
  * @returns 若复核通过且一致则返回最新证据，否则返回 undefined
  */
-export async function recheckEvidence(fingerprint: FP, previous: Evidence) {
-  const current = await invoke<Evidence>('matcher.preview', { fingerprint })
+export async function recheckEvidence(
+  fingerprint: FP,
+  previous: Evidence,
+  tabId?: string,
+  activation?: number,
+) {
+  const current = await tabInvoke<Evidence>(tabId, 'matcher.preview', { fingerprint }, activation)
   return canPublish(current) && sameEvidence(current, previous) ? current : undefined
 }
