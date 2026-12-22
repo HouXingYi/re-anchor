@@ -7,9 +7,16 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "kernel:doctor": "node re-anchor-kernel/scripts/cli.mjs doctor",
+    "kernel:sync": "node re-anchor-kernel/scripts/cli.mjs sync",
+    "kernel:restore": "node re-anchor-kernel/scripts/cli.mjs restore",
+    "kernel:compile": "node re-anchor-kernel/scripts/cli.mjs compile",
+    "kernel:install": "node re-anchor-kernel/scripts/cli.mjs install",
+    "kernel:build": "node re-anchor-kernel/scripts/cli.mjs build",
+    "kernel:test": "node --test re-anchor-kernel/scripts/kernel.test.mjs",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "node --test deploy/dev.test.mjs && pnpm run build && pnpm -r --workspace-concurrency=1 run test",
+    "test": "node --test deploy/dev.test.mjs re-anchor-kernel/scripts/kernel.test.mjs && pnpm run build && pnpm -r --workspace-concurrency=1 run test",
     "start": "pnpm --filter @re-anchor/desktop start",
     "fixtures": "pnpm --filter @re-anchor/testing... run build && pnpm --filter @re-anchor/testing start",
     "check:pages": "pnpm --filter @re-anchor/desktop check:pages",
@@ -31,8 +38,8 @@
     "package:win": "pnpm -r --filter \"!@re-anchor/testing\" run build && node deploy/package-desktop.mjs",
     "db:start": "node deploy/database.mjs start",
     "db:stop": "node deploy/database.mjs stop",
-    "format": "prettier --write \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\"",
-    "format:check": "prettier --check \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\""
+    "format": "prettier --write \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"re-anchor-kernel/scripts/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\"",
+    "format:check": "prettier --check \"re-anchor-{web,desktop,extension,matcher,testing}/**/*.{ts,tsx,mjs,cjs,css,html}\" \"deploy/**/*.mjs\" \"re-anchor-kernel/scripts/*.mjs\" \"contracts/server/export.mjs\" \"contracts/relay.d.ts\""
   },
   "devDependencies": {
     "prettier": "3.6.2",

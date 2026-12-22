@@ -1,0 +1,5 @@
+import("//electron/build/args/testing.gn")
+symbol_level = 0
+dcheck_always_on = false
+use_remoteexec = false
+use_thin_lto = false

@@ -1,6 +1,10 @@
 * text=auto
 healthcheck text eol=lf
 *.sh text eol=lf
+re-anchor-kernel/*.patch text eol=lf whitespace=-blank-at-eol
+re-anchor-kernel/*.cc text eol=lf
+re-anchor-kernel/*.h text eol=lf
+re-anchor-kernel/*.gn text eol=lf
 *.ps1 text eol=crlf
 *.yaml text eol=lf
 *.json text eol=lf

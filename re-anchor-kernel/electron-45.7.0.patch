@@ -1,0 +1,169 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 744e8d3..122159e 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -696,6 +696,7 @@ source_set("electron_lib") {
+     "//components/viz/host",
+     "//components/viz/service",
+     "//components/webrtc",
++    "//third_party/re2",
+     "//content/public/browser",
+     "//content/public/child",
+     "//content/public/gpu",
+diff --git a/filenames.gni b/filenames.gni
+index c4bb9bf..7d47c8d 100644
+--- a/filenames.gni
++++ b/filenames.gni
+@@ -437,6 +437,8 @@ filenames = {
+     "shell/browser/electron_gpu_client.h",
+     "shell/browser/electron_navigation_throttle.cc",
+     "shell/browser/electron_navigation_throttle.h",
++    "shell/browser/page_access_rules.cc",
++    "shell/browser/page_access_rules.h",
+     "shell/browser/electron_permission_manager.cc",
+     "shell/browser/electron_permission_manager.h",
+     "shell/browser/electron_preconnect_manager_delegate.cc",
+diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/electron_api_web_contents.cc
+index cf890f7..e4db0af 100644
+--- a/shell/browser/api/electron_api_web_contents.cc
++++ b/shell/browser/api/electron_api_web_contents.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "shell/browser/api/electron_api_web_contents.h"
+ 
++#include "shell/browser/page_access_rules.h"
++
+ #include <algorithm>
+ #include <cmath>
+ #include <limits>
+@@ -3796,6 +3798,17 @@ void WebContents::ForcefullyCrashRenderer() {
+   }
+ }
+ 
++bool WebContents::SetPageAccessRules(const std::vector<std::string>& patterns) {
++  if (!page_access_rules_)
++    page_access_rules_ = std::make_unique<PageAccessRules>();
++  return page_access_rules_->Replace(patterns);
++}
++
++int WebContents::MatchPageAccessRule(const std::string& url) const {
++  return page_access_rules_ ? page_access_rules_->Match(url)
++                            : PageAccessRules::kAllow;
++}
++
+ void WebContents::SetUserAgent(const std::string& user_agent) {
+   blink::UserAgentOverride ua_override;
+   ua_override.ua_string_override = user_agent;
+@@ -5853,6 +5866,8 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
+       .SetMethod<&WebContents::IsCrashed>("isCrashed")
+       .SetMethod<&WebContents::ForcefullyCrashRenderer>(
+           "forcefullyCrashRenderer")
++      .SetMethod<&WebContents::SetPageAccessRules>("setPageAccessRules")
++      .SetMethod<&WebContents::MatchPageAccessRule>("matchPageAccessRule")
+       .SetMethod<&WebContents::SetUserAgent>("setUserAgent")
+       .SetMethod<&WebContents::GetUserAgent>("getUserAgent")
+       .SetProperty<&WebContents::GetUserAgent, &WebContents::SetUserAgent>(
+diff --git a/shell/browser/api/electron_api_web_contents.h b/shell/browser/api/electron_api_web_contents.h
+index 37c5ec2..98e6f60 100644
+--- a/shell/browser/api/electron_api_web_contents.h
++++ b/shell/browser/api/electron_api_web_contents.h
+@@ -108,6 +108,8 @@ class DevToolsEyeDropper;
+ 
+ namespace electron {
+ 
++class PageAccessRules;
++
+ class DevToolsContextMenu;
+ class DraggableRegionDebugger;
+ class ElectronBrowserContext;
+@@ -450,6 +452,9 @@ class WebContents final : public ExclusiveAccessContext,
+       observers_.RemoveObserver(obs);
+   }
+ 
++  bool SetPageAccessRules(const std::vector<std::string>& patterns);
++  int MatchPageAccessRule(const std::string& url) const;
++
+   bool EmitNavigationEvent(const std::string& event,
+                            content::NavigationHandle* navigation_handle);
+   // 'did-fail-load'; the frame ids are omitted from the event when -1.
+@@ -895,6 +900,7 @@ class WebContents final : public ExclusiveAccessContext,
+   cppgc::Persistent<api::Debugger> debugger_;
+ 
+   std::unique_ptr<WebViewGuestDelegate> guest_delegate_;
++  std::unique_ptr<PageAccessRules> page_access_rules_;
+   std::unique_ptr<FrameSubscriber> frame_subscriber_;
+ 
+ #if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
+diff --git a/shell/browser/electron_navigation_throttle.cc b/shell/browser/electron_navigation_throttle.cc
+index 2ded9a1..82ca990 100644
+--- a/shell/browser/electron_navigation_throttle.cc
++++ b/shell/browser/electron_navigation_throttle.cc
+@@ -12,6 +12,21 @@
+ #include "ui/base/page_transition_types.h"
+ 
+ namespace electron {
++namespace {
++
++// Check browser-initiated navigations too, before Electron filters for
++// renderer-initiated events. Event listeners only render the local notice;
++// their return value cannot override the native decision.
++bool DenyPage(content::NavigationHandle* handle, api::WebContents* contents) {
++  if (!handle->IsInPrimaryMainFrame() || !handle->GetURL().SchemeIsHTTPOrHTTPS() ||
++      contents->MatchPageAccessRule(handle->GetURL().spec()) == -1) {
++    return false;
++  }
++  contents->EmitNavigationEvent("page-access-blocked", handle);
++  return true;
++}
++
++}  // namespace
+ 
+ ElectronNavigationThrottle::ElectronNavigationThrottle(
+     content::NavigationThrottleRegistry& registry)
+@@ -39,6 +54,9 @@ ElectronNavigationThrottle::WillStartRequest() {
+     return PROCEED;
+   }
+ 
++  if (DenyPage(handle, api_contents))
++    return CANCEL_AND_IGNORE;
++
+   bool is_renderer_initiated = handle->IsRendererInitiated();
+ 
+   // Chrome's internal pages always mark navigation as browser-initiated. Let's
+@@ -79,10 +97,23 @@ ElectronNavigationThrottle::WillRedirectRequest() {
+     return PROCEED;
+   }
+ 
++  if (DenyPage(handle, api_contents))
++    return CANCEL_AND_IGNORE;
++
+   if (api_contents->EmitNavigationEvent("will-redirect", handle)) {
+     return CANCEL;
+   }
+   return PROCEED;
+ }
+ 
++// A rule may have been enabled while the response was in flight.
++content::NavigationThrottle::ThrottleCheckResult
++ElectronNavigationThrottle::WillProcessResponse() {
++  auto* handle = navigation_handle();
++  auto* contents = api::WebContents::From(handle->GetWebContents());
++  if (contents && DenyPage(handle, contents))
++    return CANCEL_AND_IGNORE;
++  return PROCEED;
++}
++
+ }  // namespace electron
+diff --git a/shell/browser/electron_navigation_throttle.h b/shell/browser/electron_navigation_throttle.h
+index 36c8aff..1aab4f8 100644
+--- a/shell/browser/electron_navigation_throttle.h
++++ b/shell/browser/electron_navigation_throttle.h
+@@ -25,7 +25,8 @@ class ElectronNavigationThrottle : public content::NavigationThrottle {
+   ElectronNavigationThrottle::ThrottleCheckResult WillRedirectRequest()
+       override;
+ 
++  ThrottleCheckResult WillProcessResponse() override;
+   const char* GetNameForLogging() override;
+ };
+ 
+ }  // namespace electron

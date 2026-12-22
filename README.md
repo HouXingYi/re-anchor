@@ -12,6 +12,8 @@
 
 整页屏蔽需要 [Re:Anchor 定制内核](re-anchor-kernel/README.md)。在普通 Electron 上启用任意整页规则会暂停该环境的所有网页访问，并说明原因。仅使用元素屏蔽的环境无需安装定制内核。
 
+在 Windows x64、Apple Silicon 或 Intel Mac 上，按[内核环境要求](re-anchor-kernel/README.md#新机器首次构建)准备编译工具后，在仓库根目录执行 `npm run kernel:build`。它会下载锁定的上游源码、还原定制代码、编译、安装依赖并验收。成功后重启客户端即可使用。日常 `npm run dev` 会自动选择已安装的内核。
+
 ## 在 Windows 开发
 
 需要 Node.js 22.12+、pnpm 10、Java 21、Maven、uv 和 Podman。根目录执行以下命令，脚本会准备前端、扩展、Python Agent、Java 服务和本机 MySQL。

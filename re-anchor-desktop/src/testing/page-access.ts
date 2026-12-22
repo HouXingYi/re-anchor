@@ -92,7 +92,10 @@ export async function pageAccessTest(requireKernel: boolean) {
     }
     assert.match(page.access.notice!.reason, /禁止访问/)
     assert.equal(page.access.notice!.policyId, 'p')
-    assert.equal(process.versions.electron, '45.7.0')
+    assert.equal(process.versions.electron, require('../../package.json').devDependencies.electron)
+    if (process.env.RA_EXPECT_CHROMIUM)
+      assert.equal(process.versions.chrome, process.env.RA_EXPECT_CHROMIUM)
+    if (process.env.RA_EXPECT_ARCH) assert.equal(process.arch, process.env.RA_EXPECT_ARCH)
     console.log('Re:Anchor 内核', process.versions.electron, process.versions.chrome)
     apply(true, '[')
     await page.navigate(origin + '/allowed')

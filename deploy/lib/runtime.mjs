@@ -3,20 +3,51 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { desktopDirectory, root } from './paths.mjs'
 
-// Only the build that passed the native smoke test becomes the default.
-// Standard Electron remains usable for element-only policies.
-export function runtimePath() {
-  const active = join(root, '.local', 'kernel', 'active.txt')
-  if (
-    process.platform === 'win32' &&
-    !process.env.ELECTRON_OVERRIDE_DIST_PATH &&
-    existsSync(active)
-  ) {
+export const runtimeHome = join(root, '.local', 'kernel')
+export function executable(dir, platform) {
+  return platform === 'darwin'
+    ? join(dir, 'Electron.app', 'Contents', 'MacOS', 'Electron')
+    : join(dir, 'electron.exe')
+}
+
+export function selectedRuntime(home, version, platform, arch, override) {
+  if (!['win32', 'darwin'].includes(platform)) return
+  const active = join(home, 'active.txt')
+  let dir = override
+  if (!dir && existsSync(active)) {
     const id = readFileSync(active, 'utf8').trim()
-    if (!/^45[.]7[.]0-[0-9a-f]{32}$/.test(id)) throw Error('定制内核版本记录无效')
-    const binary = join(root, '.local', 'kernel', id, 'electron.exe')
-    if (!existsSync(binary)) throw Error('本地定制内核缺失，请重新安装')
-    return binary
+    const prefix = version + '-' + platform + '-' + arch + '-'
+    const legacy =
+      platform === 'win32' &&
+      arch === 'x64' &&
+      id.startsWith(version + '-') &&
+      /^[a-f0-9]{32}$/.test(id.slice(version.length + 1))
+    if (!legacy && !(id.startsWith(prefix) && /^[a-f0-9]{32}$/.test(id.slice(prefix.length))))
+      throw Error('内核版本或平台不匹配，请运行 pnpm kernel:build')
+    dir = join(home, id)
   }
+  if (!dir) return
+  const binary = executable(dir, platform)
+  if (!existsSync(binary)) throw Error('本地定制内核缺失，请重新安装 ' + binary)
+  return binary
+}
+
+// Resolve explicitly even when pnpm has not downloaded the stock Electron package.
+export function customRuntime() {
+  const { electron } = JSON.parse(
+    readFileSync(join(root, 're-anchor-kernel', 'kernel.json'), 'utf8'),
+  )
+  return selectedRuntime(
+    runtimeHome,
+    electron.version,
+    process.platform,
+    process.arch,
+    process.env.ELECTRON_OVERRIDE_DIST_PATH,
+  )
+}
+
+export function runtimePath() {
+  const active = customRuntime()
+  if (active) return active
   return createRequire(join(desktopDirectory, 'package.json'))('electron')
 }

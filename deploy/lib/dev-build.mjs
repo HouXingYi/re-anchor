@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { customRuntime } from './runtime.mjs'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, delimiter } from 'node:path'
 import { agentDirectory, desktopDirectory, root } from './paths.mjs'
@@ -65,7 +66,7 @@ export async function setup(processes, force = false) {
   )
   const electron = join(desktopDirectory, 'node_modules/electron')
   const binary = read(join(electron, 'path.txt')).trim()
-  if (force || !binary || !existsSync(join(electron, 'dist', binary)))
+  if (!customRuntime() && (force || !binary || !existsSync(join(electron, 'dist', binary))))
     await tool(processes, 'pnpm', '--filter', '@re-anchor/desktop', 'exec', 'install-electron')
 
   const py = fingerprint(['pyproject.toml', 'uv.lock'].map((name) => join(agentDirectory, name)))
