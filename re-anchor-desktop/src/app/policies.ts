@@ -22,9 +22,12 @@ export type ActiveTarget = Target & { pattern: string }
  */
 export function compilePolicies(state: Listing) {
   const enabled = new Set(state.policies.filter((p) => p.enabled).map((p) => p.id))
+  const pageRules = state.rules.filter(
+    (rule) => enabled.has(rule.policyId) && rule.blockPage === true,
+  )
   const groups = new Map<string, { regex: RegExp; targets: ActiveTarget[] }>()
   for (const rule of state.rules) {
-    if (!enabled.has(rule.policyId)) continue
+    if (rule.blockPage || !enabled.has(rule.policyId)) continue
     try {
       groups.set(rule.id, { regex: new RegExp(rule.pattern), targets: [] })
     } catch {
@@ -36,11 +39,12 @@ export function compilePolicies(state: Listing) {
     const group = groups.get(target.ruleId)
     if (group && target.enabled) group.targets.push({ ...target, pattern: group.regex.source })
   }
-  return (url: string) => {
+  const select = (url: string) => {
     const targets: ActiveTarget[] = []
     for (const group of groups.values()) if (group.regex.test(url)) targets.push(...group.targets)
     return targets
   }
+  return Object.assign(select, { pageRules })
 }
 
 /**

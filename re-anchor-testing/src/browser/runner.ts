@@ -87,7 +87,7 @@ async function evaluateCase({ fingerprint, snapshot, mode, highlight }: Spec) {
     actual,
     sdkVersion: result.sdkVersion,
     details: {
-      signals: fp.target.signals.map(({ kind, weight }) => ({ kind, weight })),
+      signals: (fp.target?.signals ?? []).map(({ kind, weight }) => ({ kind, weight })),
       candidates:
         result.verification?.candidates?.slice(0, 32).map(({ ref, ...entry }, i) => {
           const node = adapter.resolve(ref)

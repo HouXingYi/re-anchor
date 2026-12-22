@@ -36,6 +36,29 @@ test('按完整 URL 匹配所有启用规则，不丢查询参数或 Hash', () =
   )
 })
 
+test('无元素的整页规则独立生效，停用后恢复，不下发给元素匹配器', () => {
+  const state = {
+    policies: [{ id: 'p', enabled: true }],
+    rules: [
+      {
+        id: 'r',
+        policyId: 'p',
+        name: '财务设置',
+        pattern: '^https://shop[.]test/billing',
+        blockPage: true,
+      },
+    ],
+    targets: [{ ruleId: 'r', enabled: true }],
+  }
+  const check = compilePolicies(state)
+  assert.deepEqual(check.pageRules, state.rules)
+  assert.deepEqual(check('https://shop.test/billing'), [])
+  state.targets = []
+  assert.equal(compilePolicies(state).pageRules.length, 1)
+  state.policies[0].enabled = false
+  assert.deepEqual(compilePolicies(state).pageRules, [])
+})
+
 test('截图扩边限制在视口内', () => {
   const size = { width: 600, height: 500 }
   assert.deepEqual(cropArea({ x: -2, y: 450, width: 200, height: 70 }, size, 1), {

@@ -7,10 +7,12 @@
     "icons": "electron scripts/icons.cjs",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "start": "electron .",
-    "smoke": "electron . --ra-smoke",
-    "integration": "electron . --ra-smoke --ra-integration",
-    "ui-test": "electron . --ra-smoke --ra-ui",
+    "start": "node ../deploy/launch-desktop.mjs",
+    "check:pages": "node ../deploy/launch-desktop.mjs --ra-smoke --ra-page-access",
+    "check:kernel": "node ../deploy/launch-desktop.mjs --ra-smoke --ra-page-access --require-kernel",
+    "smoke": "node ../deploy/launch-desktop.mjs --ra-smoke",
+    "integration": "node ../deploy/launch-desktop.mjs --ra-smoke --ra-integration",
+    "ui-test": "node ../deploy/launch-desktop.mjs --ra-smoke --ra-ui",
     "test": "node --test test/*.test.cjs"
   },
   "devDependencies": {

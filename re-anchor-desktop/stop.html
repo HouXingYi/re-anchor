@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+  />
+  <title>访问受限 · Re:Anchor</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #f6f8fb;
+      color: #172942;
+      font:
+        15px/1.85 system-ui,
+        'Microsoft YaHei',
+        sans-serif;
+    }
+    main {
+      max-width: 470px;
+      padding: 36px;
+      text-align: center;
+    }
+    svg {
+      width: 68px;
+      color: #345cc4;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 16px 0 8px;
+    }
+    p {
+      margin: 0;
+      color: #526582;
+    }
+    .detail {
+      display: none;
+    }
+    .detail:target {
+      display: block;
+    }
+    .detail:target ~ .default {
+      display: none;
+    }
+    small {
+      display: block;
+      margin-top: 26px;
+      color: #6b7994;
+      letter-spacing: 1px;
+    }
+  </style>
+  <main>
+    <svg
+      viewBox="0 0 64 68"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="3"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
+      <path fill="#eaf0ff" d="M32 3 58 13v18q0 20-26 33Q6 51 6 31V13Z" />
+      <rect x="21" y="29" width="22" height="17" rx="4" />
+      <path d="M25 29v-5a7 7 0 0 1 14 0v5M32 36v3" />
+    </svg>
+    <h1>此页面已被限制访问</h1>
+    <p class="detail" id="missing">
+      当前运行时缺少 Re:Anchor 定制内核。<br />已启用整页屏蔽，请使用定制内核启动后重试。
+    </p>
+    <p class="detail" id="invalid">
+      整页规则加载失败。<br />请检查规则是否符合 RE2 语法，保存后刷新重试。
+    </p>
+    <p class="detail" id="offline">
+      整页策略同步失败，已暂停网页访问。<br />请检查服务连接后刷新重试。
+    </p>
+    <p class="default">
+      请在右侧面板查看命中的规则，或返回上一页。<br />访问权限恢复后，点击地址栏旁的刷新按钮重试。
+    </p>
+    <small>Re:Anchor · 访问策略</small>
+  </main>
+</html>

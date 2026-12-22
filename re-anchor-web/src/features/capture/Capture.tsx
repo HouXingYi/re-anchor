@@ -33,6 +33,7 @@ import {
 } from './components/Collection'
 import { Configuration } from './components/Configuration'
 import { Guide } from './components/Guide'
+import { BlockPage } from './components/BlockPage'
 import { Footer } from './components/Footer'
 import { requiresCandidateChoice } from './model/plan'
 import { publishSelection, TargetVerificationError, type Saved } from './services/publish'
@@ -447,7 +448,7 @@ function Round({
   onConfirm: (board: Board, count: number) => void
   onSaveDirect?: (board: Board, shown: Check, report: (detail: string) => void) => void
 }) {
-  const { tabId, tabActive, tabActivation } = useStudio()
+  const { tabId, tabActive, tabActivation, destination } = useStudio()
   const visibleTab = tabActive !== false
   const active = shown && visibleTab
   const { url } = page
@@ -459,6 +460,7 @@ function Round({
   }))
   const [collapsed, collapse] = useState(false)
   const [picking, select] = useState<PickKind>()
+  const [blockingPage, setBlockingPage] = useState(false)
   const [error, report] = useState('')
   const board = history.present
   const { route, targets } = board
@@ -624,6 +626,7 @@ function Round({
       return (
         <Guide
           url={url}
+          blockPage={() => setBlockingPage(true)}
           disabled={readOnly}
           error={error}
           saved={!busy ? saved : undefined}
@@ -675,6 +678,7 @@ function Round({
           onBlur={() => record((h) => (h.editing ? { ...h, editing: undefined } : h))}
         >
           <Configuration
+            blockPage={editing ? undefined : () => setBlockingPage(true)}
             board={board}
             preview={preview}
             url={url}
@@ -703,6 +707,15 @@ function Round({
   }
   return (
     <div className="cap-workbench">
+      {blockingPage && (
+        <BlockPage
+          page={page}
+          preferred={destination.policyId}
+          close={() => setBlockingPage(false)}
+          disabled={readOnly}
+          hasDraft={hasDraft || hasConversation || collectionSize > 0}
+        />
+      )}
       <header className="panel-title">
         <h2>
           <Scan size={17} />

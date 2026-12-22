@@ -49,6 +49,7 @@ export function Policies() {
           <Button
             size="small"
             icon={<Plus size={14} />}
+            data-testid="new-policy"
             onClick={() => {
               search('')
               edit({ kind: 'policies' })
@@ -88,8 +89,8 @@ export function Policies() {
                 <h1>{policy.name}</h1>
                 <p className="muted">
                   {policy.enabled
-                    ? '当网址符合规则时，屏蔽已开启的目标。保存的修改立即生效。'
-                    : '此策略下的目标已暂停屏蔽。启用策略后，只有已开启的目标会生效。'}
+                    ? '匹配网址时优先屏蔽整页，其他规则按目标生效。保存的修改立即生效。'
+                    : '此策略已停用。启用后，整页规则和已开启的元素目标将生效。'}
                 </p>
               </div>
               <div className="actions policy-actions">
@@ -133,7 +134,7 @@ export function Policies() {
             ) : (
               <div className="empty">
                 <Globe2 size={30} />
-                <strong>先采集一个目标，或添加网址规则</strong>
+                <strong>新建网址规则可直接屏蔽整页，也可以采集元素</strong>
                 <p>采集时，AI 可推荐当前页面的完整网址正则。</p>
               </div>
             )}

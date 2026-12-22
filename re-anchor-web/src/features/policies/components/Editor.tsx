@@ -4,7 +4,7 @@
  */
 
 import { useState } from 'react'
-import { Button, Input } from 'antd'
+import { Button, Checkbox, Input } from 'antd'
 import type { Policy, Rule, Target } from '../../../lib/contracts'
 import { Sheet } from '../../../shared/components/Primitives'
 import { PatternField, MaskField } from '../../../shared/components/Controls'
@@ -39,11 +39,12 @@ export function Editor({
 }) {
   const { envId, reload, data } = useStudio()
   const { perform, pending } = useAction()
-  const [name, rename] = useState(state.item?.name || '')
-  const [pattern, edit] = useState(state.kind === 'rules' ? state.item?.pattern || '' : '')
+  const [name, rename] = useState(state.item?.name ?? '')
+  const [pattern, edit] = useState(state.kind === 'rules' ? (state.item?.pattern ?? '') : '')
   const target = state.kind === 'targets' ? state.item : undefined
   const [mask, setMask] = useState(target?.mask ?? defaultMask)
   const rule = state.kind === 'rules' ? state.item : undefined
+  const [blockPage, setBlockPage] = useState(rule?.blockPage === true)
   // 编辑规则时自动取该规则下首个目标的采集网址，作为 PatternField 的默认测试样例
   const example = rule && data.targets.find((t) => t.ruleId === rule.id)?.url
 
@@ -52,7 +53,11 @@ export function Editor({
     const path = '/' + state.kind
     const body = {
       name: name.trim(),
-      ...(state.kind === 'rules' ? { pattern } : state.kind === 'targets' ? { mask } : {}),
+      ...(state.kind === 'rules'
+        ? { pattern, blockPage }
+        : state.kind === 'targets'
+          ? { mask }
+          : {}),
     }
     if (state.item) await api(path + '/' + state.item.id, 'PATCH', body)
     else if (state.kind === 'rules') await api(path, 'POST', { ...body, policyId: state.policyId })
@@ -80,9 +85,17 @@ export function Editor({
       {state.kind === 'rules' && (
         <>
           <PatternField value={pattern} set={edit} url={example || ''} />
+          <Checkbox
+            data-testid="rule-block-page"
+            checked={blockPage}
+            onChange={(e) => setBlockPage(e.target.checked)}
+          >
+            屏蔽整页
+          </Checkbox>
           <small>
-            完整网址包含协议、参数和 Hash。也可以到「浏览与采集」点选目标，让 AI
-            根据当前页面生成正则。
+            {blockPage
+              ? '策略启用后，匹配的网址将显示访问受限页。保留已有元素配置，关闭整页屏蔽后恢复。请使用 RE2 正则，不支持前后查找和反向引用。'
+              : '只屏蔽已启用的目标。完整网址包含协议、查询参数和 Hash。'}
           </small>
         </>
       )}
@@ -91,6 +104,7 @@ export function Editor({
       )}
       {target && <MaskField value={mask} set={setMask} />}
       <Button
+        data-testid="save-policy-editor"
         type="primary"
         loading={pending}
         disabled={!name.trim() || !!invalid}

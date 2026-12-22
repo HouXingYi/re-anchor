@@ -95,16 +95,22 @@ export function RuleGroup({ rule, ...actions }: RowActions & { rule: Rule }) {
             <ChevronDown size={16} />
             <Globe2 className="accent" size={16} />
             <strong>{rule.name}</strong>
-            <small>{rows.length} 个目标</small>
+            {rule.blockPage ? (
+              <small>{actions.policyEnabled ? '整页屏蔽中' : '整页屏蔽 · 已停用'}</small>
+            ) : (
+              <small>{rows.length} 个目标</small>
+            )}
           </button>
           <div className="actions">
-            <Button
-              size="small"
-              icon={<MousePointerClick size={14} />}
-              onClick={() => switchTo('browse', { policyId: rule.policyId, ruleId: rule.id })}
-            >
-              采集目标
-            </Button>
+            {!rule.blockPage && (
+              <Button
+                size="small"
+                icon={<MousePointerClick size={14} />}
+                onClick={() => switchTo('browse', { policyId: rule.policyId, ruleId: rule.id })}
+              >
+                采集目标
+              </Button>
+            )}
             <Button
               size="small"
               type="text"
@@ -123,7 +129,12 @@ export function RuleGroup({ rule, ...actions }: RowActions & { rule: Rule }) {
         )}
       </header>
       {open &&
-        (rows.length ? (
+        (rule.blockPage ? (
+          <p className="note">
+            整页规则不需要采集元素。
+            {rows.length > 0 && `已保留 ${rows.length} 个元素目标，取消整页屏蔽后可继续编辑。`}
+          </p>
+        ) : rows.length ? (
           <table className="target-list" aria-label={rule.name + '的屏蔽目标'}>
             <thead>
               <tr>

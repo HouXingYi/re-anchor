@@ -4,7 +4,7 @@
  */
 
 import { Button } from 'antd'
-import { Check, MousePointerClick, ShieldCheck } from 'lucide-react'
+import { Check, MousePointerClick, ShieldBan, ShieldCheck } from 'lucide-react'
 import { useStudio } from '../../../shared/hooks/useStudio'
 import { activeTargets, masks, parentOf } from '../../../shared/utils/rules'
 import type { Saved } from '../services/publish'
@@ -22,6 +22,7 @@ import type { Saved } from '../services/publish'
 export function Guide({
   url,
   start,
+  blockPage,
   saved,
   disabled,
   error,
@@ -29,6 +30,7 @@ export function Guide({
 }: {
   url: string
   start: () => void
+  blockPage: () => void
   saved?: Saved
   disabled: boolean
   error?: string
@@ -73,7 +75,7 @@ export function Guide({
         )
       )}
       <article className="cap-guide">
-        <h3>{cancel ? '在左侧网页点选目标' : '屏蔽目标'}</h3>
+        <h3>{cancel ? '在左侧网页点选目标' : '选择屏蔽对象'}</h3>
         <p>
           {cancel ? (
             <>
@@ -84,7 +86,7 @@ export function Guide({
               鼠标停在展开的悬浮面板上时，按 <kbd>F8</kbd> 可以选中整块。
             </>
           ) : (
-            '可以直接点选网页上的按钮或区域。'
+            '点选网页上的按钮或区域，也可以直接屏蔽整页。'
           )}
         </p>
         {cancel ? (
@@ -92,16 +94,25 @@ export function Guide({
             取消点选 <kbd>Esc</kbd>
           </Button>
         ) : (
-          <Button
-            data-testid="pick"
-            block
-            type="primary"
-            icon={<MousePointerClick size={16} />}
-            disabled={disabled}
-            onClick={start}
-          >
-            点选目标
-          </Button>
+          <div className="cap-object-actions">
+            <Button
+              data-testid="pick"
+              type="primary"
+              icon={<MousePointerClick size={16} />}
+              disabled={disabled}
+              onClick={start}
+            >
+              点选目标
+            </Button>
+            <Button
+              data-testid="block-current"
+              icon={<ShieldBan size={16} />}
+              disabled={disabled}
+              onClick={blockPage}
+            >
+              屏蔽整页
+            </Button>
+          </div>
         )}
       </article>
       {error && (

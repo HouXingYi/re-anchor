@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, watch } from 'node:fs'
-import { createRequire } from 'node:module'
+import { runtimePath } from './lib/runtime.mjs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import {
@@ -115,7 +115,7 @@ async function startService(name) {
 
 async function desktop(restart = false) {
   await buildDesktop(processes)
-  const exe = createRequire(join(desktopDirectory, 'package.json'))('electron')
+  const exe = runtimePath()
   const env = {
     RA_DEV: '1',
     RA_DEV_USER_DATA: isolated ? local : '',

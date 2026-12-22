@@ -1,6 +1,6 @@
 // Regular runs reuse the development database. Checks own a disposable MySQL container.
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
+import { runtimePath } from './lib/runtime.mjs'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +17,8 @@ import { availablePort, LocalProcesses, waitForService } from './lib/processes.m
 
 const checkPackage = process.argv.includes('--check-package')
 const checkBilibili = process.argv.includes('--check-bilibili')
-const isolated = checkBilibili || checkPackage || process.argv.includes('--check')
+const checkPages = process.argv.includes('--check-pages')
+const isolated = checkPages || checkBilibili || checkPackage || process.argv.includes('--check')
 const local = isolated ? mkdtempSync(join(tmpdir(), 'ra-verify-')) : join(root, '.local', 'app')
 const processes = new LocalProcesses()
 const python = join(
@@ -79,7 +80,7 @@ async function runDesktop(serverPort) {
       env,
     )
   }
-  const electron = createRequire(join(desktopDirectory, 'package.json'))('electron')
+  const electron = runtimePath()
   if (checkBilibili) {
     const ids = process.argv.slice(process.argv.indexOf('--check-bilibili') + 1)
     return processes.run(
@@ -90,6 +91,13 @@ async function runDesktop(serverPort) {
     )
   }
   if (!isolated) return processes.run(electron, ['.'], desktopDirectory, env, true)
+  if (checkPages)
+    return processes.run(
+      electron,
+      ['.', '--ra-smoke', '--ra-ui', '--ra-pages-ui'],
+      desktopDirectory,
+      env,
+    )
   for (const suite of ['--ra-integration', '--ra-ui']) {
     await processes.run(electron, ['.', '--ra-smoke', suite], desktopDirectory, env)
   }
@@ -98,7 +106,7 @@ async function runDesktop(serverPort) {
 // 端口占用不代表一定是本应用。只有 Electron 通知了已有实例，才视为唤醒成功。
 function activateDesktop() {
   if (!existsSync(join(desktopDirectory, 'dist', 'system', 'tray.js'))) return false
-  const electron = createRequire(join(desktopDirectory, 'package.json'))('electron')
+  const electron = runtimePath()
   const probe = spawnSync(electron, ['.', '--ra-activate-only'], {
     cwd: desktopDirectory,
     windowsHide: true,

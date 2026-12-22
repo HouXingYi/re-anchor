@@ -15,8 +15,9 @@
 import { BrowserWindow, WebContentsView } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Route } from '../../../contracts/relay'
-import type { CaptureAttestation, FP } from '../../../contracts/policy'
+import type { CaptureAttestation, FP, Rule } from '../../../contracts/policy'
 import { address, Emit, Input, until, sleep } from '../shared/common'
+import { PageAccess } from './page-access'
 import { installNavigation, type Link } from './navigation'
 import { cropArea, type ActiveTarget } from '../app/policies'
 import { BrowserProfile, log, sandbox } from './profile'
@@ -41,6 +42,8 @@ export class Page {
   tab?: number
   /** 挂载到工作台窗口内容区的原生浏览视图。 */
   readonly view: WebContentsView
+  readonly access: PageAccess
+  private handshake = ''
   private picking = false
   /** 按 `evidenceId` 暂存悬浮面板被点选瞬间抢拍的视口图（上限 40 条 FIFO），供面板收起后仍可核验与送审 AI。 */
   private openedImages = new Map<string, { viewport?: string }>()
@@ -77,6 +80,7 @@ export class Page {
         backgroundThrottling: false,
       },
     })
+    this.access = new PageAccess(this.wc, (message) => this.emit('service.error', { message }))
     profile.attach(this)
     this.wc.once('destroyed', () => {
       this.closed = true
@@ -102,31 +106,38 @@ export class Page {
     this.wc.on('page-title-updated', () => this.changed())
     this.wc.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
       if (isMainFrame) {
+        if (this.access.checkCommitted(_url)) return
         this.changed()
         this.visited()
       }
     })
-    this.wc.on('did-navigate', () => this.changed())
+    this.wc.on('did-navigate', (_event, url) => {
+      if (url !== this.handshake && this.access.checkCommitted(url)) return
+      this.changed()
+    })
     this.wc.on('did-finish-load', () => this.visited())
     this.wc.on('console-message', ({ message }) => log('网页', message))
   }
 
   /** 通知宿主记录当前已访问完成的页面地址与标题（用于最近浏览记录）。 */
   private visited() {
-    if (!this.wc.isDestroyed())
+    if (!this.wc.isDestroyed() && !this.access.notice && this.wc.getURL() !== this.handshake)
       this.emit('view.visited', { url: this.wc.getURL(), title: this.wc.getTitle() })
   }
 
   /** 刷新生效屏蔽策略并向工作台广播地址栏状态（URL、标题、加载态、前进后退可用性）。 */
   changed() {
     if (this.wc.isDestroyed()) return
-    this.refreshPolicy()
+    const notice = this.access.notice
+    if (!notice) this.refreshPolicy()
     this.emit('view.changed', {
-      url: this.wc.getURL(),
-      title: this.wc.getTitle(),
+      url: notice?.url ?? this.wc.getURL(),
+      blocked: notice?.reason,
+      blockedPolicyId: notice?.policyId,
+      title: notice ? '访问受限' : this.wc.getTitle(),
       loading: this.wc.isLoadingMainFrame(),
-      canGoBack: this.wc.navigationHistory.canGoBack(),
-      canGoForward: this.wc.navigationHistory.canGoForward(),
+      canGoBack: this.access.historyIndex(-1) >= 0,
+      canGoForward: this.access.historyIndex(1) >= 0,
     })
   }
 
@@ -138,6 +149,7 @@ export class Page {
    */
   async bind(origin: string) {
     const handshake = origin + '/handshake?nonce=' + randomUUID()
+    this.handshake = handshake
     await this.wc.loadURL(handshake)
     // 内部握手页绝不能残留到浏览器的「后退」历史栈中，首次真实导航后立即清空历史。
     this.wc.once('did-navigate', () => this.wc.navigationHistory.clear())
@@ -158,14 +170,20 @@ export class Page {
     const previousEpoch = this.main?.documentEpoch
     const oldUrl = this.wc.getURL().split('#')[0]
     const target = address(url)
+    const count = this.access.blockedCount
+    if (!this.access.begin(target)) {
+      this.changed()
+      return
+    }
     await this.wc
       .loadURL(target, referrer ? { httpReferrer: referrer } : undefined)
       .catch((error) => {
-        if (error.code !== 'ERR_ABORTED') throw error
+        if (count === this.access.blockedCount && error.code !== 'ERR_ABORTED') throw error
       })
     // 等待扩展内容脚本对目标文档完成新代次（documentEpoch）握手；若仅为同文档 hash 变更则允许沿用当前代次。
     await until(
       () => {
+        if (this.wc.isDestroyed() || count !== this.access.blockedCount) return true
         const route = this.main
         const sameDocument = oldUrl === target.split('#')[0]
         if (route && (sameDocument || route.documentEpoch !== previousEpoch)) return route
@@ -180,10 +198,11 @@ export class Page {
    * 更新当前页面的策略筛选器并强制重新下发屏蔽规则。
    * @param select 由 `compilePolicies()` 编译得到的 URL 规则匹配函数。
    */
-  policies(select: (url: string) => ActiveTarget[]) {
+  policies(select: ((url: string) => ActiveTarget[]) & { pageRules?: Rule[] }) {
+    this.access.replace(select.pageRules ?? [], this.handshake)
     this.selectTargets = select
     this.applied = ''
-    this.refreshPolicy()
+    this.changed()
   }
 
   /**
@@ -192,7 +211,7 @@ export class Page {
    */
   private refreshPolicy() {
     const route = this.main
-    if (!route || !this.selectTargets || this.wc.isDestroyed()) return
+    if (!route || !this.selectTargets || this.wc.isDestroyed() || this.access.notice) return
     const url = this.wc.getURL()
     const signature = route.documentEpoch + ' ' + url
     if (this.applied === signature || !url.startsWith('http')) return
@@ -325,6 +344,11 @@ export class Page {
    * @returns 命令执行结果对象。
    */
   async command(method: string, payload: Input = {}): Promise<Input> {
+    if (this.access.notice) {
+      this.picking = false
+      if (['capture.stop', 'capture.cancel', 'matcher.clear'].includes(method)) return {}
+      throw Error('访问受限页无法采集')
+    }
     if (['capture.stop', 'capture.cancel', 'capture.pick'].includes(method)) {
       this.picking = method === 'capture.pick'
       const frames = [...this.profile.routes.values()].filter((frame) => frame.tab === this.tab)

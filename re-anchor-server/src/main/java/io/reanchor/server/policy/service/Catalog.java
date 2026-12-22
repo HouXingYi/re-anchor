@@ -129,11 +129,12 @@ public class Catalog {
         var parent = key(body, "policyId");
         policy(parent);
         db.write(
-                "insert into url_rule(id,policy_id,name,pattern) values(?,?,?,?)",
+                "insert into url_rule(id,policy_id,name,pattern,block_page) values(?,?,?,?,?)",
                 id,
                 parent,
                 text(body, "name", 160),
-                pattern(body));
+                pattern(body),
+                blockPage(body));
         return rule(id);
     }
 
@@ -163,9 +164,14 @@ public class Catalog {
      */
     public ObjectNode editRule(String id, ObjectNode body, Set<String> recaptured) {
         var original = rule(id);
-        var data = merge(original.deepCopy(), only(body, "name", "pattern"));
+        var data = merge(original.deepCopy(), only(body, "name", "pattern", "blockPage"));
         String updated = pattern(data);
-        db.write("update url_rule set name=?,pattern=? where id=?", text(data, "name", 160), updated, id);
+        db.write(
+                "update url_rule set name=?,pattern=?,block_page=? where id=?",
+                text(data, "name", 160),
+                updated,
+                blockPage(data),
+                id);
         if (!updated.equals(original.path("pattern").asText())) {
             // 规则 URL 正则已变化：推进其他未重捕目标的版本号，拒绝基于旧规则构建的过期草稿
             for (var target : db.rows("select id from protected_target where rule_id=?", id)) {
@@ -223,11 +229,19 @@ public class Catalog {
         return obj().put("id", id);
     }
 
+    private static boolean blockPage(ObjectNode data) {
+        require(!data.has("blockPage") || data.path("blockPage").isBoolean(), "blockPage 必须为布尔值");
+        return yes(data, "blockPage");
+    }
+
     /** 校验 URL 正则表达式的长度与语法合法性（编译失败返回 {@code 422 INVALID_PATTERN}）。 */
     private static String pattern(ObjectNode body) {
         var expression = text(body, "pattern", 4096);
         try {
             Pattern.compile(expression);
+            if (blockPage(body)) com.google.re2j.Pattern.compile(expression);
+        } catch (com.google.re2j.PatternSyntaxException invalid) {
+            throw new Problem(422, "INVALID_PATTERN", "整页屏蔽需要 RE2 正则，不支持前后查找和反向引用");
         } catch (PatternSyntaxException invalid) {
             throw new Problem(422, "INVALID_PATTERN", "URL 正则表达式格式不正确");
         }

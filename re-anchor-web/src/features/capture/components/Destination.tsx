@@ -34,7 +34,7 @@ export function DestinationForm({ url, board, collectionSize, fixedDestination, 
   const { ruleId, policyId, pattern } = route
   const linked = fixedDestination || board.targets.some((t) => t.id)
   const policy = data.policies.find((p) => p.id === policyId)
-  const rules = data.rules.filter((r) => r.policyId === policyId)
+  const rules = data.rules.filter((r) => !r.blockPage && r.policyId === policyId)
   const rule = rules.find((r) => r.id === ruleId)
   const where =
     pattern === exactPattern(url)

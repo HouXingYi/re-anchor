@@ -1,3 +1,4 @@
+import { runtimePath } from './lib/runtime.mjs'
 import { createRequire } from 'node:module'
 import {
   cpSync,
@@ -16,7 +17,7 @@ import { dirname, join, basename } from 'node:path'
 if (process.platform !== 'win32') throw Error('请在目标 Windows 机器上构建便携版')
 const desktop = join(root, 're-anchor-desktop')
 const require = createRequire(join(desktop, 'package.json'))
-const source = dirname(require('electron'))
+const source = dirname(runtimePath())
 const out = join(root, 'out', 'ReAnchor-win-' + process.arch)
 const app = join(out, 'resources', 'app')
 const host = join(app, 're-anchor-desktop', 'dist')
@@ -115,6 +116,7 @@ function copyDesktop() {
     }
   }
   copySourceTree()
+  copyFileSync(join(desktop, 'stop.html'), join(app, 're-anchor-desktop', 'stop.html'))
   if (existsSync(join(host, 'testing'))) throw Error('输出目录混入测试模块')
   for (const file of tests) if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')
 }

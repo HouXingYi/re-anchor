@@ -28,6 +28,8 @@ import { Viewport } from './Viewport'
 export interface ViewState {
   url: string
   title?: string
+  blocked?: string
+  blockedPolicyId?: string
   bookmarkUrl?: string
   loading?: boolean
   canGoBack?: boolean
@@ -103,7 +105,9 @@ export function Browser({
           ).map(([method, title, Icon, available]) => (
             <Button
               key={method}
-              disabled={standalone || busy || !available}
+              disabled={
+                standalone || (busy && !(method === 'reload' && page.blocked)) || !available
+              }
               title={title}
               aria-label={title}
               type="text"

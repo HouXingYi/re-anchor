@@ -96,7 +96,7 @@ function TabCapturePane({
       value={{
         ...controller,
         tabId: id,
-        tabActive: active,
+        tabActive: active && !tab.blocked,
         tabActivation: activation,
         destination: local.destination ?? emptyDestination,
         hits: local.hits ?? emptyHits,
@@ -106,7 +106,19 @@ function TabCapturePane({
       }}
     >
       <div className="panel-body" data-tab-id={id} hidden={hidden}>
-        <Capture page={tab} onDestination={choose} />
+        {tab.blocked && (
+          <section className="empty" role="status">
+            <strong>访问受限</strong>
+            <p>{tab.blocked}</p>
+            <p>受限页面无法采集。检查访问策略后，可刷新重试。</p>
+            <Button disabled={controller.busy} onClick={() => controller.switchTo('policies')}>
+              管理访问策略
+            </Button>
+          </section>
+        )}
+        <div hidden={!!tab.blocked} style={tab.blocked ? undefined : { display: 'contents' }}>
+          <Capture page={tab} onDestination={choose} />
+        </div>
       </div>
     </StudioContext.Provider>
   )
@@ -193,7 +205,11 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
   const windowBusy = switching || signingOut
   const activeBusy = !!(windowBusy || local.busy || local.pending || local.opening)
   const busy =
-    windowBusy || Object.values(locals).some((tab) => tab.busy || tab.pending || tab.opening)
+    windowBusy ||
+    snapshot.tabs.some((tab) => {
+      const state = locals[tab.id]
+      return state?.pending || state?.opening || (state?.busy && !tab.blocked)
+    })
   const devtoolsId =
     devtools &&
     devtools.tabId === activeId &&
@@ -240,7 +256,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
     void invoke('devtools.toggle', { open, tabId: activeId, activation }).catch(report)
   }
 
-  const bookmarkUrl = browser && !page.loading ? page.bookmarkUrl || page.url : ''
+  const bookmarkUrl = browser && !page.loading && !page.blocked ? page.bookmarkUrl || page.url : ''
   const currentBookmark = bookmarkMatch?.url === bookmarkUrl ? bookmarkMatch?.item : undefined
 
   useEffect(() => {
@@ -443,7 +459,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
       await setWorkspace(next)
       setCollapsed(false)
       setSpace(next)
-      if (id)
+      if (id && !page?.blocked)
         updateLocal(id, {
           destination: where,
           ...(next === 'browse' && { captureVersion: (local.captureVersion ?? 0) + 1 }),
@@ -505,7 +521,10 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
     envId,
     data,
     hits: local.hits ?? emptyHits,
-    destination: local.destination ?? emptyDestination,
+    destination:
+      workspace === 'policies' && page?.blockedPolicyId
+        ? { policyId: page.blockedPolicyId }
+        : (local.destination ?? emptyDestination),
     reload,
     switchTo,
     busy,
@@ -544,6 +563,7 @@ export function Studio({ name, logout }: { name: string; logout: () => Promise<v
           logout={() => void perform(logout)}
           onHome={() => void showStart('home')}
           homeBusy={activeBusy}
+          hasDraft={dirtyTabs.size > 0}
         />
         {workspace === 'browse' && (
           <BrowserTabs

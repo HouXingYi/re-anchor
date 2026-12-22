@@ -7,6 +7,7 @@ import static io.reanchor.server.common.json.Json.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.reanchor.server.persistence.Store;
+import io.reanchor.server.policy.domain.Snapshot;
 import java.util.HashSet;
 import java.util.Set;
 import org.springframework.stereotype.Service;
@@ -44,6 +45,10 @@ public class CaptureBatch {
      * @return 落库后的 {@code {policy, rule, targets}} 汇总对象（不含大体积快照 Base64）
      */
     public ObjectNode save(ObjectNode draft) {
+        if (draft.has("blockPage")) {
+            require(draft.path("blockPage").isBoolean(), "blockPage 必须为布尔值");
+            if (yes(draft, "blockPage")) return savePage(draft);
+        }
         // 1. 校验草稿目标数量边界与 URL 修改作用范围（current=仅影响本次草稿目标，all=同步修改共享规则下全部目标）
         var items = draft.path("targets");
         require(items.isArray() && !items.isEmpty() && items.size() <= 32, "每次可保存 1 到 32 个屏蔽目标");
@@ -51,12 +56,7 @@ public class CaptureBatch {
         require(Set.of("current", "all").contains(scope), "请选择网址修改范围");
 
         // 2. 校验工作区归属，并解析目标策略（复用已有 policyId 或按 policyName 新建策略），严格禁止跨工作区混用
-        String env = key(draft, "envId");
-        catalog.environment(env);
-        var policy = draft.hasNonNull("policyId")
-                ? catalog.policy(key(draft, "policyId"))
-                : catalog.createPolicy(obj().put("envId", env).put("name", text(draft, "policyName", 160)));
-        require(env.equals(key(policy, "envId")), "访问策略不属于当前环境");
+        var policy = resolvePolicy(draft);
 
         // 3. 预检草稿里被编辑的既有目标集合，并决定所有目标最终落入哪条 URL 规则
         var original = draft.hasNonNull("ruleId") ? key(draft, "ruleId") : null;
@@ -78,6 +78,46 @@ public class CaptureBatch {
                 saved.add(assets.create(data));
             }
         }
+        return result;
+    }
+
+    private ObjectNode resolvePolicy(ObjectNode draft) {
+        String env = key(draft, "envId");
+        catalog.environment(env);
+        var policy = draft.hasNonNull("policyId")
+                ? catalog.policy(key(draft, "policyId"))
+                : catalog.createPolicy(obj().put("envId", env).put("name", text(draft, "policyName", 160)));
+        require(env.equals(key(policy, "envId")), "访问策略不属于当前环境");
+        return policy;
+    }
+
+    /** 整页采集不改写元素规则。仅在同一事务中新建的策略可随本次确认启用。 */
+    private ObjectNode savePage(ObjectNode draft) {
+        require(!draft.has("targets") && !draft.has("ruleId"), "整页采集不能提交元素或改写原规则");
+        Snapshot.httpUrl(draft);
+        var policy = resolvePolicy(draft);
+        var policyId = key(policy, "id");
+        String pattern = text(draft, "pattern", 4096);
+        String name = text(draft, "ruleName", 160);
+        var rule = db.rows(
+                        "select * from url_rule where policy_id=? and block_page=true and pattern=? order by id",
+                        policyId,
+                        pattern)
+                .stream()
+                .filter(row -> pattern.equals(text(row, "pattern", 4096)))
+                .findFirst()
+                .orElseGet(() -> catalog.createRule(newRule(policyId, name, pattern).put("blockPage", true)));
+        require(com.google.re2j.Pattern.compile(pattern)
+                        .matcher(text(draft, "url", 8192))
+                        .find(),
+                "规则未匹配当前网址");
+        if (!draft.hasNonNull("policyId")) {
+            policy = catalog.editPolicy(policyId, obj().put("enabled", true));
+        }
+        var result = obj();
+        result.set("policy", policy);
+        result.set("rule", rule);
+        result.putArray("targets");
         return result;
     }
 
@@ -129,6 +169,7 @@ public class CaptureBatch {
 
         var current = catalog.rule(rule);
         require(policy.equals(key(current, "policyId")), "网址规则不属于当前策略");
+        require(!yes(current, "blockPage"), "整页屏蔽规则不接受元素采集，请选择其他网址规则");
         var oldPattern = text(current, "pattern", 4096);
         if (draft.hasNonNull("expectedPattern")) {
             check(oldPattern.equals(text(draft, "expectedPattern", 4096)), "RULE_CHANGED", "网址规则已被修改，请刷新并重新核对");
@@ -144,7 +185,12 @@ public class CaptureBatch {
         // 但 URL 正则表达式是严格区分大小写的，因此在 SQL 粗查后必须用 Java String.equals 做二次精确过滤！
         String name =
                 draft.path("ruleName").asText("").isBlank() ? text(current, "name", 160) : text(draft, "ruleName", 160);
-        return db.rows("select * from url_rule where policy_id=? and pattern=? order by id", policy, pattern).stream()
+        return db
+                .rows(
+                        "select * from url_rule where policy_id=? and pattern=? and block_page=false order by id",
+                        policy,
+                        pattern)
+                .stream()
                 .filter(other -> pattern.equals(text(other, "pattern", 4096)))
                 .findFirst()
                 .orElseGet(() -> catalog.createRule(newRule(policy, name, pattern)));

@@ -111,6 +111,58 @@ async function verifyTrayRestore(app, ui, dir, profileArg) {
   await start.waitFor({ state: 'visible', timeout: 7500 })
 }
 
+async function verifyPageAccess(app, ui, origin) {
+  const native = await app.evaluate(({ webContents }) => {
+    const wc = webContents
+      .getAllWebContents()
+      .find((wc) => wc.getURL().startsWith('http://127.0.0.1:'))
+    return (
+      typeof wc?.matchPageAccessRule === 'function' && typeof wc.setPageAccessRules === 'function'
+    )
+  })
+  if (process.env.RA_REQUIRE_KERNEL === '1') assert.ok(native, '便携包缺少定制内核')
+  await ui.getByTestId('block-current').click()
+  await ui.getByLabel('新策略名称').fill('便携版整页验收')
+  await ui.getByTestId('save-page').click()
+  await ui
+    .getByText(native ? /命中整页屏蔽规则/ : /缺少 Re:Anchor 定制内核/)
+    .first()
+    .waitFor()
+  const waitGuest = async (blocked) => {
+    for (let t = 0; t < 100; t++) {
+      const ready = await app.evaluate(
+        ({ webContents }, { blocked, origin }) =>
+          webContents
+            .getAllWebContents()
+            .some(
+              (wc) =>
+                !wc.isLoadingMainFrame() &&
+                (blocked
+                  ? wc.getURL().includes('/stop.html?ticket=') &&
+                    wc.getTitle() === '访问受限 · Re:Anchor'
+                  : wc.getURL() === origin + '/?allowed=1'),
+            ),
+        { blocked, origin },
+      )
+      if (ready) return
+      await delay(100)
+    }
+    assert.fail(blocked ? '便携版未打开受限页' : '便携版未放行其他地址')
+  }
+  await waitGuest(true)
+  if (native) {
+    const navigate = async (url) => {
+      await ui.getByLabel('页面地址').fill(url)
+      await ui.getByLabel('页面地址').press('Enter')
+    }
+    await navigate(origin + '/?allowed=1')
+    await waitGuest(false)
+    await navigate(origin + '/')
+    await waitGuest(true)
+  }
+  console.log(native ? '便携版定制内核拦截、放行和再次拦截通过' : '便携版严格模式通过')
+}
+
 /**
  * 打包产物验收主入口：依次执行图标资源检验、便携应用冷启动、合成页面加载、
  * 任务栏图标缓存校验、托盘隐藏与单实例恢复验证、菜单结构核查以及发布包纯净度检查。
@@ -153,6 +205,7 @@ async function check() {
     assert.equal(await ui.evaluate(() => typeof window.reAnchor.request), 'function')
 
     await verifyTrayRestore(app, ui, dir, profileArg)
+    await verifyPageAccess(app, ui, site.origin)
 
     // 核查发布版仅暴露生产双模块菜单，且打包产物不包含开发测试包与实验室脚本。
     assert.deepEqual(

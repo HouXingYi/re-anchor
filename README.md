@@ -4,6 +4,14 @@
 
 [产品需求](docs/product-requirements.md) · [PRD](docs/prd.md) · [历史离线原型](docs/prototype/index.html) · [技术设计](docs/technical-design.md) · [历史重构计划](docs/execution-plan.md) · [历史验证记录](docs/implementation-status.md) · [接口](contracts/README.md)
 
+## 整页屏蔽
+
+在「浏览与采集」中打开网页，点击右侧「点选目标」旁的「屏蔽整页」。已选中元素时也可以从「重选」旁进入。默认仅屏蔽当前完整网址。若需忽略查询参数和锚点，选择「同一路径的所有网址」。可先预览，再点「确认屏蔽」。
+
+首次确认会创建并启用新策略。也可选择已有策略，停用的策略只保存规则，待启用后生效。采集中的元素草稿和清单不会一并提交。要恢复访问，在受限页点击「管理访问策略」，停用对应策略或删除该规则，然后返回浏览页刷新。
+
+整页屏蔽需要 [Re:Anchor 定制内核](re-anchor-kernel/README.md)。在普通 Electron 上启用任意整页规则会暂停该环境的所有网页访问，并说明原因。仅使用元素屏蔽的环境无需安装定制内核。
+
 ## 在 Windows 开发
 
 需要 Node.js 22.12+、pnpm 10、Java 21、Maven、uv 和 Podman。根目录执行以下命令，脚本会准备前端、扩展、Python Agent、Java 服务和本机 MySQL。

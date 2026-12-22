@@ -51,7 +51,13 @@ export type Snapshot = {
 }
 // html inert. expected stable DOM keys data-ra-id. viewport & crop data:image/jpeg;base64,...
 export type Policy = { id: string; envId: string; name: string; enabled: boolean }
-export type Rule = { id: string; policyId: string; name: string; pattern: string }
+export type Rule = {
+  id: string
+  policyId: string
+  name: string
+  pattern: string
+  blockPage?: boolean
+}
 export type Target = {
   id: string
   ruleId: string
@@ -155,6 +161,14 @@ export type ConfigureRequest = Omit<
   truncated?: boolean
 }
 // POST /captures saves an entire draft atomically. Unchanged targets retain their own mask.
+export type PageCapture = {
+  envId: string
+  url: string
+  blockPage: true
+  ruleName: string
+  pattern: string
+} & ({ policyId: string } | { policyName: string })
+
 export type CaptureBatch = {
   envId: string
   policyId?: string

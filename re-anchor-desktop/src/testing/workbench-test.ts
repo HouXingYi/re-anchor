@@ -152,6 +152,95 @@ export async function workbenchTest() {
     const guest = view.webContents
     await until(() => (guest.getURL() === site.origin + '/' && !guest.isLoading()) || undefined)
     assert.equal(await guest.executeJavaScript('typeof window.reAnchor'), 'undefined')
+    if (process.argv.includes('--ra-pages-ui')) {
+      const env = await api('/workspace')
+      const listing = () => api('/studio?envId=' + env.id)
+      const guardedState = await listing()
+      // 当前页直接保存网址规则，不生成 DOM 目标。旧内核也必须显示明确的拒绝原因。
+      const pageUrl = guest.getURL()
+      const originalTitle = guest.getTitle()
+      await shot('page-entry')
+      const rect = await run(
+        "document.querySelector('.cap-guide').getBoundingClientRect().toJSON()",
+      )
+      writeFileSync(
+        join(root, '.local', 'v5-page-actions.png'),
+        (
+          await wc.capturePage({
+            x: Math.round(rect.x) - 10,
+            y: Math.round(rect.y) - 10,
+            width: Math.round(rect.width) + 20,
+            height: Math.round(rect.height) + 20,
+          })
+        ).toPNG(),
+      )
+      await press('block-current')
+      await shot('page-editor')
+      await press('preview-page')
+      await until(() =>
+        run("document.querySelector('[data-testid=page-preview]')?.offsetWidth || undefined"),
+      )
+      await press('cancel-page')
+      await until(() => run("!document.querySelector('[data-testid=save-page]') || undefined"))
+      assert.equal(guest.getURL(), pageUrl)
+      assert.deepEqual(await listing(), guardedState)
+      await until(() => view.getVisible() || undefined)
+      await press('pick')
+      await sleep(250)
+      await click({ wc: guest }, '[data-act="pending"]')
+      const draftName = () =>
+        run("document.querySelector('[data-testid=draft-name]')?.value || undefined")
+      const draft = await until(draftName)
+      await press('block-current')
+      await until(() =>
+        run("document.querySelector('[data-testid=save-page]')?.offsetWidth || undefined"),
+      )
+      await press('save-page')
+      const pageRule = await until(async () =>
+        (await listing()).rules.find((r: Input) => r.blockPage),
+      )
+      assert.ok(new RegExp(pageRule.pattern).test(pageUrl))
+      assert.deepEqual(
+        (await listing()).targets.map((t: Input) => t.id),
+        guardedState.targets.map((t: Input) => t.id),
+      )
+      assert.equal(
+        (await listing()).policies.find((p: Input) => p.id === pageRule.policyId).enabled,
+        true,
+      )
+      await until(() => guest.getURL().includes('/stop.html?ticket=') || undefined)
+      await until(() => run("document.body.innerText.includes('访问受限') || undefined"))
+      await until(() => (view.getVisible() && !guest.isLoadingMainFrame()) || undefined)
+      assert.equal(guest.getTitle(), '访问受限 · Re:Anchor')
+      await shot('page-block')
+      writeFileSync(join(root, '.local', 'v5-stop.png'), (await guest.capturePage()).toPNG())
+      await go('访问策略')
+      await press('policy-switch')
+      await until(
+        async () =>
+          (await listing()).policies.find((p: Input) => p.id === pageRule.policyId)?.enabled ===
+            false || undefined,
+      )
+      await go('浏览与采集')
+      await until(() =>
+        run(
+          "(()=>{const b=document.querySelector('button[aria-label=刷新]:not(:disabled)'); if(b){b.click();return true}})()",
+        ),
+      )
+      await until(
+        () =>
+          (guest.getURL() === pageUrl &&
+            !guest.isLoading() &&
+            guest.getTitle() === originalTitle) ||
+          undefined,
+      )
+      assert.equal(await guest.executeJavaScript('document.readyState'), 'complete')
+      assert.equal(await until(draftName), draft)
+      assert.equal((await listing()).targets.length, guardedState.targets.length)
+      console.log('整页规则创建、动态启停、本地拦截页面与刷新恢复通过')
+
+      return
+    }
     assert.equal(
       await run(`(() => {
       const ai = document.querySelector('.cap-split .cap-conversation').getBoundingClientRect()

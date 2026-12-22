@@ -41,7 +41,11 @@ app
   .then(async () => {
     if (smoke) {
       // 动态导入测试套件，保证常规生产启动与打包产物不会静态引用 testing/* 模块。
-      if (process.argv.includes('--ra-ui'))
+      if (process.argv.includes('--ra-page-access'))
+        await (
+          await import('./testing/page-access')
+        ).pageAccessTest(process.argv.includes('--require-kernel'))
+      else if (process.argv.includes('--ra-ui'))
         await (await import('./testing/workbench-test')).workbenchTest()
       else if (process.argv.includes('--ra-integration'))
         await (await import('./testing/integration')).integrate()

@@ -118,7 +118,7 @@ public class Store {
             String field = propertyName(label);
             if (rs.getObject(column) == null) out.putNull(field);
             else if (label.endsWith("_json")) out.set(field, parse(rs.getString(column)));
-            else if (field.equals("enabled")) out.put(field, rs.getBoolean(column));
+            else if (field.equals("enabled") || field.equals("blockPage")) out.put(field, rs.getBoolean(column));
             else putScalar(out, field, rs, column, metadata.getColumnType(column));
         }
         return out;

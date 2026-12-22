@@ -32,6 +32,7 @@ interface Props {
   logout: () => void
   onHome: () => void
   homeBusy?: boolean
+  hasDraft: boolean
 }
 
 /**
@@ -43,8 +44,9 @@ interface Props {
  * @param props.logout 确认退出登录回调
  * @param props.onHome 点击左上角品牌标识返回起始页回调
  */
-export function Navigation({ name, signingOut, logout, onHome, homeBusy }: Props) {
-  const { workspace, busy, switchTo, activeDialog } = useStudio()
+export function Navigation({ name, signingOut, logout, onHome, homeBusy, hasDraft }: Props) {
+  const { workspace, busy: workspaceBusy, switchTo, activeDialog } = useStudio()
+  const busy = workspaceBusy || hasDraft
   const [confirm, showConfirm] = useState(false)
   const { message } = App.useApp()
   const busyHint =
@@ -68,7 +70,7 @@ export function Navigation({ name, signingOut, logout, onHome, homeBusy }: Props
             type="button"
             aria-pressed={workspace === id}
             key={id}
-            disabled={busy && workspace !== id}
+            disabled={workspaceBusy && workspace !== id}
             onClick={() => switchTo(id)}
           >
             <Icon size={17} />

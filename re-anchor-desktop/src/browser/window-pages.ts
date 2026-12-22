@@ -51,6 +51,8 @@ type TabState = {
   id: string
   url: string
   title?: string
+  blocked?: string
+  blockedPolicyId?: string
   bookmarkUrl?: string
   loading?: boolean
   canGoBack?: boolean
@@ -185,7 +187,8 @@ export class WindowPages {
     this.activeId = tab.state.id
     this.deactivate(old)
     this.render()
-    if (tab.state.url) this.remember(tab.env, { url: tab.state.url, title: tab.state.title ?? '' })
+    if (tab.state.url && !tab.state.blocked)
+      this.remember(tab.env, { url: tab.state.url, title: tab.state.title ?? '' })
   }
 
   private requireBrowse() {
@@ -274,7 +277,7 @@ export class WindowPages {
    */
   async resetPreview(method: string, payload: Input) {
     const tab = payload.tabId === undefined ? this.activeTab : this.tabs.get(payload.tabId)
-    if (!tab?.page || tab.page.wc.isDestroyed()) return
+    if (!tab?.page || tab.page.wc.isDestroyed() || tab.page.access.notice) return
     if (
       tab.state.id === this.activeId &&
       payload.activation !== undefined &&
@@ -307,7 +310,7 @@ export class WindowPages {
    */
   location() {
     const tab = this.activeTab
-    if (tab?.state.url) return { env: tab.env, url: tab.state.url }
+    if (tab?.state.url && !tab.state.blocked) return { env: tab.env, url: tab.state.url }
   }
 
   /**
@@ -598,7 +601,10 @@ export class WindowPages {
     if (type === 'view.changed') {
       // 首次握手的内部地址不会成为可见的标签页网址。
       if (!value.url || value.url.startsWith(this.origin + '/handshake?')) return
-      const resetHits = value.url !== tab.state.url || (value.loading && !tab.state.loading)
+      const resetHits =
+        value.blocked !== tab.state.blocked ||
+        value.url !== tab.state.url ||
+        (value.loading && !tab.state.loading)
       if (resetHits) tab.hits = { ids: [] }
       tab.state = { ...tab.state, ...value, id: tab.state.id }
       this.publishTabs()
@@ -759,11 +765,19 @@ export class WindowPages {
     const env = this.environment
     if (!env || ![...this.tabs.values()].some((tab) => tab.page)) return
     const seq = ++this.refreshId
-    const refresh = api('/studio?envId=' + env).then((state) => {
-      if (this.closed || seq !== this.refreshId || this.environment !== env) return
-      this.policySelector = compilePolicies(state)
-      for (const tab of this.tabs.values()) tab.page?.policies(this.policySelector)
-    })
+    const refresh = api('/studio?envId=' + env)
+      .then((state) => {
+        if (this.closed || seq !== this.refreshId || this.environment !== env) return
+        this.policySelector = compilePolicies(state)
+        for (const tab of this.tabs.values()) tab.page?.policies(this.policySelector)
+      })
+      .catch((error) => {
+        if (!this.closed && seq === this.refreshId && this.environment === env) {
+          this.policySelector = undefined
+          for (const tab of this.tabs.values()) tab.page?.access.unavailable()
+        }
+        throw error
+      })
     this.policyRefresh = refresh
     try {
       let pending = refresh

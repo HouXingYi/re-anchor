@@ -262,8 +262,10 @@ export class Studio {
           const page = this.pages.current(tabId, activation)
           const url = page.wc.getURL()
           if (
-            Array.isArray(payload.body?.targets) &&
-            payload.body.targets.some((target: Input) => target.url !== url)
+            (payload.body?.blockPage === true &&
+              (page.access.notice || page.wc.isLoadingMainFrame() || payload.body.url !== url)) ||
+            (Array.isArray(payload.body?.targets) &&
+              payload.body.targets.some((target: Input) => target.url !== url))
           )
             throw Error('页面已变化，本次草稿未提交。')
         }
@@ -313,9 +315,16 @@ export class Studio {
       if (!isActive()) throw Error('标签页已切换')
       return result
     }
-    if (method === 'view.back') return page.wc.navigationHistory.goBack()
-    if (method === 'view.forward') return page.wc.navigationHistory.goForward()
-    if (method === 'view.reload') return page.wc.reload()
+    if (method === 'view.back') return page.access.go(-1)
+    if (method === 'view.forward') return page.access.go(1)
+    if (method === 'view.reload') {
+      const blocked = page.access.notice
+      if (!blocked) return page.wc.reload()
+      await this.pages.syncPolicies()
+      if (isActive() && page.access.notice === blocked) return page.navigate(blocked.url)
+      return
+    }
+    if (page.access.notice) throw Error('访问受限页无法采集')
     await this.pages.waitActive(isActive)
     if (method === 'capture.attested')
       return scoped(page.attested(id(payload.evidenceId), payload.fingerprint))

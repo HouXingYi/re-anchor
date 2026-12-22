@@ -146,6 +146,50 @@ class WorkflowsTest {
         target = key(post("/targets", capture(".original")), "id");
     }
 
+    @Test
+    void capturePageCreatesAnActivePolicyOrKeepsExistingPolicyState() throws Exception {
+        var data = obj().put("envId", env)
+                .put("policyName", "整页屏蔽")
+                .put("ruleName", "订单详情")
+                .put("url", "https://shop.test/orders")
+                .put("blockPage", true)
+                .put("pattern", "^https://shop[.]test/orders$");
+        var start = listing();
+        send("POST", "/captures", data.deepCopy().put("pattern", "(?=a)"), id(), 422);
+        send("POST", "/captures", data.deepCopy().put("ruleId", rule), id(), 422);
+        assertThat(listing()).isEqualTo(start);
+        var saved = post("/captures", data);
+        assertThat(saved.path("rule").path("blockPage").asBoolean()).isTrue();
+        assertThat(saved.path("policy").path("enabled").asBoolean()).isTrue();
+        assertThat(saved.path("targets").size()).isZero();
+        data.remove("policyName");
+        data.put("policyId", policy);
+        var paused = post("/captures", data);
+        assertThat(paused.path("policy").path("enabled").asBoolean()).isFalse();
+        assertThat(post("/captures", data).path("rule")).isEqualTo(paused.path("rule"));
+        assertThat(listing().path("targets")).isEqualTo(start.path("targets"));
+    }
+
+    @Test
+    void pageRulesWorkWithoutTargetsAndDefaultToElementOnly() throws Exception {
+        assertThat(listing().path("rules").get(0).path("blockPage").isBoolean()).isTrue();
+        assertThat(listing().path("rules").get(0).path("blockPage").asBoolean()).isFalse();
+        var page = post(
+                "/rules",
+                obj().put("policyId", policy)
+                        .put("name", "整页")
+                        .put("pattern", "^https://shop[.]test/secret")
+                        .put("blockPage", true));
+        assertThat(yes(page, "blockPage")).isTrue();
+        var path = "/rules/" + key(page, "id");
+        assertThat(yes(patch(path, obj().put("name", "禁止访问")), "blockPage")).isTrue();
+        assertThat(listing().path("rules").findValuesAsText("blockPage")).containsExactlyInAnyOrder("true", "false");
+        send("PATCH", path, obj().put("pattern", "a(?=b)"), id(), 422);
+        send("POST", "/targets", capture(".test").put("ruleId", key(page, "id")), id(), 422);
+        send("PATCH", path, obj().put("blockPage", "false"), id(), 422);
+        assertThat(yes(patch(path, obj().put("blockPage", false)), "blockPage")).isFalse();
+    }
+
     private void legacyWorkspace(String id) throws Exception {
         db.write(
                 "insert into environment(id,owner_id,name,partition_key,state) values(?,?,?,?,'ACTIVE')",

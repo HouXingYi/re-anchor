@@ -24,6 +24,7 @@ type Props = {
   url: string
   preview: ReactNode
   pick: () => void
+  blockPage?: () => void
   apply: (next: Board, editing?: string) => void
   collectionSize: number
   fixedDestination: boolean
@@ -48,6 +49,7 @@ export function Configuration({
   url,
   apply,
   pick,
+  blockPage,
   collectionSize,
   fixedDestination,
   layer,
@@ -62,6 +64,11 @@ export function Configuration({
       <div className="line cap-target-tools">
         <h3>{entry.id ? '编辑目标' : '屏蔽目标'}</h3>
         <div className="actions">
+          {blockPage && (
+            <Button size="small" data-testid="block-current" onClick={blockPage}>
+              屏蔽整页
+            </Button>
+          )}
           <Button
             size="small"
             icon={<MousePointerClick size={13} />}

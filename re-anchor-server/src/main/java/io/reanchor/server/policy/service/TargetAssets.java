@@ -42,7 +42,7 @@ public class TargetAssets {
     public ObjectNode create(ObjectNode data) {
         validateCapture(data);
         var rule = key(data, "ruleId");
-        catalog.rule(rule);
+        require(!yes(catalog.rule(rule), "blockPage"), "整页屏蔽规则不接受元素采集");
         var id = id();
         db.write(
                 """

@@ -101,7 +101,7 @@ export const exactPattern = (url: string) =>
  * @param url 当前页面完整网址
  */
 export const urlRules = (data: Listing, url: string) =>
-  data.rules.filter((rule) => testPattern(rule.pattern, url).matches)
+  data.rules.filter((rule) => !rule.blockPage && testPattern(rule.pattern, url).matches)
 
 /**
  * 检查当前打开的页面与外部带入的采集归属（指定规则或重采目标）是否存在冲突。
@@ -148,8 +148,9 @@ export function captureConflict(
 export function suggestDestination(data: Listing, url: string, selected: Destination) {
   const matched = urlRules(data, url)
   const rule =
-    data.rules.find((row) => row.id === (selected.replace?.ruleId ?? selected.ruleId)) ??
-    matched.find((row) => !selected.policyId || row.policyId === selected.policyId)
+    data.rules.find(
+      (row) => !row.blockPage && row.id === (selected.replace?.ruleId ?? selected.ruleId),
+    ) ?? matched.find((row) => !selected.policyId || row.policyId === selected.policyId)
   return {
     policyId: rule?.policyId ?? selected.policyId ?? data.policies[0]?.id ?? '',
     ruleId: rule?.id ?? '',
