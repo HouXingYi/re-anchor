@@ -75,21 +75,7 @@ export async function pageAccessTest(requireKernel: boolean) {
     await page.navigate(origin + '/secret?token=private')
     await stop()
     assert.equal(page.access.notice?.url, origin + '/secret?token=private')
-    if (!native) {
-      assert.match(page.access.notice!.reason, /缺少.*定制内核/)
-      assert.match(await wc.executeJavaScript('document.body.innerText'), /缺少.*定制内核/)
-      assert.ok(errors.some((s) => s.includes('定制内核')))
-      await page.navigate(origin + '/allowed')
-      await until(() => page.access.notice?.url === origin + '/allowed' || undefined)
-      assert.equal(allowed, 0)
-      apply(false)
-      await page.navigate(origin + '/allowed')
-      assert.equal(allowed, 1)
-      apply(true)
-      await stop()
-      console.log('严格模式通过：缺少定制内核时拒绝全部网页，停用策略后恢复')
-      return
-    }
+    assert.deepEqual(errors, [])
     assert.match(page.access.notice!.reason, /禁止访问/)
     assert.equal(page.access.notice!.policyId, 'p')
     assert.equal(process.versions.electron, require('../../package.json').devDependencies.electron)
@@ -97,6 +83,10 @@ export async function pageAccessTest(requireKernel: boolean) {
       assert.equal(process.versions.chrome, process.env.RA_EXPECT_CHROMIUM)
     if (process.env.RA_EXPECT_ARCH) assert.equal(process.arch, process.env.RA_EXPECT_ARCH)
     console.log('Re:Anchor 内核', process.versions.electron, process.versions.chrome)
+    apply(true, '#restricted$')
+    await page.navigate(origin + '/secret#restricted')
+    await stop()
+    assert.equal(page.access.notice?.url, origin + '/secret#restricted')
     apply(true, '[')
     await page.navigate(origin + '/allowed')
     await stop()
@@ -164,7 +154,8 @@ export async function pageAccessTest(requireKernel: boolean) {
     await page.navigate(origin + '/secret')
     assert.equal(forbidden, 1)
     console.log(
-      'C++ 导航验收通过：地址栏、302、点击、POST、SPA、历史、子框架、多标签隔离、响应中途启用、动态启停，拦截期禁用地址收到 0 个请求',
+      (native ? 'C++' : 'Electron 兼容层') +
+        ' 导航验收通过：地址栏、302、点击、POST、SPA、历史、子框架、多标签隔离、响应中途启用、动态启停，拦截期禁用地址收到 0 个请求',
     )
   } finally {
     profile.close()

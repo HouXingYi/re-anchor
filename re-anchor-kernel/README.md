@@ -61,16 +61,23 @@ RA_KERNEL_ROOT="$HOME/ra-kernel" RA_KERNEL_JOBS=8 npm run kernel:build
 - Flyway V9 为 `url_rule` 增加 `block_page`。API 字段 `blockPage` 默认为 `false`，PATCH 未传则保留。整页规则无需元素目标，切换模式会保留原有目标。整页模式不允许附加采集目标。
 - 每个业务标签页在本地扩展握手后、首次外部导航前获得当前环境中已启用的整页规则。工作台和扩展中继不安装这些规则。工作台内保存、启停和删除会刷新该窗口的所有业务标签页，其他客户端的修改需在本端重新同步。
 - `ElectronNavigationThrottle` 在 Chromium 浏览器进程中检查主框架 HTTP(S) 请求及重定向，命中即返回 `CANCEL_AND_IGNORE`，随后主进程加载本地 `stop.html`。页面参数只包含随机票据和固定原因标记。地址栏保留原地址，刷新按 GET 重试，不重放 POST。
-- 已打开的页面和同文档导航（含 Hash、pushState）会在规则更新或地址变更后使用相同的原生匹配器复核。响应到达时也会复核，已发出的请求无法撤回。同文档变更可能已执行网页脚本。本功能不屏蔽 iframe、子资源、后台请求或其他应用的流量。
-- 严格模式下，有启用的整页规则却缺少定制接口、规则加载失败，或工作区策略同步失败时，暂停该环境的网页访问。修复后点击刷新重试。切换内核需要完全退出客户端再启动。
+- 已打开的页面和同文档导航（含 Hash、pushState）会在规则更新或地址变更后使用当前运行时的匹配器复核。响应到达时也会复核，已发出的请求无法撤回。同文档变更可能已执行网页脚本。本功能不屏蔽 iframe、子资源、后台请求或其他应用的流量。
+
+## 普通 Electron 兼容层
+
+每个业务标签创建时由 [page-interceptor.ts](../re-anchor-desktop/src/browser/page-interceptor.ts) 检查两项 C++ 接口。两项都存在时直接使用原生实现，不加载兼容模块。仅在接口不齐全时加载 [electron-page-interceptor.ts](../re-anchor-desktop/src/browser/electron-page-interceptor.ts)，用 RE2JS 编译规则，按顺序返回首条命中。两条路径共用 [PageAccess](../re-anchor-desktop/src/browser/page-access.ts) 的受限页、策略提示及历史记录逻辑。
+
+兼容层对每个业务 Session 注册一组 `onBeforeRequest` 和 `onHeadersReceived` 监听器，按 WebContents ID 分发 HTTP(S) 主文档请求。最后一个业务标签关闭后解除监听。Electron 的同类监听器会互相覆盖，后续增加网络功能时需复用这组分发逻辑。无法关联到业务标签的请求不会被这组监听器取消，因此不能保证和 Chromium 导航拦截完全等效。
+
+两种模式在整页规则加载失败或工作区策略同步失败时都会暂停该环境的网页访问。原生接口返回失败不会触发降级。已激活的可执行文件被移走后，`npm run dev` 会准备普通 Electron。显式指定的 `ELECTRON_OVERRIDE_DIST_PATH` 无效或激活记录不匹配时仍报错。切换运行时需要完全退出客户端再启动。
 
 ## 验收
 
 - `pnpm check:server` 用临时 MySQL 检查迁移、保存和更新、规则校验与采集限制。
-- `pnpm check:pages` 在当前运行时测试。普通版必须明确拒绝访问，定制版运行原生用例。
+- `pnpm check:pages` 在当前运行时执行同一组导航用例。在已装定制内核的机器上，可临时将 `ELECTRON_OVERRIDE_DIST_PATH` 指向普通 Electron 的 `re-anchor-desktop/node_modules/electron/dist` 绝对路径来单测兼容层。
 - `pnpm check:kernel` 缺少 C++ 接口直接失败。使用本地 HTTP 服务器记录实际请求，检查直接访问、302 跳转、链接、POST、同文档变更、历史、标签隔离、子框架、请求进行中启用策略及停用恢复。
 - `pnpm check:pages-ui` 在临时 MySQL 和测试站点中操作采集面板，检查预览取消、点选后屏蔽整页、策略启停、刷新和草稿保留。运行前须准备 Java 服务包、Python 环境和工作区构建产物。
-- `pnpm check:package` 在已打包的客户端验证实际策略操作。设置 `RA_REQUIRE_KERNEL=1` 时还要求原生接口存在并验证匹配页、允许页及再次拦截。
+- `pnpm check:package` 在已打包的客户端验证实际策略操作、匹配页、允许页及再次拦截。设置 `RA_REQUIRE_KERNEL=1` 时还要求原生接口存在。
 - 可独立运行 C++ 匹配器测试。将 RE2 的 `972a15cedd008d846f1a39b2e88ce48d7f166cbd` 和 Abseil 的 `20250814.1` 源码分别放到 `DEPS_DIR` 下的 `re2` 和 `abseil-cpp` 目录，在 VS 开发者终端执行以下命令。
 
 ```powershell

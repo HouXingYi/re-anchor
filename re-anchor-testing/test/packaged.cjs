@@ -125,7 +125,7 @@ async function verifyPageAccess(app, ui, origin) {
   await ui.getByLabel('新策略名称').fill('便携版整页验收')
   await ui.getByTestId('save-page').click()
   await ui
-    .getByText(native ? /命中整页屏蔽规则/ : /缺少 Re:Anchor 定制内核/)
+    .getByText(/命中整页屏蔽规则/)
     .first()
     .waitFor()
   const waitGuest = async (blocked) => {
@@ -150,17 +150,15 @@ async function verifyPageAccess(app, ui, origin) {
     assert.fail(blocked ? '便携版未打开受限页' : '便携版未放行其他地址')
   }
   await waitGuest(true)
-  if (native) {
-    const navigate = async (url) => {
-      await ui.getByLabel('页面地址').fill(url)
-      await ui.getByLabel('页面地址').press('Enter')
-    }
-    await navigate(origin + '/?allowed=1')
-    await waitGuest(false)
-    await navigate(origin + '/')
-    await waitGuest(true)
+  const navigate = async (url) => {
+    await ui.getByLabel('页面地址').fill(url)
+    await ui.getByLabel('页面地址').press('Enter')
   }
-  console.log(native ? '便携版定制内核拦截、放行和再次拦截通过' : '便携版严格模式通过')
+  await navigate(origin + '/?allowed=1')
+  await waitGuest(false)
+  await navigate(origin + '/')
+  await waitGuest(true)
+  console.log(native ? '便携版定制内核' : '便携版兼容层', '拦截、放行和再次拦截通过')
 }
 
 /**

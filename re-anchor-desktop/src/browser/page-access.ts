@@ -3,23 +3,17 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Rule } from '../../../contracts/policy'
+import { attachPageInterceptor, type PageInterceptor } from './page-interceptor'
 
-type NativePage = WebContents & {
-  setPageAccessRules(patterns: string[]): boolean
-  matchPageAccessRule(url: string): number
-}
 type Denial = { reason: string; policyId?: string }
 type Notice = Denial & { url: string; local: string }
 const stopFile = pathToFileURL(join(__dirname, '../../stop.html')).href
-const missing =
-  '当前运行时缺少 Re:Anchor 定制内核。已开启整页屏蔽，暂停所有网页访问。请使用定制内核启动。'
 const unavailable = '整页策略同步失败，已暂停网页访问。请检查服务连接后刷新重试。'
 const invalid = '整页规则加载失败，已暂停所有网页访问。请检查规则是否符合 RE2 语法。'
 
-// Each guest owns its own native snapshot. Never install rules on the shell,
-// extension relay, or a different account. No JS regex fallback.
+// 统一处理策略状态、受限页和历史。导航拦截与匹配由标签自己的实现负责。
 export class PageAccess {
-  private native?: NativePage
+  private readonly interceptor: PageInterceptor
   private rules: Rule[] = []
   private failure = ''
   private pending?: Notice
@@ -31,16 +25,9 @@ export class PageAccess {
     private wc: WebContents,
     private error: (reason: string) => void,
   ) {
-    const api = wc as NativePage
-    if (
-      typeof api.setPageAccessRules === 'function' &&
-      typeof api.matchPageAccessRule === 'function'
-    ) {
-      this.native = api
-      wc.on('page-access-blocked' as any, (event: { url: string }) => {
-        this.deny(event.url, this.decision(event.url) ?? { reason: '当前网址受到访问策略限制' })
-      })
-    }
+    this.interceptor = attachPageInterceptor(wc, (url, index) => {
+      this.deny(url, this.decision(url, index) ?? { reason: '当前网址受到访问策略限制' })
+    })
     // Stop every renderer-initiated navigation if the runtime cannot enforce
     // the snapshot. Programmatic loads and history are gated separately.
     const failClosed = (e: Electron.Event<{ url: string; isMainFrame: boolean }>) => {
@@ -59,10 +46,10 @@ export class PageAccess {
     return this.pending ?? this.notices.get(this.wc.getURL())
   }
 
-  private decision(url: string): Denial | undefined {
+  private decision(url: string, matchedIndex?: number): Denial | undefined {
     if (!/^https?:/.test(url)) return
     if (this.failure) return { reason: this.failure }
-    const index = this.native?.matchPageAccessRule(url) ?? -1
+    const index = matchedIndex ?? this.interceptor.match(url)
     if (index === -1) return
     const rule = this.rules[index]
     return rule
@@ -74,7 +61,7 @@ export class PageAccess {
   unavailable() {
     if (this.wc.isDestroyed()) return
     this.failure = unavailable
-    this.native?.setPageAccessRules(['.*'])
+    this.interceptor.replace(['.*'])
     if (!this.notice) {
       this.wc.stop()
       this.checkCommitted(this.wc.getURL())
@@ -85,13 +72,7 @@ export class PageAccess {
     this.rules = rules
     const previous = this.failure
     try {
-      this.failure = this.native
-        ? this.native.setPageAccessRules(rules.map((r) => r.pattern))
-          ? ''
-          : invalid
-        : rules.length
-          ? missing
-          : ''
+      this.failure = this.interceptor.replace(rules.map((r) => r.pattern)) ? '' : invalid
     } catch {
       this.failure = invalid
     }
@@ -121,14 +102,7 @@ export class PageAccess {
   private deny(url: string, { reason, policyId }: Denial) {
     const attempt = ++this.attempt
     this.blockedCount++
-    const detail =
-      reason === missing
-        ? '#missing'
-        : reason === invalid
-          ? '#invalid'
-          : reason === unavailable
-            ? '#offline'
-            : ''
+    const detail = reason === invalid ? '#invalid' : reason === unavailable ? '#offline' : ''
     const local = stopFile + '?ticket=' + randomUUID() + detail
     const notice = { url, reason, policyId, local }
     this.pending = notice

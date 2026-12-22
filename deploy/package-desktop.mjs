@@ -116,6 +116,12 @@ function copyDesktop() {
     }
   }
   copySourceTree()
+  // 兼容层按需加载 RE2JS。便携版只携带独立的 CommonJS 入口及许可证。
+  const entry = require.resolve('re2js')
+  const re2 = join(app, 'node_modules', 're2js')
+  mkdirSync(re2, { recursive: true })
+  copyFileSync(entry, join(re2, 'index.js'))
+  copyFileSync(join(dirname(entry), '..', 'LICENSE'), join(re2, 'LICENSE'))
   copyFileSync(join(desktop, 'stop.html'), join(app, 're-anchor-desktop', 'stop.html'))
   if (existsSync(join(host, 'testing'))) throw Error('输出目录混入测试模块')
   for (const file of tests) if (existsSync(join(host, file))) throw Error('输出目录混入测试模块')

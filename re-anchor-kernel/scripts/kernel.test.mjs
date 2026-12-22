@@ -162,10 +162,15 @@ test('reject unsupported hosts, ambiguous build paths, damaged or unsafe active 
     assert.throws(() => layout('cache', ...pair))
   assert.throws(() => layout('space path', 'darwin', 'arm64'))
   const home = sandbox(t)
-  for (const name of ['../elsewhere', version + '-win32-x64-' + 'b'.repeat(32)]) {
-    writeFileSync(join(home, 'active.txt'), name)
-    assert.throws(() => selectedRuntime(home, version, 'win32', 'x64'), /缺失|不匹配/)
-  }
+  writeFileSync(join(home, 'active.txt'), '../elsewhere')
+  assert.throws(() => selectedRuntime(home, version, 'win32', 'x64'), /不匹配/)
+})
+
+test('missing activated binary falls back to stock, explicit overrides still fail', (t) => {
+  const home = sandbox(t)
+  writeFileSync(join(home, 'active.txt'), version + '-win32-x64-' + 'b'.repeat(32))
+  assert.equal(selectedRuntime(home, version, 'win32', 'x64'), undefined)
+  assert.throws(() => selectedRuntime(home, version, 'win32', 'x64', join(home, 'absent')), /缺失/)
 })
 
 test(

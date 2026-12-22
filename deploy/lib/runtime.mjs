@@ -28,8 +28,11 @@ export function selectedRuntime(home, version, platform, arch, override) {
   }
   if (!dir) return
   const binary = executable(dir, platform)
-  if (!existsSync(binary)) throw Error('本地定制内核缺失，请重新安装 ' + binary)
-  return binary
+  if (existsSync(binary)) return binary
+  // 明确指定的候选内核必须存在，避免安装验收误用普通 Electron。
+  if (override) throw Error('指定的内核缺失，请检查 ELECTRON_OVERRIDE_DIST_PATH ' + binary)
+  console.warn('已激活的定制内核文件缺失，改用普通 Electron 兼容模式。')
+  return undefined
 }
 
 // Resolve explicitly even when pnpm has not downloaded the stock Electron package.

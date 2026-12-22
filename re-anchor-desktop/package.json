@@ -22,5 +22,8 @@
     "@re-anchor/web": "workspace:*",
     "@re-anchor/extension": "workspace:*",
     "@re-anchor/testing": "workspace:*"
+  },
+  "dependencies": {
+    "re2js": "2.12.0"
   }
 }

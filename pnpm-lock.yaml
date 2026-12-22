@@ -16,6 +16,10 @@ importers:
         version: 3.1.1
 
   re-anchor-desktop:
+    dependencies:
+      re2js:
+        specifier: 2.12.0
+        version: 2.12.0
     devDependencies:
       '@re-anchor/extension':
         specifier: workspace:*
@@ -1172,6 +1176,10 @@ packages:
     peerDependencies:
       react: '>=16.9.0'
       react-dom: '>=16.9.0'
+
+  re2js@2.12.0:
+    resolution: {integrity: sha512-8S7gr9MkhrcdWTW90sQ/Qr9tpe2yljKXRyLznvrTAjxyz1oa3ZJ21el3Sjiyt9noQ7C9AZnvsKsvACW8WOyGEw==}
+    engines: {node: '>=20.0.0'}
 
   react-dom@18.3.1:
     resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
@@ -2481,6 +2489,8 @@ snapshots:
       rc-util: 5.44.4(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
+
+  re2js@2.12.0: {}
 
   react-dom@18.3.1(react@18.3.1):
     dependencies:

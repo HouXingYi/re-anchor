@@ -156,7 +156,7 @@ export async function workbenchTest() {
       const env = await api('/workspace')
       const listing = () => api('/studio?envId=' + env.id)
       const guardedState = await listing()
-      // 当前页直接保存网址规则，不生成 DOM 目标。旧内核也必须显示明确的拒绝原因。
+      // 两种运行时都应只屏蔽命中规则的页面，不生成 DOM 目标。
       const pageUrl = guest.getURL()
       const originalTitle = guest.getTitle()
       await shot('page-entry')
@@ -209,6 +209,7 @@ export async function workbenchTest() {
         true,
       )
       await until(() => guest.getURL().includes('/stop.html?ticket=') || undefined)
+      await until(() => run("document.body.innerText.includes('命中整页屏蔽规则') || undefined"))
       await until(() => run("document.body.innerText.includes('访问受限') || undefined"))
       await until(() => (view.getVisible() && !guest.isLoadingMainFrame()) || undefined)
       assert.equal(guest.getTitle(), '访问受限 · Re:Anchor')

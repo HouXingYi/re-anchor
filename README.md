@@ -10,9 +10,9 @@
 
 首次确认会创建并启用新策略。也可选择已有策略，停用的策略只保存规则，待启用后生效。采集中的元素草稿和清单不会一并提交。要恢复访问，在受限页点击「管理访问策略」，停用对应策略或删除该规则，然后返回浏览页刷新。
 
-整页屏蔽需要 [Re:Anchor 定制内核](re-anchor-kernel/README.md)。在普通 Electron 上启用任意整页规则会暂停该环境的所有网页访问，并说明原因。仅使用元素屏蔽的环境无需安装定制内核。
+整页屏蔽默认优先使用 [Re:Anchor 定制内核](re-anchor-kernel/README.md)。没有定制接口时，普通 Electron 自动通过主进程的 `webRequest` 拦截命中的主页面，其他网址照常访问。两种模式共用采集入口、策略和受限页。规则加载或同步失败时仍会暂停该环境的网页访问。
 
-在 Windows x64、Apple Silicon 或 Intel Mac 上，按[内核环境要求](re-anchor-kernel/README.md#新机器首次构建)准备编译工具后，在仓库根目录执行 `npm run kernel:build`。它会下载锁定的上游源码、还原定制代码、编译、安装依赖并验收。成功后重启客户端即可使用。日常 `npm run dev` 会自动选择已安装的内核。
+日常 `npm run dev` 会自动选择运行时。需要原生拦截时，在 Windows x64、Apple Silicon 或 Intel Mac 上按[内核环境要求](re-anchor-kernel/README.md#新机器首次构建)准备编译工具，执行 `npm run kernel:build`。它会下载锁定的上游源码、还原定制代码、编译、安装依赖并验收。成功后重启客户端即可使用。
 
 ## 在 Windows 开发
 
